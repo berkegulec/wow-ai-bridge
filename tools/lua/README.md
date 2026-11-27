@@ -7,13 +7,15 @@ They need Python 3 and a Lua 5.1 DLL. By default they use the one that ships wit
 | Script | What |
 |---|---|
 | `luacompile.py <file.lua>` | Real compile with Lua 5.1: syntax errors and the local/upvalue limits. |
-| `lualocals.py <file.lua>` | Peak number of active file-level locals (the 200 limit). |
+| `lualocals.py <file.lua>` | Peak number of active file-level locals (the 200 limit): file level plus each column-0 `do ... end -- comment` block. |
 | `luaupval.py <file.lua>` | Functions with the most upvalues (the 60 limit). |
 | `luacheck_lite.py <file.lua>` | Block balance and names used without a local declaration (should all be WoW globals). |
 | `luaorder.py <file.lua>` | Locals used before they are declared (`row` in the settings panel is a known false positive). |
 | `feattest.py ClaudeChat.lua` | Runs the 0.6 features (bank, alts, recap, macro, dungeon card, toast, copy, self-test, reload link) against mocked game APIs. |
 | `slottest.py Kopru.lua` | Mailbox logic: low warning, out of mailboxes, missing mailboxes, no safety loads during web search. |
 | `scrolltest.py ClaudeChat.lua` | Chat scroll helpers (stick to bottom, "New message" button). |
+| `bartest.py ClaudeChat.lua` | Action bar placement: spells found by name (case and "(Rank N)" ignored), the answer's own macro created and placed, bag items, unknown spells skipped, undo (macros found by name after their numbers shift), combat refusal, stance/form bars and page math, Classic spellbook with ranks. |
+| `uitest.py ClaudeChat.lua` | Loads the whole addon against a mocked WoW UI (ADDON_LOADED, PLAYER_LOGIN) and drives the window: settings window (one/two columns, every row clicked), minimize strip, close-to-strip, an answer arriving while minimized, the chat list in a narrow window. |
 
 Run them all after every Lua change:
 
@@ -23,4 +25,6 @@ python tools\lua\luacompile.py ClaudeChat\Kopru.lua
 python tools\lua\feattest.py ClaudeChat\ClaudeChat.lua
 python tools\lua\slottest.py ClaudeChat\Kopru.lua
 python tools\lua\scrolltest.py ClaudeChat\ClaudeChat.lua
+python tools\lua\uitest.py ClaudeChat\ClaudeChat.lua
+python tools\lua\bartest.py ClaudeChat\ClaudeChat.lua
 ```

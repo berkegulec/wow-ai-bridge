@@ -1,7 +1,8 @@
 """Lua 5.1 sınırı: ana parçada (chunk) aynı anda en fazla 200 etkin yerel.
 Sütun 0'daki 'local' satırlarını sayar. Sütun 0'da yalnız 'do' olan satır bir blok
-açar; sütun 0'da '-- ... bloğu' yorumlu 'end' onu kapatır ve içindeki yereller düşer.
-Bloğun önü, içi ve arkası ayrı yazılır; en yüksek etkin sayı sınırla karşılaştırılır."""
+açar; sütun 0'da yorumlu 'end' ('end -- ... bloğu') onu kapatır ve içindeki yereller
+düşer. Dosya düzeyi toplam ve her bloğun kendi sayısı yazılır; en yüksek etkin sayı
+(dosya düzeyi + o an açık blok) sınırla karşılaştırılır."""
 import re
 import sys
 
@@ -16,25 +17,27 @@ def count(line):
     return len([x for x in m.group(1).split(",") if x.strip()]) if m else 0
 
 
-before = inner = after = 0
-section = "before"
+top = 0  # dosya düzeyi
+inner = None  # açık bloğun yerelleri (yoksa None)
+blocks = []  # (başladığı satır, yerel sayısı, o andaki en yüksek etkin)
+start = 0
 peak = 0
-for line in lines:
-    if section == "before" and re.match(r"do\s*$", line):
-        section = "inner"
+for number, line in enumerate(lines, 1):
+    if inner is None and re.match(r"do\s*$", line):
+        inner, start = 0, number
         continue
-    if section == "inner" and re.match(r"end\s*--.*blo", line):
-        section = "after"
+    if inner is not None and re.match(r"end\s*--", line):
+        blocks.append((start, inner, top + inner))
+        inner = None
         continue
     n = count(line)
-    if section == "before":
-        before += n
-    elif section == "inner":
-        inner += n
+    if inner is None:
+        top += n
     else:
-        after += n
-    active = before + (inner if section == "inner" else 0) + after
-    peak = max(peak, active)
+        inner += n
+    peak = max(peak, top + (inner or 0))
 
-print(f"blok önü {before}, blok içi {inner}, blok arkası {after}")
+print(f"dosya düzeyi {top}")
+for start, n, active in blocks:
+    print(f"  blok (satır {start}): {n} yerel, içindeyken etkin {active}")
 print(f"en yüksek etkin: {peak} / {LIMIT}", "tamam" if peak <= LIMIT else "SINIRI AŞIYOR")

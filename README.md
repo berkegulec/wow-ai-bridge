@@ -19,6 +19,7 @@ This is an unofficial fan project. It is not affiliated with or endorsed by Bliz
 - **Death analysis.** "Why did I die?" uses the last seconds of damage taken (when the combat log is available to addons) and your target's state.
 - **Reminders.** "Remind me to buy a mount at level 20", "...when I enter Stormwind", "...in 30 minutes".
 - **Macros.** Ask for a macro and click "Create macro": it is created (or updated) and put on your cursor, ready to drop on an action bar.
+- **Action bar layout.** Ask "which ability on which key?" and click "Place on bar": the suggested spells (and macros or bag items) go on keys 1-12 of the bar you currently see (stance and form bars included). Only spells in your spellbook are placed; the old layout is saved and "Undo" (or `/claude cubuk geri`) puts it back. Out of combat only.
 - **Translation.** Incoming whisper, party, raid and guild messages get a [Translate] link; `/cevir <text>` translates your message to English for chat.
 - **Smart suggestions.** Level up, take a quest, finish objectives, enter a new zone or dungeon, die: a suggestion bar offers the obvious question. Nothing is ever asked on its own.
 - **Where you left off.** After a break, get a short recap of what you were doing.
@@ -26,6 +27,7 @@ This is an unofficial fan project. It is not affiliated with or endorsed by Bliz
 - **Read aloud, post to group, copy.** Links under every answer.
 - **Cancel, progress, notifications.** Cancel a pending question, see "searching the web..." while it happens, and get a small notification when an answer arrives while the window is closed.
 - **Self-test.** `/claude test` checks everything that can only be checked in game and sends the report to the app.
+- **Window.** Flat, resizable chat window (down to 400×260; the chat list hides itself when the window is narrow). Settings open in their own window (one or two columns depending on its width, a short explanation for each setting). The minimize button turns the window into a small draggable strip on screen that shows "thinking...", "New answer" and suggestions; click it to bring the window back.
 
 ## How it works
 
@@ -79,4 +81,4 @@ App data lives in `%APPDATA%\ClaudeChat` (settings, system prompt, last answers,
 
 [MIT](LICENSE). Third-party notices: [uygulama/UCUNCU-TARAF.txt](uygulama/UCUNCU-TARAF.txt). The bundled Noto Sans font is under the SIL Open Font License 1.1: [ClaudeChat/Fonts/OFL.txt](ClaudeChat/Fonts/OFL.txt).
 
-Lua checks used during development (compile with Lua 5.1, the 200-local and 60-upvalue limits, mock tests): [tools/lua](tools/lua).
+Lua checks used during development (compile with Lua 5.1, the 200-local and 60-upvalue limits, mock tests including a whole-window UI smoke test and the action bar placement): [tools/lua](tools/lua).

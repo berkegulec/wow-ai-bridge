@@ -373,7 +373,19 @@ static class Program
             Check("posta kutusunda makrolar", inbox.Contains("macros = { { name = \"Charge Hamstring\", body = \"#showtooltip Charge\\n/cast Charge\\n/cast Hamstring\" }"));
             var none = Kopru.ExtractMacros("Makro yok burada.\n/cast tek başına satır", out string same);
             Check("@makro yoksa dokunulmaz", none.Count == 0 && same == "Makro yok burada.\n/cast tek başına satır");
-            Check("istemde makro ve zindan kuralları", Istem.Prompt(new Kopru.Request { Question = "x" }, cfg).Contains("@makro-son")
+            Console.WriteLine("   Eylem çubuğu ayıklayıcı");
+            const string barSample = "Farm için şu düzen:\n1: Charge ile gir.\n@cubuk 1 Charge\n- @çubuk 2: `Heroic Strike`\n@cubuk 3 - Rend.\n@cubuk 0 Hearthstone\n@cubuk 2 Cleave\n@cubuk 13 Yanlış\n@cubuk 4\nBitti.";
+            var bar = Kopru.ExtractBar(barSample, out string barRest);
+            foreach (var b in bar) Console.WriteLine($"  çubuk: {b.Slot} [{b.Name}]");
+            Console.WriteLine("  kalan: " + barRest.Replace("\n", " / "));
+            Check("4 yuva: 1 Charge, 2 Heroic Strike, 3 Rend, 10 Hearthstone",
+                bar.Count == 4 && bar[0].Slot == 1 && bar[0].Name == "Charge" && bar[1].Name == "Heroic Strike" && bar[2].Name == "Rend" && bar[3].Slot == 10 && bar[3].Name == "Hearthstone");
+            Check("@cubuk satırları metinden silindi, düz metin kaldı",
+                !barRest.Contains("@cubuk") && !barRest.Contains("@çubuk") && barRest.Contains("1: Charge ile gir.") && barRest.Contains("Bitti."));
+            var barInbox = Kopru.InboxSource(new[] { new Kopru.StoredAnswer { Id = "2", Ok = true, Text = "x", Bar = bar } }, cfg);
+            Check("posta kutusunda çubuk", barInbox.Contains("bar = { { slot = 1, name = \"Charge\" }, { slot = 2, name = \"Heroic Strike\" }"));
+            Check("istemde makro, çubuk ve zindan kuralları", Istem.Prompt(new Kopru.Request { Question = "x" }, cfg).Contains("@makro-son")
+                && Istem.Prompt(new Kopru.Request { Question = "x" }, cfg).Contains("@cubuk <tuş, 1-12>")
                 && Istem.Dungeon(new Kopru.Request { Question = "The Deadmines", Context = context }).Contains("ZİNDAN: The Deadmines"));
 
             if (!offlineOnly)
@@ -386,6 +398,17 @@ static class Program
                 Console.WriteLine("  cevap: " + aClean.Trim().Replace("\n", " / "));
                 foreach (var m in got) Console.WriteLine($"  makro: [{m.Name}] {m.Body.Replace("\n", " / ")}");
                 Check("en az 1 makro, /cast satırlı, 255 karakterden kısa", got.Count >= 1 && got[0].Body.Contains("/cast") && System.Text.Encoding.UTF8.GetByteCount(got[0].Body) <= 255);
+
+                Console.WriteLine("2b) Yetenek dizilimi isteyen soru");
+                var r = Kopru.AskClaude(offline, new Kopru.Request { Question = "Farm yaparken hangi yeteneği hangi tuşa koyayım? 1-2-3-4 diye diz.", Context = context }, Log).GetAwaiter().GetResult();
+                var rm = Kopru.ExtractMacros(r.Text, out string rClean);
+                var rb = Kopru.ExtractBar(rClean, out rClean);
+                Console.WriteLine("  cevap: " + rClean.Trim().Replace("\n", " / "));
+                foreach (var b in rb) Console.WriteLine($"  çubuk: {b.Slot} [{b.Name}]");
+                Check("en az 3 yuva, 1-4 arasında, İngilizce adlar", rb.Count >= 3 && rb.All(b => b.Slot >= 1 && b.Slot <= 12)
+                    && rb.All(b => b.Name.All(c => c < 128)));
+                var plain = Kopru.AskClaude(offline, new Kopru.Request { Question = "Westfall'da en yakın uçuş noktası nerede?", Context = context }, Log).GetAwaiter().GetResult();
+                Check("dizilim sorulmayınca @cubuk yok", !plain.Text.Contains("@cubuk") && !plain.Text.Contains("@çubuk"));
 
                 Console.WriteLine("3) Zindan kartı");
                 var card = Kopru.AskClaude(cfg, new Kopru.Request { Kind = "zindan", Question = "The Deadmines", Context = context }, Log).GetAwaiter().GetResult();

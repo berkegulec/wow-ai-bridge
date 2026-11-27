@@ -57,6 +57,15 @@ class Kopru : IDisposable
         public List<Step> Steps { get; set; }      // rehber adımları (yoksa null)
         public List<Reminder> Reminders { get; set; } // hatırlatmalar (yoksa null)
         public List<Macro> Macros { get; set; }    // tek tıkla oluşturulacak makrolar (yoksa null)
+        public List<BarSlot> Bar { get; set; }     // eylem çubuğuna dizilecek yetenekler (yoksa null)
+    }
+
+    // Eylem çubuğu yuvası: ana çubuktaki tuş (1-12) ve oraya konacak büyü, eşya ya da
+    // makronun oyundaki adı (değiştirilmeden oyuna gider).
+    public class BarSlot
+    {
+        public int Slot { get; set; }
+        public string Name { get; set; }
     }
 
     // Makro: oyundaki adı (en fazla 16 harf) ve satırları (değiştirilmeden oyuna gider).
@@ -285,6 +294,7 @@ class Kopru : IDisposable
                 var steps = ExtractSteps(clean, out clean);
                 var reminders = ExtractReminders(clean, out clean);
                 var macros = ExtractMacros(clean, out clean);
+                var bar = ExtractBar(clean, out clean);
                 stored = new StoredAnswer
                 {
                     Id = req.Id, Ok = true, Text = Format(clean, cfg.Ascii),
@@ -293,6 +303,7 @@ class Kopru : IDisposable
                     Steps = steps.Count > 0 ? steps : null,
                     Reminders = reminders.Count > 0 ? reminders : null,
                     Macros = macros.Count > 0 ? macros : null,
+                    Bar = bar.Count > 0 ? bar : null,
                 };
                 spoken = string.IsNullOrEmpty(req.Kind) ? Format(clean, false) : null; // çeviri sesli okunmaz
             }
@@ -651,6 +662,37 @@ class Kopru : IDisposable
         return list;
     }
 
+    // ---- Eylem çubuğu ------------------------------------------------------------
+
+    // "@cubuk 1 Charge", "@çubuk 2: Heroic Strike", "- @cubuk 10 - Hearthstone"
+    static readonly Regex BarLine = new(@"^[ \t>*•`-]*@(?:cubuk|çubuk)\b[ \t]*:?[ \t]*(?<slot>\d{1,2})[ \t]*[.):=-]?[ \t]*(?<name>.*)$", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+
+    // Yetenek dizilimi satırları cevaptan ayrılır. Tuş 1-12 (0 = 10. tuş); aynı tuş iki kez
+    // geçerse ilki kalır. Ad olduğu gibi gider (tırnak, ` ve * atılır); en fazla 12 yuva.
+    public static List<BarSlot> ExtractBar(string text, out string clean)
+    {
+        var list = new List<BarSlot>();
+        var keep = new List<string>();
+        foreach (var line in (text ?? "").Replace("\r", "").Split('\n'))
+        {
+            var m = BarLine.Match(line);
+            if (!m.Success)
+            {
+                keep.Add(line);
+                continue;
+            }
+            int slot = int.Parse(m.Groups["slot"].Value);
+            if (slot == 0) slot = 10;
+            string name = Regex.Replace(m.Groups["name"].Value, @"[`*""“”]", "");
+            name = Regex.Replace(name, @"\s+", " ").Trim().TrimEnd('.', ',', ';');
+            if (name.Length > 60) name = name[..60].TrimEnd();
+            if (slot >= 1 && slot <= 12 && name != "" && list.Count < 12 && !list.Any(b => b.Slot == slot))
+                list.Add(new BarSlot { Slot = slot, Name = name });
+        }
+        clean = Tidy(string.Join("\n", keep));
+        return list;
+    }
+
     // Satır içi metin: | ve biçim işaretleri olmadan, tek boşluklu, kısaltılmış.
     static string LineText(string s, int max)
     {
@@ -777,6 +819,14 @@ class Kopru : IDisposable
                 sb.Append(", macros = { ");
                 foreach (var m in a.Macros)
                     sb.Append("{ name = ").Append(Lua(m.Name)).Append(", body = ").Append(Lua(m.Body)).Append(" }, ");
+                sb.Append('}');
+            }
+            if (a.Bar is { Count: > 0 })
+            {
+                // Yetenek adları oyundaki gibi kalır (sadeleştirme yok): oyun adla arar.
+                sb.Append(", bar = { ");
+                foreach (var b in a.Bar)
+                    sb.Append("{ slot = ").Append(b.Slot).Append(", name = ").Append(Lua(b.Name)).Append(" }, ");
                 sb.Append('}');
             }
             sb.Append(" },\n");
@@ -967,8 +1017,21 @@ Yazım kuralları:
         sb.AppendLine(RemindRule);
         sb.AppendLine();
         sb.AppendLine(MacroRule);
+        sb.AppendLine();
+        sb.AppendLine(BarRule);
         return sb.ToString();
     }
+
+    // Her soruda: yetenek dizilimi önerilirse oyunda tek tıkla eylem çubuğuna dizilir.
+    const string BarRule =
+@"EYLEM ÇUBUĞU (yalnız oyuncuya bir yetenek dizilimi, rotasyon ya da ""1'e şunu, 2'ye bunu koy"" türü bir tuş düzeni önerirsen; oyuncu bu satırları görmez, addon tek tıkla bu yetenekleri ana eylem çubuğundaki tuşlara yerleştirir ve eski düzeni yedekler):
+@cubuk <tuş, 1-12> <büyü, eşya ya da makro adı>
+Örnek:
+@cubuk 1 Charge
+@cubuk 2 Heroic Strike
+- Yalnız oyuncunun bu seviyede ve sınıfta bildiği büyüleri yaz. Adları OYUN BAĞLAMI'ndaki istemci diline göre, oyunda göründüğü gibi yaz (enUS ise İngilizce); rütbe ya da açıklama ekleme.
+- Bu cevapta @makro ile yazdığın bir makronun adını da bir tuşa koyabilirsin.
+- Dizilimi cevabında kısaca metin olarak da anlat (hangi tuş ne zaman). En fazla 12 satır; oyuncu istemedikçe ve dizilim önermedikçe @cubuk yazma.";
 
     // Her soruda: makro istenirse oyunda tek tıkla oluşturulur.
     const string MacroRule =
@@ -1004,7 +1067,7 @@ Görev: <bu zindanla ilgili görev> - <ne yapılacak; oyuncunun defterinde yoksa
 İpucu: <oyuncunun sınıfına, seviyesine ve grubuna göre kısa öneri>
 - Markdown yok. Boss, eşya ve görev adlarını oyunda göründüğü gibi (genelde İngilizce) yaz.
 - Emin olmadığın bilgiyi yazma. Zindanı tanımıyorsan tek satır yaz: Özet: <ne bildiğin ya da bilmediğin>.
-- @nokta, @adim, @hatirlat, @makro satırı ekleme.";
+- @nokta, @adim, @hatirlat, @makro, @cubuk satırı ekleme.";
 
     // Rehber modu: adımlar oyunda ekranın kenarında liste olur.
     const string GuideRule =
