@@ -566,6 +566,97 @@ local function skillText()
   return L"Beceriler: " .. table.concat(list, ", ")
 end
 
+-- Yetenek kitabı: öğrenilmiş, kullanılan (pasif olmayan) büyüler sekme sekme, her birinin en
+-- yüksek rütbesiyle (Classic'te her rütbe ayrı girdidir, sonuncusu en yükseği). Öğrenilmemiş ve
+-- açılır menü (flyout) girdileri, lonca ve öbür uzmanlık sekmeleri atlanır; pet'in yetenekleri
+-- ayrı grup. Claude rehberde ve tuş diziliminde oyuncunun bildiği büyülere bakar.
+-- Dönüş: bağlam satırı (yoksa nil), büyü sayısı.
+function Feat.spellbook()
+  local groups, order, count, max = {}, {}, 0, 120
+  local function add(group, name, sub)
+    if type(name) ~= "string" or name == "" then
+      return
+    end
+    sub = type(sub) == "string" and strtrim(sub) or ""
+    local low = sub:lower()
+    if low:find("passive", 1, true) or low:find("pasif", 1, true) then
+      return
+    end
+    group = (type(group) == "string" and group ~= "") and group or "?"
+    local g = groups[group]
+    if not g then
+      g = { names = {}, sub = {} }
+      groups[group] = g
+      order[#order + 1] = group
+    end
+    if g.sub[name] == nil then
+      if count >= max then
+        return
+      end
+      count = count + 1
+      g.names[#g.names + 1] = name
+    end
+    g.sub[name] = sub
+  end
+  local petName = type(PET) == "string" and PET or "Pet"
+  if C_SpellBook and C_SpellBook.GetNumSpellBookSkillLines then
+    local banks = Enum and Enum.SpellBookSpellBank or {}
+    local spellType = Enum and Enum.SpellBookItemType and Enum.SpellBookItemType.Spell
+    local function take(group, i, bank)
+      local info = C_SpellBook.GetSpellBookItemInfo(i, bank)
+      if info and not info.isPassive and (not spellType or info.itemType == spellType) then
+        add(group, info.name, info.subName)
+      end
+    end
+    for t = 1, C_SpellBook.GetNumSpellBookSkillLines() or 0 do
+      local line = C_SpellBook.GetSpellBookSkillLineInfo(t)
+      if line and not line.shouldHide and not line.isGuild and not (line.offSpecID and line.offSpecID ~= 0) then
+        local first = line.itemIndexOffset or 0
+        for i = first + 1, first + (line.numSpellBookItems or 0) do
+          take(line.name, i, banks.Player or 0)
+        end
+      end
+    end
+    local pets = banks.Pet and C_SpellBook.HasPetSpells and C_SpellBook.HasPetSpells()
+    for i = 1, tonumber(pets) or 0 do
+      take(petName, i, banks.Pet)
+    end
+  elseif GetNumSpellTabs and GetSpellTabInfo then
+    local nameOf = GetSpellBookItemName or GetSpellName
+    local function take(group, i, book)
+      local kind = GetSpellBookItemInfo and GetSpellBookItemInfo(i, book)
+      if nameOf and kind ~= "FUTURESPELL" and kind ~= "FLYOUT" and not (IsPassiveSpell and safe(IsPassiveSpell, i, book)) then
+        add(group, nameOf(i, book))
+      end
+    end
+    for t = 1, GetNumSpellTabs() or 0 do
+      local name, _, offset, slots, isGuild, offSpec = GetSpellTabInfo(t)
+      if not isGuild and not (offSpec and offSpec ~= 0) then
+        for i = (offset or 0) + 1, (offset or 0) + (slots or 0) do
+          take(name, i, "spell")
+        end
+      end
+    end
+    local pets = HasPetSpells and HasPetSpells()
+    for i = 1, tonumber(pets) or 0 do
+      take(petName, i, "pet")
+    end
+  end
+  local parts = {}
+  for _, group in ipairs(order) do
+    local g, list = groups[group], {}
+    for _, name in ipairs(g.names) do
+      local sub = g.sub[name]
+      list[#list + 1] = sub ~= "" and (name .. " (" .. sub .. ")") or name
+    end
+    parts[#parts + 1] = group .. ": " .. table.concat(list, ", ")
+  end
+  if #parts == 0 then
+    return nil, 0
+  end
+  return L"Yetenek kitabı (bildiği büyüler, en yüksek rütbe): " .. table.concat(parts, "; "), count
+end
+
 local function gearText()
   local list = {}
   for slot = 1, 18 do
@@ -1087,7 +1178,7 @@ function buildContext(raw)
   local parts = {}
   local fns = { locationText, characterText, targetText, questDialogText, questText, journalText }
   if DB.richContext ~= false then
-    for _, fn in ipairs({ xpText, moneyText, bagText, talentText, skillText, gearText, groupText }) do
+    for _, fn in ipairs({ xpText, moneyText, bagText, talentText, Feat.spellbook, skillText, gearText, groupText }) do
       fns[#fns + 1] = fn
     end
   end
@@ -3700,6 +3791,8 @@ function Feat.selfTest()
   add(quests ~= nil, L"Görev defteri", quests and (#quests .. L" görev") or L"okunamadı")
   local _, kinds = safe(Feat.containers, Feat.bagIDs(), true)
   add(kinds ~= nil, L"Çanta", kinds and (kinds .. L" çeşit eşya") or L"okunamadı")
+  local _, spells = safe(Feat.spellbook)
+  add((spells or 0) > 0, L"Yetenek kitabı", spells and (spells .. L" büyü") or L"okunamadı")
   local own, shared = Feat.bankIDs()
   local inv = (DB.inv or {})[charKey()]
   add("info", L"Banka", string.format(L"%d kap%s; %s", #own, #shared > 0 and (L", hesap bankası " .. #shared .. L" sekme") or "",
@@ -4647,7 +4740,7 @@ Feat.SETTINGS = {
       {
         kind = "check",
         label = "Ayrıntılı karakter bilgisi",
-        help = "Deneyim, para, çanta özeti, yetenekler, beceriler, ekipman ve grup her soruyla gider. Kapalıyken yalnız yer, seviye, sınıf, hedef ve görev defteri gider.",
+        help = "Deneyim, para, çanta özeti, yetenekler, yetenek kitabındaki büyüler, beceriler, ekipman ve grup her soruyla gider. Kapalıyken yalnız yer, seviye, sınıf, hedef ve görev defteri gider.",
         get = function()
           return DB.richContext ~= false
         end,

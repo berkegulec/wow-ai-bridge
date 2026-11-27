@@ -11,13 +11,13 @@ Chat with an AI assistant from inside World of Warcraft: Forever. Type a questio
 
 Today the assistant is **Claude** (through Claude Code, using your Claude subscription). Support for **OpenAI Codex** and for direct API keys (Anthropic / OpenAI) is planned.
 
-> Türkçe açıklama: [README.tr.md](README.tr.md). The in-game addon (**AI Chat**, "AI Sohbet" in Turkish) and the Windows app (**WoW AI Bridge**) come in **English and Turkish**. The language follows the game (Turkish client or WoWTR installed) and Windows, and can be changed in each one's settings ("Dil / Language"); answers come in the addon's language, and in English the whole prompt and game context sent to Claude is English too. In game the command is `/ai` (`/aichat` and `/claude` also work).
+> Türkçe açıklama: [README.tr.md](README.tr.md). What's new: [CHANGELOG.md](CHANGELOG.md). The in-game addon (**AI Chat**, "AI Sohbet" in Turkish) and the Windows app (**WoW AI Bridge**) come in **English and Turkish**. The language follows the game (Turkish client or WoWTR installed) and Windows, and can be changed in each one's settings ("Dil / Language"); answers come in the addon's language, and in English the whole prompt and game context sent to Claude is English too. In game the command is `/ai` (`/aichat` and `/claude` also work).
 
 This is an unofficial fan project. It is not affiliated with or endorsed by Blizzard Entertainment, Anthropic or OpenAI.
 
 ## What it can do
 
-- **Ask anything in game.** The assistant sees your zone and coordinates, level, class, target, quest log, recent events (quests taken and finished, zones entered, level-ups, deaths) and, if you allow it, your XP, gold, bags, talents, skills, gear and group. Answers are about *your* character.
+- **Ask anything in game.** The assistant sees your zone and coordinates, level, class, target, quest log, recent events (quests taken and finished, zones entered, level-ups, deaths) and, if you allow it, your XP, gold, bags, talents, the spells in your spellbook (highest rank, pet abilities too), skills, gear and group. Guides and action bar layouts only use spells you know, and a guide adds a trainer step when there are new spells or ranks to learn. Answers are about *your* character.
 - **Map pins and quest tracking.** When the answer points to a place, a "Show on map" link drops a waypoint and turns the arrow toward it. "Select quest" tracks the related quest.
 - **Bags, bank and alts.** Attach your full bags, your bank (last seen state, plus the shared account bank) or all your characters: "What should I sell?", "Is there an upgrade in my bags?", "Which character has my Linen Cloth?". Tracked quests are marked and listed first when you attach a quest.
 - **Screenshots.** Attach a screenshot of what is on screen (talent tree, item, map) to your question.

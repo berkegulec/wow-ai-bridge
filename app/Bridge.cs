@@ -1111,7 +1111,7 @@ Writing rules:
 Örnek:
 @cubuk 1 Charge
 @cubuk 2 Heroic Strike
-- Yalnız oyuncunun bu seviyede ve sınıfta bildiği büyüleri yaz. Adları OYUN BAĞLAMI'ndaki istemci diline göre, oyunda göründüğü gibi yaz (enUS ise İngilizce); rütbe ya da açıklama ekleme.
+- Yalnız oyuncunun bildiği büyüleri yaz: OYUN BAĞLAMI'nda Yetenek kitabı satırı varsa yalnız oradakileri, yoksa bu seviyede ve sınıfta bilinenleri. Adları OYUN BAĞLAMI'ndaki istemci diline göre, oyunda göründüğü gibi yaz (enUS ise İngilizce); rütbe ya da açıklama ekleme.
 - Bu cevapta @makro ile yazdığın bir makronun adını da bir tuşa koyabilirsin.
 - Dizilimi cevabında kısaca metin olarak da anlat (hangi tuş ne zaman). En fazla 12 satır; oyuncu istemedikçe ve dizilim önermedikçe @cubuk yazma.";
 
@@ -1122,7 +1122,7 @@ Example:
 @cubuk 1 Charge
 @cubuk 2 Heroic Strike
 - Write @cubuk exactly like this (a fixed keyword, do not translate it).
-- Only list spells the player knows at this level and class. Write the names in the client language given in the GAME CONTEXT, as they appear in the game (English for enUS); do not add ranks or descriptions.
+- Only list spells the player knows: if the GAME CONTEXT has a Spellbook line, only the ones in it, otherwise the ones known at this level and class. Write the names in the client language given in the GAME CONTEXT, as they appear in the game (English for enUS); do not add ranks or descriptions.
 - You can also put the name of a macro you wrote with @makro in this answer on a key.
 - Also describe the layout briefly in the text of your answer (which key when). At most 12 lines; do not write @cubuk unless the player asks for a layout or you suggest one.";
 
@@ -1200,6 +1200,7 @@ Planı cevabında birkaç satırla anlat, sonra cevabın en sonuna yapılış s�
 - Yeri belli olmayan adımda bölge, x ve y boş kalsın: @adim Hearthstone'u Goldshire'a bağla | | | |
 - Adım metnini cevap dilinde yaz (örnekler Türkçe cevap içindir); @adim kelimesi her dilde aynen kalır.
 - Görev adını oyunda göründüğü gibi yaz; adım bir görevle ilgili değilse boş bırak.
+- OYUN BAĞLAMI'nda Yetenek kitabı satırı varsa planı oyuncunun bildiği büyülere göre kur; seviyesine göre eğitmende öğrenebileceği yeni büyü ya da rütbe varsa uygun yere bir eğitmen adımı koy.
 - Rehber modunda @nokta satırı ekleme: yerler adımlarda.";
 
     const string GuideRuleEn =
@@ -1210,6 +1211,7 @@ Example: @adim Pick up Wolves Across the Border from Marshal Dughan | Elwynn For
 - For a step without a set place, leave zone, x and y empty: @adim Set your Hearthstone to Goldshire | | | |
 - Write the step text in the answer language; write the word @adim exactly like this in every language (a fixed keyword, do not translate it).
 - Write the quest name as it appears in the game; leave it empty if the step is not about a quest.
+- If the GAME CONTEXT has a Spellbook line, build the plan around the spells the player knows; if for their level there are new spells or ranks to learn at the trainer, put a trainer step at a fitting place.
 - Do not add @nokta lines in guide mode: the places are in the steps.";
 
     // Her soruda: oyuncu isterse hatırlatma kurulur.

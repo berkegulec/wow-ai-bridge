@@ -72,6 +72,7 @@ local Feat = {}
 local function L(text) return text end -- Türkçe arayüz: çevirisiz
 local testLang = "tr"
 function Feat.lang() return testLang end
+function Feat.spellbook() return "Yetenek kitabı (bildiği büyüler, en yüksek rütbe): General: Attack", 1 end -- spelltest.py sınar
 local Side = { handlers = {} }
 local Death = { logging = true, events = 0 }
 local Remind = { list = function() return {} end }
