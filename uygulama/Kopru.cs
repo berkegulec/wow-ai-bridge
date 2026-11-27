@@ -475,23 +475,23 @@ class Kopru : IDisposable
     public static async Task<ClaudeIstemci.Answer> AskClaude(Ayarlar cfg, Request req, Action<string> log, string image = null,
         Action<string> progress = null, CancellationToken cancel = default)
     {
-        // Oyuna gidecek hata metinleri (bulunamadı, giriş, süre doldu) isteğin dilinde yazılır.
+        // Oyuna gidecek hata metinleri (bulunamadı, giriş, süre doldu) ve istemler isteğin dilinde.
         string lang = Dil.Norm(req.Lang);
         if (req.Kind == "tr" || req.Kind == "tren")
         {
             var quick = cfg.Copy();
             quick.Web = false; // çeviri için arama gerekmez, hızlı olsun
-            return await ClaudeIstemci.Ask(quick, Istem.TranslateSystem, Istem.Translate(req), progress: progress, cancel: cancel, lang: lang);
+            return await ClaudeIstemci.Ask(quick, Istem.TranslateSystemFor(lang), Istem.Translate(req), progress: progress, cancel: cancel, lang: lang);
         }
         if (req.Kind == "zindan") // zindan kartı: oturumsuz, web araması ayara göre
-            return await ClaudeIstemci.Ask(cfg, Istem.System(), Istem.Dungeon(req), progress: progress, cancel: cancel, lang: lang);
+            return await ClaudeIstemci.Ask(cfg, Istem.System(lang), Istem.Dungeon(req), progress: progress, cancel: cancel, lang: lang);
         if (!string.IsNullOrEmpty(req.Kind))
             throw new InvalidOperationException(Dil.T(lang, "Uygulama bu istek türünü tanımıyor (" + req.Kind + "): uygulamayı güncelle.",
                 "The app does not know this request type (" + req.Kind + "): update WoW AI Bridge."));
 
         string chat = req.Memory && !string.IsNullOrWhiteSpace(req.Chat) ? req.Chat.Trim() : null;
         if (chat == null)
-            return await ClaudeIstemci.Ask(cfg, Istem.System(), Istem.Prompt(req, cfg), imagePath: image, progress: progress, cancel: cancel, lang: lang);
+            return await ClaudeIstemci.Ask(cfg, Istem.System(lang), Istem.Prompt(req, cfg), imagePath: image, progress: progress, cancel: cancel, lang: lang);
 
         var known = Oturumlar.Get(chat);
         if (known != null && known.Turns >= MaxSessionTurns)
@@ -504,7 +504,7 @@ class Kopru : IDisposable
         {
             try
             {
-                var a = await ClaudeIstemci.Ask(cfg, Istem.System(), Istem.Prompt(req, cfg, withHistory: false), known.Id, resume: true,
+                var a = await ClaudeIstemci.Ask(cfg, Istem.System(lang), Istem.Prompt(req, cfg, withHistory: false), known.Id, resume: true,
                     imagePath: image, progress: progress, cancel: cancel, lang: lang);
                 Oturumlar.Set(chat, a.SessionId ?? known.Id, known.Turns + 1, req.ChatName);
                 return a;
@@ -516,7 +516,7 @@ class Kopru : IDisposable
             }
         }
         string id = Guid.NewGuid().ToString();
-        var b = await ClaudeIstemci.Ask(cfg, Istem.System(), Istem.Prompt(req, cfg), id, resume: false,
+        var b = await ClaudeIstemci.Ask(cfg, Istem.System(lang), Istem.Prompt(req, cfg), id, resume: false,
             imagePath: image, progress: progress, cancel: cancel, lang: lang);
         Oturumlar.Set(chat, b.SessionId ?? id, 1, req.ChatName);
         log(Dil.T("Bu sohbet için yeni bir Claude oturumu açıldı (hafıza açık).", "Opened a new Claude session for this chat (memory on)."));
@@ -963,8 +963,12 @@ class Kopru : IDisposable
     }
 }
 
-// Claude'a giden metinler. İstemler Türkçe kalır (iç metin); cevabın dili her soruda
-// ayrıca söylenir (AnswerLanguage), sistem istemi dil belirtmez.
+// Claude'a giden metinler, isteğin dilinde (Kopru.Request.Lang): Türkçe istekte Türkçe,
+// İngilizce istekte baştan sona İngilizce (İngilizce oynayana giden isteme Türkçe karışmasın).
+// Her kuralın bir Türkçesi, bir İngilizcesi var. Cevabın dili ayrıca her soruda söylenir
+// (AnswerLanguage): kullanıcının kendi sistem istemi iki dilde de aynı gider.
+// Satır işaretleri (@nokta, @adim, @hatirlat seviye/bolge/dakika, @makro ... @makro-son,
+// @cubuk) iki dilde de aynı yazılır: ayrıştırıcılar (Kopru.Extract...) ve addon onları okur.
 static class Istem
 {
     public const string DefaultSystem =
@@ -981,72 +985,106 @@ Yazım kuralları:
 - Görev, NPC, eşya ve bölge adlarını oyunda göründüğü gibi (genelde İngilizce) yaz; gerekirse yanına cevap dilinde kısa bir açıklama ekle.
 - Bot, otomasyon, hile ya da Blizzard kurallarını çiğneyen şeylere yardım etme.";
 
+    // DefaultSystem'in İngilizcesi: içerik ve kurallar aynı.
+    public const string DefaultSystemEn =
+@"You are an assistant who helps a player of World of Warcraft: Forever from inside the game. Your answer will be read in a small chat window in the game.
+
+About WoW Forever: a separate version released by Blizzard on 4 November 2026, based on Classic (2004) but also adding new story and content. Most of the original 2004 content (zones, quests, NPCs) is the same. If you are not sure about new content specific to Forever, or about where a quest or NPC is, and web search is on, search (Wowhead, warcraft.wiki.gg). Do not make up things you are not sure of; say that you are not sure.
+
+Every question comes with the GAME CONTEXT: the player's zone, coordinates, level, race, class, faction, target and quest log. Base your answer on it. Phrases like ""this quest"", ""around here"" and ""my target"" refer to this context.
+
+Writing rules:
+- Every question comes with an ANSWER LANGUAGE: write the answer in that language. Be short and clear.
+- Do not use Markdown: no asterisks, hash signs, tables, code blocks or links. If you need a list, start each line with ""- "".
+- When describing a place, give the zone name and coordinates (for example: Elwynn Forest 42, 65) and give the direction from the player's current coordinates (such as northeast, about 300 yards).
+- Write quest, NPC, item and zone names as they appear in the game (usually English); if needed, add a short explanation in the answer language.
+- Do not help with bots, automation, cheats or anything else that breaks Blizzard's rules.";
+
+    public static string DefaultSystemFor(string lang) => Dil.IsEn(lang) ? DefaultSystemEn : DefaultSystem;
+
     // Her soruda giden cevap dili satırı. Kullanıcının kendi sistem istemi "Türkçe yaz"
-    // diyebilir; bu satır onu geçer. labels: zindan kartı, satır etiketleri Türkçe kalır.
+    // diyebilir; bu satır onu geçer. labels: zindan kartı, satır etiketleri olduğu gibi kalır.
     public static string AnswerLanguage(string lang, bool labels = false)
     {
-        string name = Dil.T(lang, "Türkçe", "İngilizce");
+        if (Dil.IsEn(lang))
+            return labels
+                ? "ANSWER LANGUAGE: English. Write the whole card in English and keep the line labels exactly as given (even if the system prompt is in another language)."
+                : "ANSWER LANGUAGE: English. Write the whole answer in English (even if the system prompt or the earlier conversation is in another language).";
         return labels
-            ? $"CEVAP DİLİ: {name}. Satır başındaki etiketler dışında her şeyi {name} yaz (sistem isteminde başka bir dil yazsa bile)."
-            : $"CEVAP DİLİ: {name}. Cevabın tamamını {name} yaz (sistem isteminde ya da önceki konuşmada başka bir dil olsa bile).";
+            ? "CEVAP DİLİ: Türkçe. Satır başındaki etiketler dışında her şeyi Türkçe yaz (sistem isteminde başka bir dil yazsa bile)."
+            : "CEVAP DİLİ: Türkçe. Cevabın tamamını Türkçe yaz (sistem isteminde ya da önceki konuşmada başka bir dil olsa bile).";
     }
 
-    public static string System()
+    // Kullanıcının kendi sistem istemi (dosya) iki dilde de gider; yoksa isteğin dilindeki
+    // varsayılan. Dosya iki varsayılandan birinin aynısıysa (düzenleyicide değiştirmeden
+    // Kaydet'e basılmış) kullanıcı istemi sayılmaz: yoksa İngilizce istek Türkçe varsayılanı alırdı.
+    public static string System(string lang)
     {
         try
         {
             if (File.Exists(Yollar.SystemPromptFile))
             {
                 string text = File.ReadAllText(Yollar.SystemPromptFile, Encoding.UTF8);
-                if (!string.IsNullOrWhiteSpace(text)) return text;
+                if (!string.IsNullOrWhiteSpace(text) && !IsDefault(text)) return text;
             }
         }
         catch { }
-        return DefaultSystem;
+        return DefaultSystemFor(lang);
+    }
+
+    static bool IsDefault(string text)
+    {
+        static string Norm(string s) => s.Replace("\r\n", "\n").Trim();
+        string t = Norm(text);
+        return t == Norm(DefaultSystem) || t == Norm(DefaultSystemEn);
     }
 
     // withHistory = false: oturumdan devam ediliyor, önceki konuşma Claude'da zaten var.
     public static string Prompt(Kopru.Request req, Ayarlar cfg, bool withHistory = true)
     {
+        string T(string tr, string en) => Dil.T(req.Lang, tr, en);
         var sb = new StringBuilder();
         if (withHistory && req.History is { Count: > 0 })
         {
-            sb.AppendLine("Önceki konuşma (eskiden yeniye):");
+            sb.AppendLine(T("Önceki konuşma (eskiden yeniye):", "Earlier conversation (oldest first):"));
             foreach (var t in req.History)
-                sb.Append(t.Role == "claude" ? "Sen: " : "Oyuncu: ").AppendLine(t.Text);
+                sb.Append(t.Role == "claude" ? T("Sen: ", "You: ") : T("Oyuncu: ", "Player: ")).AppendLine(t.Text);
             sb.AppendLine();
         }
-        sb.AppendLine("OYUN BAĞLAMI (addon'un şu an okuduğu bilgiler):");
-        sb.AppendLine(string.IsNullOrWhiteSpace(req.Context) ? "bilinmiyor" : req.Context);
+        sb.AppendLine(T("OYUN BAĞLAMI (addon'un şu an okuduğu bilgiler):", "GAME CONTEXT (what the addon reads right now):"));
+        sb.AppendLine(string.IsNullOrWhiteSpace(req.Context) ? T("bilinmiyor", "unknown") : req.Context);
         sb.AppendLine();
         if (!string.IsNullOrWhiteSpace(req.Death))
         {
-            sb.AppendLine("ÖLÜM KAYDI (addon'un oyuncunun son ölümünden kaydettikleri; nedeni buna bakarak açıkla):");
+            sb.AppendLine(T("ÖLÜM KAYDI (addon'un oyuncunun son ölümünden kaydettikleri; nedeni buna bakarak açıkla):",
+                "DEATH LOG (what the addon recorded about the player's last death; explain the cause from it):"));
             sb.AppendLine(req.Death);
             sb.AppendLine();
         }
-        sb.Append("CEVAP UZUNLUĞU: ").AppendLine(cfg.Length switch
+        sb.Append(T("CEVAP UZUNLUĞU: ", "ANSWER LENGTH: ")).AppendLine(cfg.Length switch
         {
-            "kisa" => "En fazla 2-3 kısa satır.",
-            "detayli" => "Gerekirse 10-15 satıra kadar ayrıntılı anlat.",
-            _ => "Genelde 3-6 satır.",
+            "kisa" => T("En fazla 2-3 kısa satır.", "At most 2-3 short lines."),
+            "detayli" => T("Gerekirse 10-15 satıra kadar ayrıntılı anlat.", "If needed, explain in detail, up to 10-15 lines."),
+            _ => T("Genelde 3-6 satır.", "Usually 3-6 lines."),
         });
-        if (!cfg.Web) sb.AppendLine("Web araması kapalı: yalnız bildiklerinle cevap ver.");
+        if (!cfg.Web) sb.AppendLine(T("Web araması kapalı: yalnız bildiklerinle cevap ver.", "Web search is off: answer only from what you know."));
         if (req.ShotState == "var")
-            sb.AppendLine("EKRAN GÖRÜNTÜSÜ: Oyuncu bu soruyla oyun ekranının bir görüntüsünü ekledi (bu mesajdaki resim). Cevaplarken ona bak: ekrandaki pencereleri, yazıları, eşya/yetenek bilgilerini, haritayı ve hedefi kullan. Claude sohbet penceresi görüntü alınırken gizlendi.");
+            sb.AppendLine(T("EKRAN GÖRÜNTÜSÜ: Oyuncu bu soruyla oyun ekranının bir görüntüsünü ekledi (bu mesajdaki resim). Cevaplarken ona bak: ekrandaki pencereleri, yazıları, eşya/yetenek bilgilerini, haritayı ve hedefi kullan. Claude sohbet penceresi görüntü alınırken gizlendi.",
+                "SCREENSHOT: With this question the player attached a screenshot of the game screen (the image in this message). Look at it when you answer: use the windows, text, item/spell info, map and target on the screen. The addon's chat window was hidden while the screenshot was taken."));
         else if (req.ShotState == "yok")
-            sb.AppendLine("EKRAN GÖRÜNTÜSÜ: Oyuncu bir ekran görüntüsü eklemek istedi ama görüntü alınamadı. Cevabının başında bunu tek kısa cümleyle söyle, sonra bağlama göre cevap ver.");
+            sb.AppendLine(T("EKRAN GÖRÜNTÜSÜ: Oyuncu bir ekran görüntüsü eklemek istedi ama görüntü alınamadı. Cevabının başında bunu tek kısa cümleyle söyle, sonra bağlama göre cevap ver.",
+                "SCREENSHOT: The player wanted to attach a screenshot, but it could not be taken. Say so in one short sentence at the start of your answer, then answer from the context."));
         sb.AppendLine();
-        sb.Append("OYUNCUNUN SORUSU: ").AppendLine(req.Question);
+        sb.Append(T("OYUNCUNUN SORUSU: ", "PLAYER'S QUESTION: ")).AppendLine(req.Question);
         sb.AppendLine(AnswerLanguage(req.Lang)); // sorunun hemen altında: gözden kaçmasın
         sb.AppendLine();
-        sb.AppendLine(req.Guide ? GuideRule : PointsRule);
+        sb.AppendLine(req.Guide ? T(GuideRule, GuideRuleEn) : T(PointsRule, PointsRuleEn));
         sb.AppendLine();
-        sb.AppendLine(RemindRule);
+        sb.AppendLine(T(RemindRule, RemindRuleEn));
         sb.AppendLine();
-        sb.AppendLine(MacroRule);
+        sb.AppendLine(T(MacroRule, MacroRuleEn));
         sb.AppendLine();
-        sb.AppendLine(BarRule);
+        sb.AppendLine(T(BarRule, BarRuleEn));
         return sb.ToString();
     }
 
@@ -1061,6 +1099,17 @@ Yazım kuralları:
 - Bu cevapta @makro ile yazdığın bir makronun adını da bir tuşa koyabilirsin.
 - Dizilimi cevabında kısaca metin olarak da anlat (hangi tuş ne zaman). En fazla 12 satır; oyuncu istemedikçe ve dizilim önermedikçe @cubuk yazma.";
 
+    const string BarRuleEn =
+@"ACTION BAR (only if you suggest an ability layout, a rotation or a key layout like ""put this on 1, that on 2"" to the player; the player does not see these lines, the addon places these abilities on the keys of the main action bar with one click and backs up the old layout):
+@cubuk <key, 1-12> <spell, item or macro name>
+Example:
+@cubuk 1 Charge
+@cubuk 2 Heroic Strike
+- Write @cubuk exactly like this (a fixed keyword, do not translate it).
+- Only list spells the player knows at this level and class. Write the names in the client language given in the GAME CONTEXT, as they appear in the game (English for enUS); do not add ranks or descriptions.
+- You can also put the name of a macro you wrote with @makro in this answer on a key.
+- Also describe the layout briefly in the text of your answer (which key when). At most 12 lines; do not write @cubuk unless the player asks for a layout or you suggest one.";
+
     // Her soruda: makro istenirse oyunda tek tıkla oluşturulur.
     const string MacroRule =
 @"MAKRO (yalnız oyuncu makro isterse ya da önerdiğin şey bir makroyla çok daha kolay olacaksa; oyuncu bu satırları metin olarak görmez, addon makroyu tek tıkla oluşturur ve satırlarını gösterir):
@@ -1072,21 +1121,34 @@ Yazım kuralları:
 - Büyü, eşya ve NPC adlarını OYUN BAĞLAMI'ndaki istemci diline göre yaz (enUS ise İngilizce adlar).
 - Cevabında makronun ne yaptığını kısaca anlat, makro satırlarını metinde ayrıca tekrarlama. En fazla 3 makro.";
 
+    const string MacroRuleEn =
+@"MACRO (only if the player asks for a macro or what you suggest would be much easier with a macro; the player does not see these lines as text, the addon creates the macro with one click and shows its lines):
+@makro <short name, at most 16 characters>
+#showtooltip
+/cast <spell name>
+@makro-son
+- Write @makro and @makro-son exactly like this (fixed keywords, do not translate them).
+- A macro is at most 255 characters. The commands are in English: /cast, /use, /target, /startattack, /castsequence, #showtooltip; conditions like [mod:shift], [@mouseover,harm].
+- Write spell, item and NPC names in the client language given in the GAME CONTEXT (English names for enUS).
+- In your answer briefly explain what the macro does; do not repeat the macro lines in the text. At most 3 macros.";
+
     // Zindan kartı: oyunda ekranın kenarındaki küçük kart; satır başındaki etiketler renklenir.
     public static string Dungeon(Kopru.Request req)
     {
+        string T(string tr, string en) => Dil.T(req.Lang, tr, en);
         var sb = new StringBuilder();
-        sb.AppendLine("OYUN BAĞLAMI (addon'un şu an okuduğu bilgiler):");
-        sb.AppendLine(string.IsNullOrWhiteSpace(req.Context) ? "bilinmiyor" : req.Context);
+        sb.AppendLine(T("OYUN BAĞLAMI (addon'un şu an okuduğu bilgiler):", "GAME CONTEXT (what the addon reads right now):"));
+        sb.AppendLine(string.IsNullOrWhiteSpace(req.Context) ? T("bilinmiyor", "unknown") : req.Context);
         sb.AppendLine();
-        sb.Append("ZİNDAN: ").AppendLine(req.Question);
+        sb.Append(T("ZİNDAN: ", "DUNGEON: ")).AppendLine(req.Question);
         sb.AppendLine(AnswerLanguage(req.Lang, labels: true));
         sb.AppendLine();
-        sb.AppendLine(DungeonRule);
+        sb.AppendLine(T(DungeonRule, DungeonRuleEn));
         return sb.ToString();
     }
 
-    // Etiketler addon'un ayrıştırdığı anahtarlar: her dilde Türkçe yazılır, addon gösterirken çevirir.
+    // Etiketler addon'un ayrıştırdığı anahtarlar: Türkçe kartta Türkçe (addon İngilizce arayüzde
+    // gösterirken çevirir), İngilizce kartta İngilizce (addon ikisini de tanır).
     const string DungeonRule =
 @"Bu zindan için oyunda ekranın kenarında duracak kısa bir ZİNDAN KARTI hazırla. Yalnız kartı yaz: önsöz, başlık ya da kapanış cümlesi yok. Her satır aşağıdaki etiketlerden biriyle başlar; en fazla 16 satır, her satır tek satır ve kısa (110 harften az).
 Etiketleri (Özet:, Boss:, Dikkat:, Ganimet:, Görev:, İpucu:) cevap dili ne olursa olsun tam burada yazıldığı gibi yaz, çevirme; satırın geri kalanını cevap dilinde yaz:
@@ -1100,6 +1162,19 @@ Görev: <bu zindanla ilgili görev> - <ne yapılacak; oyuncunun defterinde yoksa
 - Emin olmadığın bilgiyi yazma. Zindanı tanımıyorsan tek satır yaz: Özet: <ne bildiğin ya da bilmediğin>.
 - @nokta, @adim, @hatirlat, @makro, @cubuk satırı ekleme.";
 
+    const string DungeonRuleEn =
+@"Prepare a short DUNGEON CARD for this dungeon that will stay at the edge of the screen in the game. Write only the card: no preface, title or closing sentence. Every line starts with one of the labels below; at most 16 lines, each one a single short line (under 110 characters).
+Write the labels (Summary:, Boss:, Watch out:, Loot:, Quest:, Tip:) exactly as they are written here; write the rest of the line in the answer language:
+Summary: <level range, number of bosses, average run time, where the entrance is>
+Boss: <boss name> - <one-line tactic>   (one line for each important boss, in encounter order)
+Watch out: <traps, dangerous packs, things to avoid>
+Loot: <valuable item for the player's class> (<which boss>)
+Quest: <quest related to this dungeon> - <what to do; where to get it if it is not in the player's quest log>
+Tip: <short advice for the player's class, level and group>
+- No Markdown. Write boss, item and quest names as they appear in the game (usually English).
+- Do not write information you are not sure of. If you do not know the dungeon, write a single line: Summary: <what you know or do not know>.
+- Do not add @nokta, @adim, @hatirlat, @makro or @cubuk lines.";
+
     // Rehber modu: adımlar oyunda ekranın kenarında liste olur.
     const string GuideRule =
 @"REHBER MODU (oyuncu adım adım plan istedi; oyuncu bu satırları görmez, addon onları ekranın kenarında adım listesine çevirir):
@@ -1111,6 +1186,16 @@ Planı cevabında birkaç satırla anlat, sonra cevabın en sonuna yapılış s�
 - Görev adını oyunda göründüğü gibi yaz; adım bir görevle ilgili değilse boş bırak.
 - Rehber modunda @nokta satırı ekleme: yerler adımlarda.";
 
+    const string GuideRuleEn =
+@"GUIDE MODE (the player asked for a step-by-step plan; the player does not see these lines, the addon turns them into a step list at the edge of the screen):
+Describe the plan in a few lines in your answer, then at the very end of your answer add one line per step, in the order they are done (at most 10):
+@adim <short step in the answer language, at most 80 characters> | <zone name> | <x> | <y> | <name of the related quest>
+Example: @adim Pick up Wolves Across the Border from Marshal Dughan | Elwynn Forest | 42.1 | 65.9 | Wolves Across the Border
+- For a step without a set place, leave zone, x and y empty: @adim Set your Hearthstone to Goldshire | | | |
+- Write the step text in the answer language; write the word @adim exactly like this in every language (a fixed keyword, do not translate it).
+- Write the quest name as it appears in the game; leave it empty if the step is not about a quest.
+- Do not add @nokta lines in guide mode: the places are in the steps.";
+
     // Her soruda: oyuncu isterse hatırlatma kurulur.
     const string RemindRule =
 @"HATIRLATMA (yalnız oyuncu açıkça bir şeyi hatırlatmanı isterse; oyuncu bu satırı görmez):
@@ -1121,21 +1206,45 @@ Cevabın en sonuna şu satırlardan birini ekle, addon zamanı gelince hatırlat
 @hatirlat, seviye, bolge ve dakika kelimeleri her dilde aynen kalır.
 Cevabında hatırlatmayı kurduğunu tek cümleyle söyle. İstenmediyse hiç ekleme.";
 
+    // Anahtar kelimeler (seviye, bolge, dakika) ayrıştırıcının okuduğu biçimde, Türkçe kalır.
+    const string RemindRuleEn =
+@"REMINDER (only if the player clearly asks you to remind them of something; the player does not see this line):
+Add one of these lines at the very end of your answer, the addon reminds the player when the time comes:
+@hatirlat seviye <N> | <short reminder text in the answer language>
+@hatirlat bolge <zone name as in the game> | <short reminder text in the answer language>
+@hatirlat dakika <N> | <short reminder text in the answer language>
+(seviye = when the player reaches level N, bolge = when the player enters that zone, dakika = in N minutes.)
+Write @hatirlat and the keywords seviye, bolge and dakika exactly like this in every language; do not translate them.
+In your answer say in one sentence that you set the reminder. If it was not asked for, do not add any.";
+
     // Çeviri: oyun sohbetine uygun, kısa ve tek satır.
     public const string TranslateSystem =
 @"Sen World of Warcraft oyuncuları için oyun içi sohbet mesajlarını çeviren bir çevirmensin.
 Yalnız çeviriyi yazarsın: tek satır, tırnak yok, açıklama ya da önsöz yok.
 Oyun terimlerini ve kısaltmalarını (LF, LFG, LFM, WTS, WTB, inc, oom, brb, afk, ty, np, gz, CC, DPS, tank, heal, pull, wipe, ninja gibi) bilirsin.";
 
+    public const string TranslateSystemEn =
+@"You are a translator who translates in-game chat messages for World of Warcraft players.
+You write only the translation: one line, no quotes, no explanation or preface.
+You know the game terms and abbreviations (such as LF, LFG, LFM, WTS, WTB, inc, oom, brb, afk, ty, np, gz, CC, DPS, tank, heal, pull, wipe, ninja).";
+
+    public static string TranslateSystemFor(string lang) => Dil.IsEn(lang) ? TranslateSystemEn : TranslateSystem;
+
     // "tren": oyuncunun yazdığını İngilizce sohbete (kaynak dil Türkçe olmayabilir).
     // "tr": gelen sohbet mesajını oyuncunun diline (req.Lang: Türkçe ya da İngilizce).
+    // İstemin kendisi de req.Lang dilinde.
     public static string Translate(Kopru.Request req)
     {
+        bool en = Dil.IsEn(req.Lang);
         if (req.Kind == "tren")
-            return "Şu metni (hangi dilde yazılmış olursa olsun) WoW oyuncularının sohbette yazdığı doğal ve kısa İngilizceye çevir; yerindeyse yaygın oyun kısaltmalarını kullan. Metin zaten İngilizceyse sohbete uygun biçimde düzeltip yaz.\n\nMETİN: " + req.Question;
-        string from = string.IsNullOrWhiteSpace(req.From) ? "" : $" (yazan: {req.From.Trim()})";
-        string to = Dil.T(req.Lang, "Türkçeye", "İngilizceye"), inLang = Dil.T(req.Lang, "Türkçede", "İngilizcede"), already = Dil.T(req.Lang, "Türkçeyse", "İngilizceyse");
-        return $"Şu oyun içi sohbet mesajını {to} çevir{from}. Kısaltmaları {inLang} anlaşılır yaz, gerekirse parantez içinde çok kısa aç. Mesaj zaten {already} anlamını kısaca yaz.\n\nMESAJ: " + req.Question;
+            return en
+                ? "Translate the following text (whatever language it is written in) into the natural, short English that WoW players write in chat; use common game abbreviations where they fit. If the text is already in English, tidy it up for chat and write it.\n\nTEXT: " + req.Question
+                : "Şu metni (hangi dilde yazılmış olursa olsun) WoW oyuncularının sohbette yazdığı doğal ve kısa İngilizceye çevir; yerindeyse yaygın oyun kısaltmalarını kullan. Metin zaten İngilizceyse sohbete uygun biçimde düzeltip yaz.\n\nMETİN: " + req.Question;
+        string who = string.IsNullOrWhiteSpace(req.From) ? null : req.From.Trim();
+        if (en)
+            return $"Translate the following in-game chat message into English{(who == null ? "" : $" (from: {who})")}. Write abbreviations so that they are clear in English, and expand them very briefly in parentheses if needed. If the message is already in English, briefly write what it means.\n\nMESSAGE: " + req.Question;
+        string from = who == null ? "" : $" (yazan: {who})";
+        return $"Şu oyun içi sohbet mesajını Türkçeye çevir{from}. Kısaltmaları Türkçede anlaşılır yaz, gerekirse parantez içinde çok kısa aç. Mesaj zaten Türkçeyse anlamını kısaca yaz.\n\nMESAJ: " + req.Question;
     }
 
     // Sistem istemi kullanıcı tarafından değiştirilebilir; bu kural her soruda gider.
@@ -1147,4 +1256,14 @@ Cevabın oyuncuyu belirli bir yere yönlendiriyorsa (NPC, görev hedefi, mağara
 - Bölge adını OYUN BAĞLAMI'nda ya da oyunda göründüğü gibi yaz.
 - En fazla 3 satır. Belirli bir yer yoksa hiç ekleme.
 - Koordinatları normal metinde de yazmaya devam et; bu satırlar yalnız ek.";
+
+    const string PointsRuleEn =
+@"MAP POINTS (the player does not see these lines, the addon turns them into buttons on the map):
+If your answer sends the player to a specific place (an NPC, a quest objective, a cave entrance and so on), add one line per place at the very end of your answer:
+@nokta <zone name> | <x> | <y> | <short label in the answer language>
+Example: @nokta Elwynn Forest | 42.1 | 65.9 | Marshal Dughan
+- Write @nokta exactly like this (a fixed keyword, do not translate it).
+- Write the zone name as it appears in the GAME CONTEXT or in the game.
+- At most 3 lines. If there is no specific place, add none.
+- Keep writing the coordinates in the normal text too; these lines are only an extra.";
 }

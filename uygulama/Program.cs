@@ -360,7 +360,7 @@ static class Program
         return results.All(x => x.Ok) ? 0 : 1;
     }
 
-    // --alti-sinama [--cevrimdisi]: 0.6 özellikleri. Makro ayıklayıcı ve posta kutusu
+    // --alti-sinama [--cevrimdisi]: 0.6 özellikleri. Makro ayıklayıcı, posta kutusu ve istem dili
     // (Claude'suz), sonra gerçek çağrılar: makro isteyen soru ve zindan kartı.
     static int Features06Test(bool offlineOnly)
     {
@@ -407,17 +407,72 @@ static class Program
             Check("lang alanı okunuyor", json.Lang == "en");
             string enPrompt = Istem.Prompt(json, cfg), trPrompt = Istem.Prompt(new Kopru.Request { Question = "Hogger nerede?" }, cfg);
             Check("Lang en: istemde İngilizce cevap dili, sorunun hemen altında",
-                enPrompt.Contains("OYUNCUNUN SORUSU: Where is Hogger?" + Environment.NewLine + Istem.AnswerLanguage("en")) && enPrompt.Contains("CEVAP DİLİ: İngilizce.") && !enPrompt.Contains("CEVAP DİLİ: Türkçe"));
+                enPrompt.Contains("PLAYER'S QUESTION: Where is Hogger?" + Environment.NewLine + Istem.AnswerLanguage("en"))
+                && enPrompt.Contains("ANSWER LANGUAGE: English. Write the whole answer in English (even if the system prompt or the earlier conversation is in another language).")
+                && !enPrompt.Contains("CEVAP DİLİ"));
             Check("Lang yok: Türkçe cevap dili", trPrompt.Contains("CEVAP DİLİ: Türkçe.") && !trPrompt.Contains("CEVAP DİLİ: İngilizce"));
-            Check("varsayılan sistem istemi dil dayatmıyor", !Istem.DefaultSystem.Contains("Türkçe yaz") && !Istem.DefaultSystem.Contains("Türkçe açıklama"));
+            Check("Lang yok ya da tr: istem Türkçe, ikisi aynı", !trPrompt.Contains("ANSWER LANGUAGE") && !trPrompt.Contains("GAME CONTEXT")
+                && trPrompt == Istem.Prompt(new Kopru.Request { Question = "Hogger nerede?", Lang = "tr" }, cfg));
+            Check("varsayılan sistem istemi dil dayatmıyor", !Istem.DefaultSystem.Contains("Türkçe yaz") && !Istem.DefaultSystem.Contains("Türkçe açıklama")
+                && !Istem.DefaultSystemEn.Contains("in English"));
+            Check("varsayılan sistem istemi isteğin dilinde", Istem.DefaultSystemFor("en") == Istem.DefaultSystemEn
+                && Istem.DefaultSystemFor(null) == Istem.DefaultSystem && Istem.DefaultSystemFor("tr") == Istem.DefaultSystem);
             string enCard = Istem.Dungeon(new Kopru.Request { Question = "The Deadmines", Context = context, Lang = "en" });
-            Check("zindan kartı (en): İngilizce cevap dili, etiketler Türkçe",
-                enCard.Contains("CEVAP DİLİ: İngilizce.") && new[] { "Özet:", "Boss:", "Dikkat:", "Ganimet:", "Görev:", "İpucu:" }.All(enCard.Contains));
+            string trCard = Istem.Dungeon(new Kopru.Request { Question = "The Deadmines", Context = context });
+            string[] enLabels = { "Summary:", "Boss:", "Watch out:", "Loot:", "Quest:", "Tip:" }, trLabels = { "Özet:", "Boss:", "Dikkat:", "Ganimet:", "Görev:", "İpucu:" };
+            Check("zindan kartı (en): İngilizce cevap dili ve İngilizce etiketler",
+                enCard.Contains("DUNGEON: The Deadmines") && enCard.Contains(Istem.AnswerLanguage("en", labels: true))
+                && enLabels.All(enCard.Contains) && !trLabels.Where(x => x != "Boss:").Any(enCard.Contains));
+            Check("zindan kartı (tr): Türkçe cevap dili ve Türkçe etiketler",
+                trCard.Contains("CEVAP DİLİ: Türkçe.") && trLabels.All(trCard.Contains) && !enLabels.Where(x => x != "Boss:").Any(trCard.Contains));
             string trEn = Istem.Translate(new Kopru.Request { Kind = "tr", Question = "LF1M tank", Lang = "en" });
-            Check("çeviri tr türü, Lang en: İngilizceye", trEn.Contains("İngilizceye çevir") && !trEn.Contains("Türkçe"));
+            Check("çeviri tr türü, Lang en: İngilizceye", trEn.Contains("into English") && !trEn.Contains("Türkçe") && !trEn.Contains("İngilizce"));
             Check("çeviri tr türü, Lang yok: Türkçeye", Istem.Translate(new Kopru.Request { Kind = "tr", Question = "LF1M tank" }).Contains("Türkçeye çevir"));
             Check("çeviri tren türü: kaynak Türkçe sayılmıyor", !Istem.Translate(new Kopru.Request { Kind = "tren", Question = "x" }).Contains("Türkçe metni"));
             Check("oyuna giden metin isteğin dilinde", Dil.T("en", "a", "b") == "b" && Dil.T(null, "a", "b") == "a" && Dil.T("", "a", "b") == "a" && Dil.T("EN", "a", "b") == "b");
+
+            // Lang en: istemin tamamı İngilizce. Türkçe harf yalnız isteğin kendi alanlarından gelebilir
+            // (oyuncunun sorusu, bağlam, geçmiş, mesajı yazanın adı): onlar çıkarılınca hiç kalmamalı.
+            var history = new List<Kopru.Turn> { new() { Role = "oyuncu", Text = "selam, nasılsın" }, new() { Role = "claude", Text = "iyiyim" } };
+            var enFull = new Kopru.Request { Question = "Where is Hogger?", Context = "Zone: Westfall, 56.3, 47.5.", Death = "Killing blow: Fireball", History = history, ShotState = "var", Lang = "en" };
+            var enGuideReq = new Kopru.Request { Question = "Plan to level 20", Context = "Zone: Westfall", Guide = true, ShotState = "yok", History = history, Lang = "en" };
+            var trGuideReq = new Kopru.Request { Question = "20'ye kadar plan", Context = context, Guide = true };
+            var shortOff = cfg.Copy(); shortOff.Length = "kisa"; shortOff.Web = false;
+            var longOn = cfg.Copy(); longOn.Length = "detayli"; longOn.Web = true;
+            var normal = cfg.Copy(); normal.Length = "normal";
+            var enTranslate = new Kopru.Request { Kind = "tr", Question = "selam millet", From = "Çağrı-Realm", Lang = "en" };
+            var enTren = new Kopru.Request { Kind = "tren", Question = "grup arıyorum, tankım", Lang = "en" };
+            string enAll = string.Join("\n", Istem.DefaultSystemFor("en"),
+                Istem.Prompt(enFull, shortOff), Istem.Prompt(enFull, normal, withHistory: false), Istem.Prompt(enGuideReq, longOn),
+                Istem.Dungeon(new Kopru.Request { Question = "The Deadmines", Context = "Zone: Westfall", Lang = "en" }),
+                Istem.Dungeon(new Kopru.Request { Question = "The Deadmines", Lang = "en" }),
+                Istem.TranslateSystemFor("en"), Istem.Translate(enTranslate), Istem.Translate(enTren));
+            string stripped = enAll;
+            foreach (var field in new[] { enFull.Question, enFull.Context, enFull.Death, enGuideReq.Question, enGuideReq.Context, enTranslate.Question, enTranslate.From, enTren.Question }
+                         .Concat(history.Select(t => t.Text)))
+                stripped = stripped.Replace(field, "");
+            const string turkish = "çğıöşüÇĞİÖŞÜ";
+            int bad = stripped.IndexOfAny(turkish.ToCharArray());
+            if (bad >= 0) Console.WriteLine("  Türkçe harf: ..." + stripped.Substring(Math.Max(0, bad - 40), Math.Min(80, stripped.Length - Math.Max(0, bad - 40))).Replace("\n", " / ") + "...");
+            // İkinci koşul: alanlardaki Türkçe harfler istemde görünüyor, yani sınama boşa geçmiyor.
+            Check("Lang en: istemin tamamında (istek alanları dışında) Türkçe harf yok", bad < 0 && enAll.IndexOfAny(turkish.ToCharArray()) >= 0);
+            Check("Lang en: İngilizce başlıklar ve yedek metinler",
+                new[] { "Earlier conversation (oldest first):", "You: iyiyim", "Player: selam", "GAME CONTEXT (what the addon reads right now):", "DEATH LOG (",
+                    "ANSWER LENGTH: At most 2-3 short lines.", "ANSWER LENGTH: Usually 3-6 lines.", "ANSWER LENGTH: If needed, explain in detail", "Web search is off",
+                    "SCREENSHOT: With this question", "SCREENSHOT: The player wanted", "GUIDE MODE", "MAP POINTS", "REMINDER", "MACRO", "ACTION BAR",
+                    "GAME CONTEXT (what the addon reads right now):" + Environment.NewLine + "unknown", "into English (from: Çağrı-Realm)", "TEXT: grup" }.All(enAll.Contains));
+            // İşaretler iki dilde aynı: ayrıştırıcılar ve addon bunları okur.
+            string[] tokens = { "@nokta <", "@adim <", "@hatirlat seviye <N> | ", "@hatirlat bolge <", "@hatirlat dakika <N> | ", "@makro <", "\n@makro-son", "@cubuk <", "@cubuk 1 Charge" };
+            string trAll = Istem.Prompt(new Kopru.Request { Question = "x", Context = context }, cfg) + Istem.Prompt(trGuideReq, cfg);
+            Check("işaretler ve anahtar kelimeler iki dilde aynen", tokens.All(enAll.Contains) && tokens.All(trAll.Contains)
+                && new[] { "seviye, bolge and dakika exactly", "@makro and @makro-son exactly", "@cubuk exactly", "@nokta exactly", "@adim exactly" }.All(enAll.Contains));
+            int[] Marks(string p) => new[] { Kopru.ExtractPoints(p, out _).Count, Kopru.ExtractSteps(p, out _).Count, Kopru.ExtractReminders(p, out _).Count,
+                Kopru.ExtractMacros(p, out _).Count, Kopru.ExtractBar(p, out _).Count };
+            var enPlainMarks = Marks(Istem.Prompt(enFull, cfg)); var trPlainMarks = Marks(Istem.Prompt(new Kopru.Request { Question = "x", Context = context }, cfg));
+            var enGuideMarks = Marks(Istem.Prompt(enGuideReq, cfg)); var trGuideMarks = Marks(Istem.Prompt(trGuideReq, cfg));
+            Console.WriteLine($"  istemdeki örnek satırlar (nokta, adım, hatırlatma, makro, çubuk): tr {string.Join(",", trPlainMarks)} / {string.Join(",", trGuideMarks)}, en {string.Join(",", enPlainMarks)} / {string.Join(",", enGuideMarks)}");
+            Check("örnek satırlar iki dilde ayrıştırıcıda aynı sonucu veriyor", enPlainMarks.SequenceEqual(trPlainMarks) && enGuideMarks.SequenceEqual(trGuideMarks)
+                && enPlainMarks[2] == 1 && enPlainMarks[3] == 1 && enPlainMarks[4] == 2 && enGuideMarks[1] == 1);
 
             if (!offlineOnly)
             {

@@ -11,7 +11,7 @@ Chat with an AI assistant from inside World of Warcraft: Forever. Type a questio
 
 Today the assistant is **Claude** (through Claude Code, using your Claude subscription). Support for **OpenAI Codex** and for direct API keys (Anthropic / OpenAI) is planned.
 
-> Türkçe açıklama: [BENIOKU.md](BENIOKU.md). The in-game addon (**AI Chat**, "AI Sohbet" in Turkish) and the Windows app (**WoW AI Bridge**) come in **English and Turkish**. The language follows the game (Turkish client or WoWTR installed) and Windows, and can be changed in each one's settings ("Dil / Language"); answers come in the addon's language. In game the command is `/ai` (`/aichat` and `/claude` also work).
+> Türkçe açıklama: [BENIOKU.md](BENIOKU.md). The in-game addon (**AI Chat**, "AI Sohbet" in Turkish) and the Windows app (**WoW AI Bridge**) come in **English and Turkish**. The language follows the game (Turkish client or WoWTR installed) and Windows, and can be changed in each one's settings ("Dil / Language"); answers come in the addon's language, and in English the whole prompt and game context sent to Claude is English too. In game the command is `/ai` (`/aichat` and `/claude` also work).
 
 This is an unofficial fan project. It is not affiliated with or endorsed by Blizzard Entertainment, Anthropic or OpenAI.
 

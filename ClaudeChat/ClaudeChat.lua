@@ -88,7 +88,8 @@ local Feat = {}
 -- Dil: arayüz ve cevaplar Türkçe ya da İngilizce (DB.lang: nil = otomatik, "tr", "en").
 -- Yazıların anahtarı Türkçesi: L"..." İngilizcede Locale_en.lua'daki karşılığını verir
 -- (yoksa Türkçesini). Dosya düzeyindeki tablolar ayarlar okunmadan kurulur; onları
--- Feat.localize oyun açılınca bir kez çevirir. Claude'a giden bağlam Türkçe kalır.
+-- Feat.localize oyun açılınca bir kez çevirir. Claude'a giden oyun bağlamı da seçili
+-- dilde gider (görev, eşya, bölge adları oyunun kendi dilinde kalır).
 local L
 do
   local EN = ns.EN or {}
@@ -344,7 +345,7 @@ function questLog()
         for j = 1, ((GetNumQuestLeaderBoards and GetNumQuestLeaderBoards(i)) or 0) do
           local text, _, finished = GetQuestLogLeaderBoard(j, i)
           if text and text ~= "" then
-            objectives[#objectives + 1] = text .. (finished and " (tamam)" or "")
+            objectives[#objectives + 1] = text .. (finished and L" (tamam)" or "")
           end
         end
         quests[#quests + 1] = {
@@ -369,21 +370,21 @@ local function locationText()
   end
   local mapName, x, y = safe(mapPosition)
   if mapName and mapName ~= zone then
-    where = where .. " (harita: " .. mapName .. ")"
+    where = where .. L" (harita: " .. mapName .. ")"
   end
   if x and y and (x > 0 or y > 0) then
-    where = where .. string.format(", koordinat %.1f %.1f", x * 100, y * 100)
+    where = where .. string.format(L", koordinat %.1f %.1f", x * 100, y * 100)
   end
   local inInstance, instanceType = IsInInstance()
   if inInstance then
     where = where .. " [instance: " .. tostring(instanceType) .. "]"
   end
-  return "Konum: " .. where
+  return L"Konum: " .. where
 end
 
 local function characterText()
   return string.format(
-    "Karakter: seviye %s %s %s, %s",
+    L"Karakter: seviye %s %s %s, %s",
     UnitLevel("player") or "?",
     UnitRace("player") or "?",
     UnitClass("player") or "?",
@@ -398,14 +399,14 @@ local function targetText()
   local level = UnitLevel("target")
   local kind
   if UnitIsPlayer("target") then
-    kind = "oyuncu"
+    kind = L"oyuncu"
   elseif UnitIsFriend("player", "target") then
-    kind = "dost NPC"
+    kind = L"dost NPC"
   else
-    kind = "düşman/nötr NPC"
+    kind = L"düşman/nötr NPC"
   end
   return string.format(
-    "Hedef: %s (seviye %s, %s)",
+    L"Hedef: %s (seviye %s, %s)",
     UnitName("target") or "?",
     (level and level > 0) and level or "??",
     kind
@@ -415,7 +416,7 @@ end
 local function questText()
   local quests = questLog()
   if #quests == 0 then
-    return "Görev defteri: boş"
+    return L"Görev defteri: boş"
   end
   local list = {}
   for i = 1, math.min(#quests, MAX_QUESTS) do
@@ -425,14 +426,14 @@ local function questText()
       line = line .. " (id " .. q.id .. ")"
     end
     if q.done then
-      line = line .. " - teslime hazır"
+      line = line .. L" - teslime hazır"
     end
     if #q.objectives > 0 then
       line = line .. ": " .. table.concat(q.objectives, ", ")
     end
     list[#list + 1] = line
   end
-  return "Görev defteri: " .. table.concat(list, " ; ")
+  return L"Görev defteri: " .. table.concat(list, " ; ")
 end
 
 -- Gizli değer (Midnight) ya da boşsa nil.
@@ -469,10 +470,10 @@ local function xpText()
     return nil
   end
   local cur = UnitXP("player") or 0
-  local text = string.format("Deneyim: %d/%d (yüzde %d)", cur, max, math.floor(cur * 100 / max))
+  local text = string.format(L"Deneyim: %d/%d (yüzde %d)", cur, max, math.floor(cur * 100 / max))
   local rested = GetXPExhaustion and GetXPExhaustion()
   if rested and rested > 0 then
-    text = text .. ", dinlenmiş bonus " .. rested
+    text = text .. L", dinlenmiş bonus " .. rested
   end
   return text
 end
@@ -482,7 +483,7 @@ local function moneyText()
   if not c then
     return nil
   end
-  return string.format("Para: %d altın %d gümüş %d bakır", math.floor(c / 10000), math.floor(c / 100) % 100, c % 100)
+  return string.format(L"Para: %d altın %d gümüş %d bakır", math.floor(c / 10000), math.floor(c / 100) % 100, c % 100)
 end
 
 local function bagText()
@@ -496,7 +497,7 @@ local function bagText()
     free = free + (getFree(bag) or 0)
     total = total + (getSlots(bag) or 0)
   end
-  return string.format("Çanta: %d/%d yer boş", free, total)
+  return string.format(L"Çanta: %d/%d yer boş", free, total)
 end
 
 local function talentText()
@@ -505,7 +506,7 @@ local function talentText()
     local spec = GetSpecialization()
     local _, name = spec and GetSpecializationInfo(spec)
     if name then
-      parts[#parts + 1] = "uzmanlık " .. name
+      parts[#parts + 1] = L"uzmanlık " .. name
     end
   end
   if GetNumTalentTabs and GetTalentTabInfo then
@@ -524,19 +525,19 @@ local function talentText()
       end
     end
     if #trees > 0 then
-      parts[#parts + 1] = "ağaçlar " .. table.concat(trees, " / ")
+      parts[#parts + 1] = L"ağaçlar " .. table.concat(trees, " / ")
     end
   end
   if UnitCharacterPoints then
     local unspent = UnitCharacterPoints("player")
     if type(unspent) == "number" and unspent > 0 then
-      parts[#parts + 1] = unspent .. " harcanmamış puan"
+      parts[#parts + 1] = unspent .. L" harcanmamış puan"
     end
   end
   if #parts == 0 then
     return nil
   end
-  return "Yetenekler: " .. table.concat(parts, ", ")
+  return L"Yetenekler: " .. table.concat(parts, ", ")
 end
 
 local function skillText()
@@ -562,13 +563,13 @@ local function skillText()
   if #list == 0 then
     return nil
   end
-  return "Beceriler: " .. table.concat(list, ", ")
+  return L"Beceriler: " .. table.concat(list, ", ")
 end
 
 local function gearText()
   local list = {}
   for slot = 1, 18 do
-    local label = SLOT_NAMES[slot]
+    local label = SLOT_NAMES[slot] and L(SLOT_NAMES[slot])
     if label then
       local link = GetInventoryItemLink("player", slot)
       if link then
@@ -578,11 +579,11 @@ local function gearText()
           list[#list + 1] = label .. ": " .. name .. (ilvl and (" (ilvl " .. ilvl .. ")") or "")
         end
       else
-        list[#list + 1] = label .. ": boş"
+        list[#list + 1] = label .. L": boş"
       end
     end
   end
-  return "Ekipman: " .. table.concat(list, "; ")
+  return L"Ekipman: " .. table.concat(list, "; ")
 end
 
 local function groupText()
@@ -591,16 +592,16 @@ local function groupText()
   end
   local count = GetNumGroupMembers and GetNumGroupMembers() or 0
   if IsInRaid and IsInRaid() then
-    return "Grup: raid, " .. count .. " kişi"
+    return string.format(L"Grup: raid, %d kişi", count)
   end
   local members = {}
   for i = 1, 4 do
     local unit = "party" .. i
     if UnitExists(unit) then
-      members[#members + 1] = string.format("seviye %s %s", UnitLevel(unit) or "?", UnitClass(unit) or "?")
+      members[#members + 1] = string.format(L"seviye %s %s", UnitLevel(unit) or "?", UnitClass(unit) or "?")
     end
   end
-  return "Grup: " .. count .. " kişi (" .. table.concat(members, ", ") .. ")"
+  return string.format(L"Grup: %d kişi (%s)", count, table.concat(members, ", "))
 end
 
 -- NPC'nin sunduğu görev penceresi açıksa ("bu görevi alayım mı?").
@@ -612,14 +613,14 @@ local function questDialogText()
   if not title or title == "" then
     return nil
   end
-  local text = "Açık görev penceresi (NPC'nin sunduğu görev): " .. title
+  local text = L"Açık görev penceresi (NPC'nin sunduğu görev): " .. title
   local body = plain(GetQuestText and GetQuestText())
   if body and body ~= "" then
     text = text .. " - " .. utf8sub(clean(body), 600)
   end
   local objective = plain(GetObjectiveText and GetObjectiveText())
   if objective and objective ~= "" then
-    text = text .. " Hedef: " .. clean(objective)
+    text = text .. L" Hedef: " .. clean(objective)
   end
   return text
 end
@@ -699,17 +700,17 @@ end
 local function itemText(itemString)
   local name, _, _, _, _, _, _, _, equipLoc = GetItemInfoAny(itemString)
   local lines = safe(tooltipLines, "link", itemString) or {}
-  local text = "EKLENEN EŞYA: " .. (name or itemString)
+  local text = L"EKLENEN EŞYA: " .. (name or itemString)
   if #lines > 0 then
     text = text .. " | " .. table.concat(lines, " / ")
   end
   for _, slot in ipairs((equipLoc and INV_SLOTS[equipLoc]) or {}) do
-    local label = SLOT_NAMES[slot] or tostring(slot)
+    local label = SLOT_NAMES[slot] and L(SLOT_NAMES[slot]) or tostring(slot)
     if GetInventoryItemLink("player", slot) then
       local current = safe(tooltipLines, "inv", "player", slot) or {}
-      text = text .. " >> ŞU AN GİYİLİ (" .. label .. "): " .. table.concat(current, " / ")
+      text = text .. string.format(L" >> ŞU AN GİYİLİ (%s): ", label) .. table.concat(current, " / ")
     else
-      text = text .. " >> ŞU AN GİYİLİ (" .. label .. "): boş"
+      text = text .. string.format(L" >> ŞU AN GİYİLİ (%s): boş", label)
     end
   end
   return text
@@ -717,7 +718,7 @@ end
 
 -- Çantanın tamamı ("[Çanta]" yazan soruda): aynı eşyalar birleşir, her biri için
 -- kalite, yuva/tür, eşya seviyesi, gereken seviye, görev eşyası mı, satış fiyatı.
-local QUALITY_NAMES = { [0] = "gri/çöp", "beyaz", "yeşil", "mavi", "mor", "turuncu", "efsanevi", "yadigâr" }
+local QUALITY_NAMES = { [0] = "gri/çöp", "beyaz", "yeşil", "mavi", "mor", "turuncu (efsanevi)", "artefakt", "yadigâr" }
 local MAX_BAG_LINES = 120
 
 local function coins(c)
@@ -727,14 +728,15 @@ local function coins(c)
   end
   local parts = {}
   local g, s, b = math.floor(c / 10000), math.floor(c / 100) % 100, c % 100
+  local en = Feat.lang() == "en" -- altın/gümüş/bakır: a g b; İngilizcede gold/silver/copper: g s c
   if g > 0 then
-    parts[#parts + 1] = g .. "a"
+    parts[#parts + 1] = g .. (en and "g" or "a")
   end
   if s > 0 then
-    parts[#parts + 1] = s .. "g"
+    parts[#parts + 1] = s .. (en and "s" or "g")
   end
   if b > 0 then
-    parts[#parts + 1] = b .. "b"
+    parts[#parts + 1] = b .. (en and "c" or "b")
   end
   return table.concat(parts, " ")
 end
@@ -786,31 +788,31 @@ function Feat.containers(bagIDs, compact)
       local bits = {}
       local q = quality or it.quality
       if q and QUALITY_NAMES[q] then
-        bits[#bits + 1] = QUALITY_NAMES[q]
+        bits[#bits + 1] = L(QUALITY_NAMES[q])
       end
       if equipLoc and equipLoc ~= "" and equipLoc ~= "INVTYPE_NON_EQUIP_IGNORE" then
         local slots = INV_SLOTS[equipLoc]
-        local where = (slots and SLOT_NAMES[slots[1]]) or plain(_G[equipLoc]) or equipLoc
+        local where = (slots and SLOT_NAMES[slots[1]] and L(SLOT_NAMES[slots[1]])) or plain(_G[equipLoc]) or equipLoc
         bits[#bits + 1] = where .. ((subType and subType ~= "") and (" " .. subType) or "") .. (ilvl and (", ilvl " .. ilvl) or "")
       end
       if reqLevel and reqLevel > 1 then
-        bits[#bits + 1] = "gereken seviye " .. reqLevel
+        bits[#bits + 1] = L"gereken seviye " .. reqLevel
       end
       if classID == 12 then
-        bits[#bits + 1] = "görev eşyası"
+        bits[#bits + 1] = L"görev eşyası"
       end
       local price = coins(sellPrice)
       if price then
-        bits[#bits + 1] = "satış " .. price
+        bits[#bits + 1] = L"satış " .. price
       elseif sellPrice == 0 then
-        bits[#bits + 1] = "satılamaz"
+        bits[#bits + 1] = L"satılamaz"
       end
       lines[#lines + 1] = "- " .. (name or it.link:match("%[(.-)%]") or "?") .. (it.count > 1 and (" x" .. it.count) or "")
         .. (#bits > 0 and (" (" .. table.concat(bits, ", ") .. ")") or "")
     end
   end
   if #order > MAX_BAG_LINES then
-    lines[#lines + 1] = "... ve " .. (#order - MAX_BAG_LINES) .. " çeşit eşya daha"
+    lines[#lines + 1] = string.format(L"... ve %d çeşit eşya daha", #order - MAX_BAG_LINES)
   end
   return lines, #order
 end
@@ -827,10 +829,10 @@ end
 local function fullBagText()
   local lines, kinds = Feat.containers(Feat.bagIDs())
   if kinds == 0 then
-    return "ÇANTA (tamamı): boş"
+    return L"ÇANTA (tamamı): boş"
   end
-  return string.format("ÇANTA (tamamı, %d çeşit eşya; %s; satış fiyatı tanesi için, a = altın, g = gümüş, b = bakır):\n%s",
-    kinds, (bagText() or ""):gsub("^Çanta: ", ""), table.concat(lines, "\n"))
+  return string.format(L"ÇANTA (tamamı, %d çeşit eşya; %s; satış fiyatı tanesi için, a = altın, g = gümüş, b = bakır):\n%s",
+    kinds, ((bagText() or ""):gsub("^[^:]+: ", "")), table.concat(lines, "\n"))
 end
 
 -- Banka kapları: karakterin bankası ve (varsa) hesabın ortak bankası ayrı.
@@ -912,20 +914,20 @@ function Feat.bankText()
   local inv = (DB.inv or {})[charKey()]
   if Feat.bankOpen then
     local lines, kinds = Feat.containers(own)
-    out[#out + 1] = kinds == 0 and "BANKA (şu an bankada): boş"
-      or string.format("BANKA (şu an bankada, %d çeşit eşya; satış fiyatı tanesi için):\n%s", kinds, table.concat(lines, "\n"))
+    out[#out + 1] = kinds == 0 and L"BANKA (şu an bankada): boş"
+      or string.format(L"BANKA (şu an bankada, %d çeşit eşya; satış fiyatı tanesi için):\n%s", kinds, table.concat(lines, "\n"))
   elseif inv and inv.bank then
-    out[#out + 1] = string.format("BANKA (son görülme %s; oyuncu bankayı açınca güncellenir):\n%s",
-      date("%d.%m.%Y %H:%M", inv.bankAt or 0), #inv.bank > 0 and table.concat(inv.bank, "\n") or "boş")
+    out[#out + 1] = string.format(L"BANKA (son görülme %s; oyuncu bankayı açınca güncellenir):\n%s",
+      date("%d.%m.%Y %H:%M", inv.bankAt or 0), #inv.bank > 0 and table.concat(inv.bank, "\n") or L"boş")
   else
-    out[#out + 1] = "BANKA: henüz görülmedi (oyuncu bankayı bir kez açınca addon kaydeder)."
+    out[#out + 1] = L"BANKA: henüz görülmedi (oyuncu bankayı bir kez açınca addon kaydeder)."
   end
   if Feat.bankOpen and #shared > 0 and Feat.slotCount(shared) > 0 then
     local lines = Feat.containers(shared, true)
-    out[#out + 1] = "HESAP BANKASI (bütün karakterler ortak, şu an açık): " .. (#lines > 0 and table.concat(lines, ", ") or "boş")
+    out[#out + 1] = L"HESAP BANKASI (bütün karakterler ortak, şu an açık): " .. (#lines > 0 and table.concat(lines, ", ") or L"boş")
   elseif DB.warband and DB.warband.lines then
-    out[#out + 1] = "HESAP BANKASI (bütün karakterler ortak, son görülme " .. date("%d.%m.%Y", DB.warband.at or 0) .. "): "
-      .. (#DB.warband.lines > 0 and table.concat(DB.warband.lines, ", ") or "boş")
+    out[#out + 1] = string.format(L"HESAP BANKASI (bütün karakterler ortak, son görülme %s): ", date("%d.%m.%Y", DB.warband.at or 0))
+      .. (#DB.warband.lines > 0 and table.concat(DB.warband.lines, ", ") or L"boş")
   end
   return table.concat(out, "\n")
 end
@@ -940,29 +942,29 @@ function Feat.altsText()
   table.sort(keys, function(a, b)
     return (all[a].at or 0) > (all[b].at or 0)
   end)
-  local out = { "KARAKTERLERİM (addon'un her karakterde son gördüğü; eşyalar kısaca, a = altın):" }
+  local out = { L"KARAKTERLERİM (addon'un her karakterde son gördüğü; eşyalar kısaca, a = altın):" }
   local budget = 500 -- satır sınırı: soru çok uzamasın
   for _, key in ipairs(keys) do
     local inv = all[key]
-    out[#out + 1] = string.format("== %s%s: seviye %s %s, para %s, son görülme %s%s", key, key == me and " (şu anki karakter)" or "",
+    out[#out + 1] = string.format(L"== %s%s: seviye %s %s, para %s, son görülme %s%s", key, key == me and L" (şu anki karakter)" or "",
       tostring(inv.level or "?"), inv.class or "", coins(inv.money) or "0", inv.at and date("%d.%m.%Y", inv.at) or "?",
       inv.zone and (", " .. inv.zone) or "")
-    for _, part in ipairs({ { "Çanta", inv.bags }, { "Banka", inv.bank } }) do
+    for _, part in ipairs({ { L"Çanta", inv.bags }, { L"Banka", inv.bank, true } }) do
       local list = part[2]
       if list and #list > 0 and budget > 0 then
         local n = math.min(#list, budget, 80)
         out[#out + 1] = part[1] .. ": " .. table.concat(list, ", ", 1, n) .. (n < #list and (" ... (+" .. (#list - n) .. ")") or "")
         budget = budget - n
-      elseif part[1] == "Banka" and not list then
-        out[#out + 1] = "Banka: henüz görülmedi"
+      elseif part[3] and not list then
+        out[#out + 1] = L"Banka: henüz görülmedi"
       end
     end
   end
   if DB.warband and DB.warband.lines and #DB.warband.lines > 0 then
-    out[#out + 1] = "Hesap bankası (ortak): " .. table.concat(DB.warband.lines, ", ")
+    out[#out + 1] = L"Hesap bankası (ortak): " .. table.concat(DB.warband.lines, ", ")
   end
   if #keys <= 1 then
-    out[#out + 1] = "(Başka karakter kaydı yok: addon her karakteri o karakterle oyuna girince kaydeder.)"
+    out[#out + 1] = L"(Başka karakter kaydı yok: addon her karakteri o karakterle oyuna girince kaydeder.)"
   end
   return table.concat(out, "\n")
 end
@@ -977,25 +979,25 @@ local function attachedText(raw)
       return
     end
     done[key] = true
-    local line = string.format("EKLENEN GÖREV: [%s] %s", q.level or "?", q.title)
+    local line = string.format(L"EKLENEN GÖREV: [%s] %s", q.level or "?", q.title)
     if q.id then
       line = line .. " (id " .. q.id .. ")"
     end
     if q.done then
-      line = line .. " - teslime hazır"
+      line = line .. L" - teslime hazır"
     end
     if #q.objectives > 0 then
-      line = line .. " | Hedefler: " .. table.concat(q.objectives, ", ")
+      line = line .. L" | Hedefler: " .. table.concat(q.objectives, ", ")
     end
     local desc, obj
     if q.id then
       desc, obj = safe(questDescription, q.id)
     end
     if obj and obj ~= "" then
-      line = line .. " | Görevin hedef metni: " .. clean(obj)
+      line = line .. L" | Görevin hedef metni: " .. clean(obj)
     end
     if desc and desc ~= "" then
-      line = line .. " | Görev metni: " .. utf8sub(clean(desc), 900)
+      line = line .. L" | Görev metni: " .. utf8sub(clean(desc), 900)
     end
     out[#out + 1] = line
   end
@@ -1011,7 +1013,7 @@ local function attachedText(raw)
       addQuest(found)
     elseif not done[id] then
       done[id] = true
-      out[#out + 1] = "EKLENEN GÖREV: id " .. id .. " (görev defterinde değil)"
+      out[#out + 1] = string.format(L"EKLENEN GÖREV: id %d (görev defterinde değil)", id)
     end
   end
   raw = Feat.trTokens(raw)
@@ -1029,16 +1031,16 @@ local function attachedText(raw)
     end
   end
   if raw:find("[Çanta]", 1, true) then
-    out[#out + 1] = safe(fullBagText) or "ÇANTA: okunamadı"
+    out[#out + 1] = safe(fullBagText) or L"ÇANTA: okunamadı"
     if DB.richContext == false then
       out[#out + 1] = safe(gearText) -- "giyebileceğim var mı?" için kıyas (ayrıntılı bilgi kapalıyken)
     end
   end
   if raw:find("[Banka]", 1, true) then
-    out[#out + 1] = Feat.bankText and safe(Feat.bankText) or "BANKA: okunamadı"
+    out[#out + 1] = Feat.bankText and safe(Feat.bankText) or L"BANKA: okunamadı"
   end
   if raw:find("[Karakterlerim]", 1, true) then
-    out[#out + 1] = Feat.altsText and safe(Feat.altsText) or "KARAKTERLER: okunamadı"
+    out[#out + 1] = Feat.altsText and safe(Feat.altsText) or L"KARAKTERLER: okunamadı"
   end
   return out
 end
@@ -1076,7 +1078,7 @@ local function journalText()
   if #lines == 0 then
     return nil
   end
-  return "Son olaylar (eskiden yeniye, saat " .. date("%H:%M") .. "): " .. table.concat(lines, "; ")
+  return string.format(L"Son olaylar (eskiden yeniye, saat %s): ", date("%H:%M")) .. table.concat(lines, "; ")
 end
 
 -- Her parça ayrı korunur: biri okunamazsa (ör. Midnight'ın gizli değerleri) diğerleri gider.
@@ -1108,7 +1110,7 @@ function buildContext(raw)
     end
   end
   if GetLocale then
-    parts[#parts + 1] = "Oyun istemcisinin dili: " .. tostring(GetLocale()) -- makrolardaki büyü adları için
+    parts[#parts + 1] = L"Oyun istemcisinin dili: " .. tostring(GetLocale()) -- makrolardaki büyü adları için
   end
   if Feat.extra then -- bir önerinin soruya eklediği bilgi (ör. kaldığın yer)
     parts[#parts + 1] = Feat.extra
@@ -1899,7 +1901,7 @@ local function ask(question)
     g = guide, -- rehber modu: cevap @adim satırları taşır
     cn = session.name, -- uygulamadaki oturum listesinde görünen ad
     death = Death.use(question), -- "neden öldüm?": son ölümün kaydı
-    ctx = safe(buildContext, raw) or "okunamadı",
+    ctx = safe(buildContext, raw) or L"okunamadı",
     sig = sig,
     reset = reset,
     addon = VERSION,
@@ -2785,7 +2787,7 @@ local function snapshotQuests()
     if q.id then
       now[q.id] = q.done and true or false
       if questDone and q.done and questDone[q.id] == false then
-        journal("'" .. q.title .. "' görevinin hedeflerini bitirdi")
+        journal(string.format(L"'%s' görevinin hedeflerini bitirdi", q.title))
         offer(
           "done" .. q.id,
           q.title .. L" bitti: nereye teslim edeceğim?",
@@ -2819,7 +2821,7 @@ local function checkPlace(initial)
     local name = (GetInstanceInfo and plain(GetInstanceInfo())) or zone
     if lastInstance ~= name then
       lastInstance = name
-      journal(name .. " zindanına girdi")
+      journal(string.format(L"%s zindanına girdi", name))
       -- Zindan kartı: bosslar, tuzaklar, ganimet; bir kez hazırlanır, sonra hemen açılır.
       offer(
         "instance" .. name,
@@ -2842,7 +2844,7 @@ local function checkPlace(initial)
   if initial then
     return
   end
-  journal(zone .. " bölgesine girdi")
+  journal(string.format(L"%s bölgesine girdi", zone))
   if not seenBefore then
     offer(
       "zone" .. zone,
@@ -2856,7 +2858,7 @@ local snapshotQueued
 local function onGameEvent(event, ...)
   if event == "PLAYER_LEVEL_UP" then
     local level = tostring((...) or "?")
-    journal("seviye " .. level .. " oldu")
+    journal(string.format(L"seviye %s oldu", level))
     C_Timer.After(1, function()
       safe(Remind.check) -- UnitLevel bir an sonra güncellenir
     end)
@@ -2872,7 +2874,7 @@ local function onGameEvent(event, ...)
     C_Timer.After(0.5, function()
       local title = questTitle(questID)
       if title then
-        journal("'" .. title .. "' görevini aldı")
+        journal(string.format(L"'%s' görevini aldı", title))
         offer(
           "quest" .. questID,
           L"Yeni görev: " .. title .. L". Nasıl yapılır?",
@@ -2882,7 +2884,7 @@ local function onGameEvent(event, ...)
     end)
   elseif event == "QUEST_TURNED_IN" then
     local questID = ...
-    journal("'" .. (questTitle(questID) or ("görev " .. tostring(questID))) .. "' görevini teslim etti")
+    journal(string.format(L"'%s' görevini teslim etti", questTitle(questID) or string.format(L"görev %s", tostring(questID))))
     safe(Guide.turnedIn, questID)
     dropOffers("done" .. tostring(questID))
     dropOffers("quest" .. tostring(questID))
@@ -2898,7 +2900,7 @@ local function onGameEvent(event, ...)
     safe(Death.snapshot) -- son hasarlar ve ölüm anındaki durum ("neden öldüm?" için)
     local target = UnitExists("target") and plain(UnitName("target"))
     local where = plain(GetRealZoneText()) or "?"
-    journal("öldü (" .. where .. (target and (", hedefi " .. target) or "") .. ")")
+    journal(target and string.format(L"öldü (%s, hedefi %s)", where, target) or string.format(L"öldü (%s)", where))
     if not lastDeathOffer or GetTime() - lastDeathOffer > 120 then
       lastDeathOffer = GetTime()
       offer(
@@ -3452,13 +3454,13 @@ function Death.onCombatLog()
   local spell, amount, overkill
   if sub == "SWING_DAMAGE" then
     amount, overkill = select(12, CombatLogGetCurrentEventInfo())
-    spell = "Vuruş"
+    spell = L"Vuruş"
   elseif sub == "SPELL_DAMAGE" or sub == "SPELL_PERIODIC_DAMAGE" or sub == "RANGE_DAMAGE" then
     local _, name, _, a, o = select(12, CombatLogGetCurrentEventInfo())
     spell, amount, overkill = name, a, o
   elseif sub == "ENVIRONMENTAL_DAMAGE" then
     local env, a = select(12, CombatLogGetCurrentEventInfo())
-    spell, amount = tostring(env) .. " (çevre)", a
+    spell, amount = tostring(env) .. L" (çevre)", a
   else
     return
   end
@@ -3499,7 +3501,7 @@ function Death.snapshot()
   local lines, total, last = {}, 0, nil
   for _, h in ipairs(Death.hits) do
     if now - h.at <= Death.WINDOW then
-      lines[#lines + 1] = string.format("-%.1f sn: %s, %s, %d hasar%s", now - h.at, h.src, h.spell, h.amount, h.over > 0 and (" (fazlası " .. h.over .. ")") or "")
+      lines[#lines + 1] = string.format(L"-%.1f sn: %s, %s, %d hasar%s", now - h.at, h.src, h.spell, h.amount, h.over > 0 and string.format(L" (fazlası %d)", h.over) or "")
       total = total + h.amount
       last = h
     end
@@ -3507,16 +3509,16 @@ function Death.snapshot()
   wipe(Death.hits)
   local parts = {}
   if last then
-    parts[#parts + 1] = string.format("Son %d saniyede aldığı hasar (toplam %d):\n%s", Death.WINDOW, total, table.concat(lines, "\n"))
-    parts[#parts + 1] = "Son darbe: " .. last.spell .. " (" .. last.src .. ")"
+    parts[#parts + 1] = string.format(L"Son %d saniyede aldığı hasar (toplam %d):\n%s", Death.WINDOW, total, table.concat(lines, "\n"))
+    parts[#parts + 1] = L"Son darbe: " .. last.spell .. " (" .. last.src .. ")"
   elseif Death.logging then
-    parts[#parts + 1] = "Dövüş kaydında son saniyelerde oyuncuya hasar yok (düşme ya da kaydedilmeyen hasar olabilir)."
+    parts[#parts + 1] = L"Dövüş kaydında son saniyelerde oyuncuya hasar yok (düşme ya da kaydedilmeyen hasar olabilir)."
   else
-    parts[#parts + 1] = "Bu oyun sürümünde dövüş kaydı addon'lara kapalı: hasar ayrıntısı yok."
+    parts[#parts + 1] = L"Bu oyun sürümünde dövüş kaydı addon'lara kapalı: hasar ayrıntısı yok."
   end
   local maxHp = number(UnitHealthMax, "player")
   if maxHp then
-    parts[#parts + 1] = "Oyuncunun en yüksek canı: " .. maxHp
+    parts[#parts + 1] = L"Oyuncunun en yüksek canı: " .. maxHp
   end
   if UnitExists("target") then
     local name = plain(UnitName("target")) or "?"
@@ -3524,17 +3526,17 @@ function Death.snapshot()
     local kind = UnitClassification and UnitClassification("target")
     local hp, hpMax = number(UnitHealth, "target"), number(UnitHealthMax, "target")
     parts[#parts + 1] = string.format(
-      "Ölürken hedefi: %s, seviye %s%s%s",
+      L"Ölürken hedefi: %s, seviye %s%s%s",
       name,
       level and level > 0 and tostring(level) or "??",
       (kind and kind ~= "normal" and not secret(kind)) and (", " .. kind) or "",
-      (hp and hpMax and hpMax > 0) and string.format(", canı %%%d", math.floor(hp / hpMax * 100 + 0.5)) or ""
+      (hp and hpMax and hpMax > 0) and string.format(L", canı %%%d", math.floor(hp / hpMax * 100 + 0.5)) or ""
     )
   end
   if IsInGroup and IsInGroup() then
-    parts[#parts + 1] = "Grupta (" .. tostring(GetNumGroupMembers and GetNumGroupMembers() or "?") .. " kişi)."
+    parts[#parts + 1] = string.format(L"Grupta (%s kişi).", tostring(GetNumGroupMembers and GetNumGroupMembers() or "?"))
   else
-    parts[#parts + 1] = "Yalnız."
+    parts[#parts + 1] = L"Yalnız."
   end
   Death.last = { at = time(), text = table.concat(parts, "\n") }
 end
@@ -3859,8 +3861,8 @@ function Feat.recap()
     return
   end
   local lastText = #entries > 0 and entries[#entries]:gsub("^%S+ %S+ ", "") or nextStep
-  local extra = "ÖNCEKİ OTURUMDAN SON OLAYLAR (eskiden yeniye): " .. (#entries > 0 and table.concat(entries, "; ") or "yok")
-    .. (nextStep and ("\nRehberde sıradaki adım: " .. nextStep) or "")
+  local extra = L"ÖNCEKİ OTURUMDAN SON OLAYLAR (eskiden yeniye): " .. (#entries > 0 and table.concat(entries, "; ") or L"hiç yok")
+    .. (nextStep and (L"\nRehberde sıradaki adım: " .. nextStep) or "")
   offer("recap", L"Kaldığın yer: " .. utf8sub(lastText, 44) .. L". Özet ister misin?",
     L"Oyuna yeniden girdim. Kaldığım yeri kısaca özetle: en son ne yapıyordum, yarım kalan işlerim ve şimdi sıradaki adımım ne?", extra)
 end
@@ -4172,6 +4174,10 @@ for label, color in pairs({ ["Özet"] = "|cffd0d0d0", Boss = "|cffffd200", Dikka
   Feat.CARD_COLORS[label:lower()] = color
   Feat.CARD_LABELS[label:lower()] = label
 end
+for alias, label in pairs({ summary = "Özet", ["watch out"] = "Dikkat", loot = "Ganimet", quest = "Görev", tip = "İpucu" }) do
+  Feat.CARD_COLORS[alias] = Feat.CARD_COLORS[label:lower()] -- İngilizce kartın etiketleri
+  Feat.CARD_LABELS[alias] = label
+end
 
 function Feat.cardText(text)
   local out = {}
@@ -4246,7 +4252,7 @@ function Feat.card(name, refresh)
     return -- zaten soruldu (cevap gelmezse süre dolunca yeniden sorulabilir)
   end
   Feat.cardBusy, Feat.cardBusyAt = name, GetTime()
-  Side.ask("zindan", name, { ctx = safe(buildContext, "") or "okunamadı" }, { name = name })
+  Side.ask("zindan", name, { ctx = safe(buildContext, "") or L"okunamadı" }, { name = name })
 end
 
 Side.handlers.zindan = function(data, a, text)
@@ -6232,7 +6238,7 @@ local function createBottomBars()
   end
   local offerClose = makeButton(offerBar, "x", 24, offerDismiss)
   offerClose:SetPoint("RIGHT", -4, 0)
-  local offerAskButton = makeButton(offerBar, "Sor", 46, offerAsk)
+  local offerAskButton = makeButton(offerBar, L"Sor", 46, offerAsk)
   offerAskButton:SetPoint("RIGHT", offerClose, "LEFT", -2, 0)
   offerText = offerBar:CreateFontString(nil, "OVERLAY")
   offerText:SetFontObject(buttonFont)

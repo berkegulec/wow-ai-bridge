@@ -623,7 +623,7 @@ class AnaPencere : Form
         {
             // Uygulamadan sorulan deneme sorusunun cevabı arayüz dilinde gelir.
             var req = new Kopru.Request { Question = q, Context = "Test: oyun açık değil, bağlam yok.", Lang = Dil.Code };
-            var a = await ClaudeIstemci.Ask(cfg, Istem.System(), Istem.Prompt(req, cfg), lang: req.Lang);
+            var a = await ClaudeIstemci.Ask(cfg, Istem.System(req.Lang), Istem.Prompt(req, cfg), lang: req.Lang);
             var points = Kopru.ExtractPoints(a.Text, out string clean);
             AppendLog(Kopru.Format(clean, cfg.Ascii).Replace("||", "|"), Color.FromArgb(30, 30, 30), LogTag.Out,
                 Dil.T($"{a.Seconds:0} sn · {a.Model} · oyuna gitmez", $"{a.Seconds:0} s · {a.Model} · not sent to the game"));
@@ -648,12 +648,14 @@ class AnaPencere : Form
             Text = Dil.T("Claude'un talimatı (sistem istemi)", "Claude's instructions (system prompt)"), Size = new Size(760, 560), StartPosition = FormStartPosition.CenterParent,
             Font = Font, Icon = appIcon, MinimizeBox = false,
         };
-        var box = new TextBox { Multiline = true, ScrollBars = ScrollBars.Vertical, Dock = DockStyle.Fill, Text = Istem.System().Replace("\r\n", "\n").Replace("\n", "\r\n"), AcceptsReturn = true };
+        // Kendi istemi yoksa arayüz dilindeki varsayılan görünür. Kaydedilen istem iki dilde de
+        // gider; değiştirilmeden kaydedilen varsayılan kullanıcı istemi sayılmaz (Istem.System).
+        var box = new TextBox { Multiline = true, ScrollBars = ScrollBars.Vertical, Dock = DockStyle.Fill, Text = Istem.System(Dil.Code).Replace("\r\n", "\n").Replace("\n", "\r\n"), AcceptsReturn = true };
         var buttons = new FlowLayoutPanel { Dock = DockStyle.Bottom, FlowDirection = FlowDirection.RightToLeft, AutoSize = true, Padding = new Padding(6) };
         var save = new Button { Text = Dil.T("Kaydet", "Save"), AutoSize = true, DialogResult = DialogResult.OK };
         var cancel = new Button { Text = Dil.T("Vazgeç", "Cancel"), AutoSize = true, DialogResult = DialogResult.Cancel };
         var reset = new Button { Text = Dil.T("Varsayılana dön", "Reset to default"), AutoSize = true };
-        reset.Click += (_, _) => box.Text = Istem.DefaultSystem.Replace("\r\n", "\n").Replace("\n", "\r\n");
+        reset.Click += (_, _) => box.Text = Istem.DefaultSystemFor(Dil.Code).Replace("\r\n", "\n").Replace("\n", "\r\n");
         buttons.Controls.AddRange(new Control[] { save, cancel, reset });
         dlg.Controls.Add(box);
         dlg.Controls.Add(buttons);

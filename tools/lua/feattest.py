@@ -185,7 +185,12 @@ log("sent after cache=" .. #sent)
 testLang = "en" -- dil değişti: Türkçe saklı kart yeniden sorulur
 Feat.card("")
 log("sent after lang change=" .. #sent, "lang=" .. tostring(DB.cards["The Deadmines"].lang))
+-- İngilizce kart: etiketler Türkçedeki renge ve yazıya bağlanır
+log("en card: " .. Feat.cardText("Summary: a\n- Watch out: b\nLoot: c\nQuest: d\nTip: e\nboss: f"))
+-- İngilizcede para birimleri g s c
+log("en coins: " .. tostring(Feat.altsText():match("para ([^,]+)")))
 testLang = "tr"
+log("tr coins: " .. tostring(Feat.altsText():match("para ([^,]+)")))
 for i = 1, 31 do DB.cards["Z" .. i] = { t = "x", at = i } end
 Side.handlers.zindan({ name = "Y" }, { ok = true }, "Özet: y")
 local n = 0 for _ in pairs(DB.cards) do n = n + 1 end

@@ -2,7 +2,7 @@
 
 Anahtar Türkçe yazının kendisi: L"..." çağrıları ve dosya düzeyinde kurulup Feat.localize ya
 da kullanıldığı yerde çevrilen tablolar (APP_TEXT, PREFIX, hazır sorular, ayarlar, zindan
-kartı etiketleri...). Denetler: eksik ve kullanılmayan anahtar, %s/%d sırası, |c...|r sayısı,
+kartı etiketleri, yuva ve kalite adları...). Denetler: eksik ve kullanılmayan anahtar, %s/%d sırası, |c...|r sayısı,
 İngilizcede kalmış Türkçe harf.
 
 python tools/lua/loctest.py ClaudeChat/ClaudeChat.lua ClaudeChat/Locale_en.lua [--eksik]
@@ -52,7 +52,8 @@ file_level.append(re.search(r'local TITLE = ' + LIT, code).group(1))
 for name in ("TEXT_READY", "TEXT_SENT", "TEXT_COPY"):
     file_level.append(re.search(r"local " + name + " = " + LIT, code).group(1))
 for name in ("local APP_TEXT = {", "local PREFIX = {", "local QUICK_QUESTIONS = {", "Tr.MODE_TEXT = {",
-             "Remind.WHEN = {", "local CHANNEL_NAMES = {", "local WINDOW_TEXT = {"):
+             "Remind.WHEN = {", "local CHANNEL_NAMES = {", "local WINDOW_TEXT = {", "local SLOT_NAMES = {",
+             "local QUALITY_NAMES = {"):
     seg = block(name, "\n}" if name in ("local APP_TEXT = {", "local QUICK_QUESTIONS = {") else "}\n")
     for m in re.finditer(LIT, seg):
         t = m.group(1)
@@ -90,7 +91,8 @@ for k in missing:
 for k in unused:
     problems.append("kullanılmıyor: " + k)
 for k, v in en.items():
-    if FMT.findall(k) != FMT.findall(v):
+    # %% düz yüzde işareti: yeri dile göre değişebilir ("%45" / "45%")
+    if [f for f in FMT.findall(k) if f != "%%"] != [f for f in FMT.findall(v) if f != "%%"]:
         problems.append(f"biçim uyuşmuyor: {k!r} -> {v!r}")
     if k.count("|c") != v.count("|c") or k.count("|r") != v.count("|r"):
         problems.append(f"renk kodu uyuşmuyor: {k!r} -> {v!r}")

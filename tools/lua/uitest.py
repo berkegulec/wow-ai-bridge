@@ -444,6 +444,13 @@ for i = 1, math.min(#bad, 15) do log("  türkçe kaldı: " .. bad[i]) end
 SlashCmdList.CLAUDECHAT("where is hogger")
 runTimers()
 check("EN: soruyla lang=en gitti", K.lastPayload and K.lastPayload:find("lang=en", 1, true))
+-- Oyun bağlamı da İngilizce: başlıklar İngilizce, Türkçe harf kalmadı (oyunun verdiği sınıf adı hariç)
+local ctx = (K.lastPayload or ""):match("ctx=(.-);[%a]+=") or (K.lastPayload or ""):match("ctx=(.*)$") or ""
+ctx = ctx:gsub(UnitClass("player") or "", "")
+local TR_BYTES = "[" .. string.char(195, 196, 197) .. "]" -- ç ö ü / ğ ı İ / ş: UTF-8 ilk baytları
+check("EN: oyun bağlamı İngilizce", ctx:find("Location:", 1, true) and ctx:find("Character: level", 1, true)
+  and not ctx:find("Konum", 1, true) and not ctx:find(TR_BYTES))
+if not ctx:find("Location:", 1, true) or ctx:find(TR_BYTES) then log("  bağlam: " .. ctx) end
 
 -- Dil ayarı: Otomatik -> Türkçe; arayüz yeniden yüklenir
 local langRow
