@@ -1,4 +1,4 @@
--- Kopru.lua: ClaudeChat addon'u ile bilgisayardaki "Claude WoW Köprüsü"
+-- Kopru.lua: ClaudeChat addon'u ile bilgisayardaki "WoW AI Bridge"
 -- uygulaması arasındaki taşıma katmanı:
 --
 -- Oyun -> uygulama
@@ -182,7 +182,8 @@ function K:SendCommand(cmd, text)
     return false
   end
   local id = string.format("c%d%04d", time(), math.random(0, 9999))
-  return self:SendVoice(id, K.Json({ v = 1, id = id, cmd = cmd, t = text or "" }))
+  -- lang: arayüz dili (ClaudeChat.lua verir); uygulama sesi buna göre seçer.
+  return self:SendVoice(id, K.Json({ v = 1, id = id, cmd = cmd, t = text or "", lang = self.lang and self.lang() or nil }))
 end
 
 -- Pano yedeği: tek parça, oyuncu Ctrl+C ile kopyalar.

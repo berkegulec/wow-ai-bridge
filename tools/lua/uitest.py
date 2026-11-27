@@ -2,12 +2,18 @@
 ve pencereyi dener: ayarlar penceresi (bir/iki sütun, satırlara tık), küçült ve
 şeritten geri açma, kapatınca kısa yol, dar pencerede sohbet listesi, küçükken gelen
 cevap. Bilinmeyen oyun işlevleri boş döner; burada aranan yalnız Lua hataları ve
-pencerenin durum değişimleri."""
+pencerenin durum değişimleri.
+
+--en: oyun İngilizce (enUS, WoWTR yok), Locale_en.lua yüklenir; pencere, ayarlar, yardım,
+yıldızlılar ve menüler açılınca ekranda Türkçe harf kalmamalı, soruyla lang=en gitmeli,
+dil ayarı değişince arayüz yeniden yüklenmeli."""
 import ctypes
 import os
 import sys
 
 src = open(sys.argv[1], encoding="utf-8").read()
+EN = "--en" in sys.argv
+locale_src = open(os.path.join(os.path.dirname(os.path.abspath(sys.argv[1])), "Locale_en.lua"), encoding="utf-8").read()
 
 prelude = r'''
 local out = {}
@@ -32,7 +38,9 @@ function hooksecurefunc() end
 function issecretvalue() return false end
 function InCombatLockdown() return false end
 function GetBuildInfo() return "11.0", "1", "x", 110000 end
-function GetLocale() return "trTR" end
+function GetLocale() return LOCALE end
+local reloaded
+function ReloadUI() reloaded = true end
 function UnitName() return "Berk" end
 function GetRealmName() return "Forever" end
 function UnitLevel() return 17 end
@@ -41,6 +49,11 @@ function GetMoney() return 0 end
 function PlaySound() end
 UISpecialFrames = {}
 SlashCmdList = {}
+-- Başka bir addon da /ai tanımlamış (çakışma uyarısı sınanır)
+SlashCmdList.OTHERADDON = function() end
+SLASH_OTHERADDON1 = "/AI"
+local printed = {}
+function print(...) local t = {} for i = 1, select("#", ...) do t[#t+1] = tostring((select(i, ...))) end printed[#printed+1] = table.concat(t, " ") end
 BackdropTemplateMixin = {}
 SOUNDKIT = { TELL_MESSAGE = 1 }
 local timers = {}
@@ -126,6 +139,9 @@ function K:CheckApp(cb) cb("ready") end
 function K:FindVoice() return "ClaudeChat" end
 function K:Init(db, hasPending, onInbox, onTrouble) K.onInbox = onInbox end
 local ns = { Kopru = K }
+-- Gönderilen istek: küçük bir "anahtar=değer;" dökümü (gerçek JSON burada gerekmez)
+function K.Json(t) local parts = {} for k, v in pairs(t) do parts[#parts + 1] = tostring(k) .. "=" .. tostring(v) end return table.concat(parts, ";") end
+function K:ClipText(id, payload) K.lastPayload = payload return "clip" end
 '''
 
 tests = r'''
@@ -267,12 +283,170 @@ end
 log("tık: " .. tostring(said))
 check("bağlantıya tık çubuk koduna ulaştı", said ~= nil)
 
+-- Yardım: ayrı pencerede, sohbete yazılmaz
+local before = #(chat._lines or {})
+SlashCmdList.CLAUDECHAT("yardim")
+check("yardım penceresi açıldı", ClaudeChatHelp and ClaudeChatHelp:IsShown())
+check("yardım sohbete yazılmadı", #(chat._lines or {}) == before)
+ClaudeChatHelp.scroll:SetSize(500, 380)
+local helpText = ClaudeChatHelp.text:GetText()
+check("yardım metni bölümlü", helpText:find("Başlarken", 1, true) and helpText:find("Çubuğa diz", 1, true) and helpText:find("Komutlar", 1, true))
+check("Hakkında: geliştirici ve GitHub adresi", helpText:find("Geliştiren: berkegulec", 1, true) and helpText:find("github.com/berkegulec/wow-ai-bridge", 1, true) and not helpText:find("Forever", 1, true) and not helpText:find("WoWTR", 1, true))
+local gh = find(ClaudeChatHelp, function(c) return c._kind == "Button" and c._text == "GitHub'ı kopyala" end)
+gh:Click()
+check("GitHub'ı kopyala: adres kopyalama kutusunda", ClaudeChatCopy and ClaudeChatCopy:IsShown() and ClaudeChatCopy.text == "https://github.com/berkegulec/wow-ai-bridge")
+ClaudeChatCopy:Hide()
+SlashCmdList.CLAUDECHAT("yeni")
+local hintLine
+for _, l in ipairs(chat._lines or {}) do if l:find("addon:claudechat:help", 1, true) then hintLine = l end end
+check("boş sohbette tek satır ve Yardım bağlantısı", hintLine ~= nil)
+ClaudeChatHelp:Hide()
+chat._scripts.OnHyperlinkClick(chat, "addon:claudechat:help:0:0", "", "LeftButton")
+check("Yardım bağlantısı pencereyi açtı", ClaudeChatHelp:IsShown())
+local helpB = find(frame, function(c) return c._kind == "Button" and c._text == "?" end)
+helpB:Click()
+check("? düğmesi yardımı kapattı", not ClaudeChatHelp:IsShown())
+
+-- Komut: /ai ana komut, /claude ve /sor da çalışır
+check("/ai komutu, /claude, /sor ve yedek /aisohbet", SLASH_CLAUDECHAT1 == "/ai" and SLASH_CLAUDECHAT2 == "/claude" and SLASH_CLAUDECHAT3 == "/sor" and SLASH_CLAUDECHAT4 == "/aisohbet")
+local warned
+for _, line in ipairs(printed) do if line:find("/ai komutunu başka bir addon da kullanıyor (OTHERADDON)", 1, true) then warned = true end end
+check("/ai çakışması girişte bildirildi", warned)
+
+-- Yıldız ve etiket: soru sorulur, cevap gelir, yıldızlanır, etiketlenir
+SlashCmdList.CLAUDECHAT("Hogger nerede?")
+runTimers()
+local qid
+for id, p in pairs(DB.pending) do if not p.kind then qid = id end end
+check("soru bekleyenlere girdi", qid ~= nil)
+K.onInbox({ answers = { { id = qid, text = "Hogger Elwynn Forest'ta, Westbrook Garrison'un güneyinde." } } })
+local starData
+for _, l in ipairs(chat._lines or {}) do
+  local d = l:match("|H(addon:claudechat:star:%d+:0)|h")
+  if d then starData = d end
+end
+check("cevabın altında Yıldızla bağlantısı", starData ~= nil)
+chat._scripts.OnHyperlinkClick(chat, starData, "", "LeftButton")
+check("yıldızlandı, sorusuyla", DB.starred and #DB.starred == 1 and DB.starred[1].q == "Hogger nerede?")
+chat._scripts.OnHyperlinkClick(chat, (starData:gsub(":star:", ":tag:")), "", "LeftButton")
+check("etiket kutusu açıldı", ClaudeChatTags and ClaudeChatTags:IsShown())
+ClaudeChatTagEdit:SetText("farm, makro; Farm")
+ClaudeChatTagEdit._scripts.OnEnterPressed(ClaudeChatTagEdit)
+local tags = DB.starred[1].tags
+check("etiketler kaydedildi, tekrar yok", #tags == 2 and tags[1] == "farm" and tags[2] == "makro" and not ClaudeChatTags:IsShown())
+SlashCmdList.CLAUDECHAT("yildiz")
+local W = ClaudeChatStarred
+W:SetSize(600, 480)
+W.listScroll:SetSize(560, 150)
+W.detailScroll:SetSize(560, 180)
+check("Yıldızlılar penceresi: 1 kayıt", W:IsShown() and W.count:GetText() == "1 / 1")
+local detail = W.detail:GetText()
+check("ayrıntıda soru, cevap, etiket", detail:find("Soru:", 1, true) and detail:find("Westbrook", 1, true) and detail:find("farm, makro", 1, true))
+W.search:SetText("yokboylebirsey")
+W.search._scripts.OnTextChanged(W.search)
+check("arama süzdü", W.count:GetText() == "0 / 1")
+W.search:SetText("MAKRO")
+W.search._scripts.OnTextChanged(W.search)
+check("etikette büyük/küçük harfsiz arama", W.count:GetText() == "1 / 1")
+local goB = find(W, function(c) return c._kind == "Button" and c._text == "Sohbete git" end)
+goB:Click()
+check("Sohbete git: pencere açık", frame:IsShown())
+chat._scripts.OnHyperlinkClick(chat, starData, "", "LeftButton")
+check("ikinci tık yıldızı kaldırdı, pencere boş", #DB.starred == 0 and W.count:GetText() == "0 / 0")
+
 -- Yeniden yükleme: küçültülmüş durum kalır
 miniB:Click()
 log("kayıt: shown=" .. tostring(DB.shown) .. " minimized=" .. tostring(DB.minimized))
 return table.concat(out, "\n")
 '''
 
+tests_en = r'''
+local function find(parent, test)
+  for _, c in ipairs(parent._children) do
+    if test(c) then return c end
+  end
+end
+local function check(label, ok) log((ok and "TAMAM " or "HATA  ") .. label) end
+local TR_LETTERS = { "ç", "ğ", "ı", "ö", "ş", "ü", "Ç", "Ğ", "İ", "Ö", "Ş", "Ü" }
+local function hasTR(t)
+  for _, c in ipairs(TR_LETTERS) do
+    if t:find(c, 1, true) then return true end
+  end
+end
+-- Görünen bütün yazılar (düğmeler, başlıklar, sohbet satırları): Türkçe harf kalmamalı.
+local function turkishLeft()
+  local bad = {}
+  for _, f in ipairs(frames) do
+    for _, t in ipairs({ f._text, unpack(f._lines or {}) }) do
+      if type(t) == "string" and hasTR(t) then bad[#bad + 1] = t end
+    end
+  end
+  return bad
+end
+
+local loader
+for _, f in ipairs(frames) do
+  if f._events and f._events.ADDON_LOADED then loader = f end
+end
+fire(loader, "OnEvent", "ADDON_LOADED", "ClaudeChat")
+fire(loader, "OnEvent", "PLAYER_LOGIN")
+runTimers()
+local DB = ClaudeChatDB
+local frame = ClaudeChatFrame
+check("EN: pencere kuruldu ve açık", frame and frame:IsShown())
+local title
+for _, f in ipairs(frames) do if f._text == "AI Chat" then title = f end end
+check("EN: başlık AI Chat", title ~= nil)
+check("EN: tuş ataması adı İngilizce", BINDING_NAME_CLAUDECHAT_TOGGLE == "Open / close the window")
+
+SlashCmdList.CLAUDECHAT("settings")
+local S = ClaudeChatSettings
+check("EN: /ai settings ayarları açtı", S and S:IsShown())
+local headers = {}
+for _, sec in ipairs(S.sections) do headers[#headers + 1] = sec.header:GetText() end
+check("EN: ayar bölümleri İngilizce (" .. table.concat(headers, ", ") .. ")", headers[1] == "Appearance")
+SlashCmdList.CLAUDECHAT("help")
+check("EN: /ai help yardımı açtı", ClaudeChatHelp and ClaudeChatHelp:IsShown())
+SlashCmdList.CLAUDECHAT("star")
+check("EN: /ai star yıldızlıları açtı", ClaudeChatStarred and ClaudeChatStarred:IsShown())
+
+-- Cevap gelir: altındaki bağlantılar İngilizce
+DB.pending[77] = { session = DB.sessions[DB.current].id, at = time() }
+K.onInbox({ answers = { { id = 77, text = "Hogger is south of Goldshire." } } })
+runTimers()
+local lines = {}
+for _, f in ipairs(frames) do for _, t in ipairs(f._lines or {}) do lines[#lines + 1] = t end end
+local all = table.concat(lines, "\n")
+check("EN: cevap altında Star / Tag / Copy", all:find("[Star]", 1, true) and all:find("[Tag]", 1, true) and all:find("[Copy]", 1, true))
+
+-- Menüler: hazır sorular ve ekle
+for _, f in ipairs(frames) do
+  if f._kind == "Button" and (f._text == "Quick questions" or f._text == "Attach") then f:Click() end
+end
+local bad = turkishLeft()
+check("EN: ekranda Türkçe harf yok (" .. #bad .. ")", #bad == 0)
+for i = 1, math.min(#bad, 15) do log("  türkçe kaldı: " .. bad[i]) end
+
+-- Soru: istekle lang=en gider
+SlashCmdList.CLAUDECHAT("where is hogger")
+runTimers()
+check("EN: soruyla lang=en gitti", K.lastPayload and K.lastPayload:find("lang=en", 1, true))
+
+-- Dil ayarı: Otomatik -> Türkçe; arayüz yeniden yüklenir
+local langRow
+for _, row in ipairs(S.rows) do if row.def.label == "Dil / Language" then langRow = row end end
+check("EN: dil satırı Auto (English) yazıyor", langRow and langRow.control:GetText() == "Auto (English)")
+langRow:Click("LeftButton")
+check("EN: dil Türkçe oldu ve arayüz yeniden yüklendi", DB.lang == "tr" and reloaded)
+return table.concat(out, "\n")
+'''
+
+if EN:
+    prelude = prelude.replace("local reloaded", 'LOCALE = "enUS"\nlocal reloaded')
+    prelude += "\n(function(...)\n" + locale_src + "\nend)(\"ClaudeChat\", ns)\n"
+    tests = tests_en
+else:
+    prelude = prelude.replace("local reloaded", 'LOCALE = "trTR"\nlocal reloaded')
 chunk_src = prelude + "\nlocal chunk = function(...)\n" + src + "\nend\nchunk(\"ClaudeChat\", ns)\n" + tests
 chunk = chunk_src.encode("utf-8")
 lua = ctypes.CDLL(os.environ.get("LUA51_DLL", r"C:\Program Files\obs-studio\bin\64bit\lua51.dll"))

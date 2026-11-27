@@ -13,6 +13,7 @@ local timers = {}
 C_Timer = { After = function(_, fn) timers[#timers + 1] = fn end }
 local function runTimers() local t = timers timers = {} for _, fn in ipairs(t) do fn() end end
 local Feat = {}
+local function L(text) return text end -- Türkçe arayüz: çevirisiz
 local messages = { offset = 0, scrolls = 0 }
 function messages:AtBottom() return self.offset == 0 end
 function messages:ScrollToBottom() self.offset = 0 self.scrolls = self.scrolls + 1 end

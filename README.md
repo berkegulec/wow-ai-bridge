@@ -1,10 +1,17 @@
 # WoW AI Bridge
 
+[![GitHub stars](https://img.shields.io/github/stars/berkegulec/wow-ai-bridge?style=flat&logo=github&label=stars)](https://github.com/berkegulec/wow-ai-bridge/stargazers)
+[![Version](https://img.shields.io/badge/version-0.6.0-d97757)](https://github.com/berkegulec/wow-ai-bridge)
+[![License: MIT](https://img.shields.io/badge/license-MIT-3c8dbc)](LICENSE)
+![Platform](https://img.shields.io/badge/platform-Windows-0078D6?logo=windows)
+![Game](https://img.shields.io/badge/World%20of%20Warcraft-Forever-f8b700)
+![AI](https://img.shields.io/badge/AI-Claude%20%7C%20Codex%20%28soon%29-555)
+
 Chat with an AI assistant from inside World of Warcraft: Forever. Type a question in an in-game window ("Where is Hogger?", "How do I finish this quest?") and the answer shows up in the same window a few seconds later. No alt-tab, no copy-paste.
 
 Today the assistant is **Claude** (through Claude Code, using your Claude subscription). Support for **OpenAI Codex** and for direct API keys (Anthropic / OpenAI) is planned.
 
-> Türkçe açıklama: [BENIOKU.md](BENIOKU.md). The in-game addon and the Windows app are currently in Turkish.
+> Türkçe açıklama: [BENIOKU.md](BENIOKU.md). The in-game addon (**AI Chat**, "AI Sohbet" in Turkish) and the Windows app (**WoW AI Bridge**) come in **English and Turkish**. The language follows the game (Turkish client or WoWTR installed) and Windows, and can be changed in each one's settings ("Dil / Language"); answers come in the addon's language. In game the command is `/ai` (`/aichat` and `/claude` also work).
 
 This is an unofficial fan project. It is not affiliated with or endorsed by Blizzard Entertainment, Anthropic or OpenAI.
 
@@ -19,15 +26,16 @@ This is an unofficial fan project. It is not affiliated with or endorsed by Bliz
 - **Death analysis.** "Why did I die?" uses the last seconds of damage taken (when the combat log is available to addons) and your target's state.
 - **Reminders.** "Remind me to buy a mount at level 20", "...when I enter Stormwind", "...in 30 minutes".
 - **Macros.** Ask for a macro and click "Create macro": it is created (or updated) and put on your cursor, ready to drop on an action bar.
-- **Action bar layout.** Ask "which ability on which key?" and click "Place on bar": the suggested spells (and macros or bag items) go on keys 1-12 of the bar you currently see (stance and form bars included). Only spells in your spellbook are placed; the old layout is saved and "Undo" (or `/claude cubuk geri`) puts it back. Out of combat only.
+- **Action bar layout.** Ask "which ability on which key?" and click "Place on bar": the suggested spells (and macros or bag items) go on keys 1-12 of the bar you currently see (stance and form bars included). Only spells in your spellbook are placed; the old layout is saved and "Undo" (or `/ai cubuk geri`) puts it back. Out of combat only.
 - **Translation.** Incoming whisper, party, raid and guild messages get a [Translate] link; `/cevir <text>` translates your message to English for chat.
 - **Smart suggestions.** Level up, take a quest, finish objectives, enter a new zone or dungeon, die: a suggestion bar offers the obvious question. Nothing is ever asked on its own.
 - **Where you left off.** After a break, get a short recap of what you were doing.
 - **Separate chats with memory.** Each in-game chat can be one real, continuing assistant session that remembers the whole conversation. You can open a copy of it on the PC.
 - **Read aloud, post to group, copy.** Links under every answer.
 - **Cancel, progress, notifications.** Cancel a pending question, see "searching the web..." while it happens, and get a small notification when an answer arrives while the window is closed.
-- **Self-test.** `/claude test` checks everything that can only be checked in game and sends the report to the app.
-- **Window.** Flat, resizable chat window (down to 400×260; the chat list hides itself when the window is narrow). Settings open in their own window (one or two columns depending on its width, a short explanation for each setting). The minimize button turns the window into a small draggable strip on screen that shows "thinking...", "New answer" and suggestions; click it to bring the window back.
+- **Self-test.** `/ai test` checks everything that can only be checked in game and sends the report to the app.
+- **Starred answers.** Star and tag any answer ("farm, macro"); a separate Starred window lets you search, filter by tag and jump back to the chat.
+- **Window.** Help opens in its own window (the **?** button or `/ai yardim`), not in the chat. Flat, resizable chat window (down to 400×260; the chat list hides itself when the window is narrow). Settings open in their own window (one or two columns depending on its width, a short explanation for each setting). The minimize button turns the window into a small draggable strip on screen that shows "thinking...", "New answer" and suggestions; click it to bring the window back.
 
 ## How it works
 
@@ -71,11 +79,17 @@ Then start `ClaudeWowKoprusu.exe`:
 1. Pick the game folder (the `_forever_` folder with `Wow.exe`) if it was not found.
 2. **Addon → Install.** Fully restart the game afterwards (the game only sees new files at startup).
 3. **Silent sending → Install.** Asks for Windows admin permission once; restart the game afterwards. Without it you press Ctrl+C for every question.
-4. In game: the minimap button or `/claude`. Ask from chat with `/sor <question>`. `/claude yardim` shows help, `/claude test` runs the self-test.
+4. In game: the minimap button or `/ai`. Ask from chat with `/sor <question>`. `/ai yardim` shows help, `/ai test` runs the self-test.
 
 Test modes (no window): `--addon-kur <folder>`, `--sinama <folder>`, `--resim <png>`, `--oturum-sinama`, `--ekran-sinama`, `--yeni-sinama`, `--alti-sinama [--cevrimdisi]`. See [BENIOKU.md](BENIOKU.md) for details.
 
 App data lives in `%APPDATA%\ClaudeChat` (settings, system prompt, last answers, chat sessions, self-test reports, log). The addon's bank/character records and dungeon cards are in the game's `ClaudeChatDB` saved variables.
+
+## Credits
+
+Made by [berkegulec](https://github.com/berkegulec) · [github.com/berkegulec/wow-ai-bridge](https://github.com/berkegulec/wow-ai-bridge)
+
+In game the addon is called **AI Chat** / **AI Sohbet** (provider-neutral); internal names (`ClaudeChat`, `/claude`, saved variables) stay the same.
 
 ## License
 

@@ -95,7 +95,9 @@ class GecmisPenceresi : Form
 {
     static readonly Color Bad = Color.FromArgb(205, 60, 60);
     static readonly Color Muted = Color.FromArgb(120, 120, 120);
-    static readonly CultureInfo Turkce = CultureInfo.GetCultureInfo("tr-TR");
+    // Arama ve tarih arayüz diline göre: Türkçe kültürde "I" ile "i" eşleşmez, İngilizce aramada sorun olur.
+    static CultureInfo Kultur => Dil.En ? CultureInfo.InvariantCulture : CultureInfo.GetCultureInfo("tr-TR");
+    static string DateFormat => Dil.En ? "yyyy-MM-dd HH:mm" : "dd.MM.yyyy HH:mm";
 
     readonly TextBox searchBox, detailBox;
     readonly ListView list;
@@ -107,7 +109,7 @@ class GecmisPenceresi : Form
 
     public GecmisPenceresi(Icon icon)
     {
-        Text = "Soru geçmişi";
+        Text = Dil.T("Soru geçmişi", "Question history");
         Icon = icon;
         Font = new Font("Segoe UI", 9.5f);
         AutoScaleMode = AutoScaleMode.Dpi;
@@ -125,7 +127,11 @@ class GecmisPenceresi : Form
         var top = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 2, AutoSize = true, Margin = new Padding(0, 0, 0, 6) };
         top.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
         top.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
-        searchBox = new TextBox { Dock = DockStyle.Fill, PlaceholderText = "Ara: soruda ya da cevapta geçen bir kelime (ör. Hogger)", Margin = new Padding(0, 2, 10, 2) };
+        searchBox = new TextBox
+        {
+            Dock = DockStyle.Fill, Margin = new Padding(0, 2, 10, 2),
+            PlaceholderText = Dil.T("Ara: soruda ya da cevapta geçen bir kelime (ör. Hogger)", "Search: a word in the question or the answer (e.g. Hogger)"),
+        };
         countLabel = new Label { AutoSize = true, ForeColor = Muted, Anchor = AnchorStyles.Right, Margin = new Padding(0, 5, 0, 0) };
         top.Controls.Add(searchBox, 0, 0);
         top.Controls.Add(countLabel, 1, 0);
@@ -138,8 +144,8 @@ class GecmisPenceresi : Form
             Dock = DockStyle.Fill, View = View.Details, FullRowSelect = true, MultiSelect = false, HideSelection = false,
             HeaderStyle = ColumnHeaderStyle.Nonclickable, ShowItemToolTips = true,
         };
-        list.Columns.Add("Tarih", 130);
-        list.Columns.Add("Soru", 450);
+        list.Columns.Add(Dil.T("Tarih", "Date"), 130);
+        list.Columns.Add(Dil.T("Soru", "Question"), 450);
         list.Columns.Add("Model", 150);
         list.Resize += (_, _) => FitColumns();
         list.SelectedIndexChanged += (_, _) => ShowDetail(list.SelectedItems.Count > 0 ? (Gecmis.Kayit)list.SelectedItems[0].Tag : null);
@@ -154,9 +160,9 @@ class GecmisPenceresi : Form
 
         // Düğmeler
         var buttons = new FlowLayoutPanel { Dock = DockStyle.Fill, FlowDirection = FlowDirection.RightToLeft, AutoSize = true, WrapContents = false, Margin = new Padding(0, 8, 0, 0) };
-        var close = new Button { Text = "Kapat", AutoSize = true, Margin = new Padding(6, 0, 0, 0) };
+        var close = new Button { Text = Dil.T("Kapat", "Close"), AutoSize = true, Margin = new Padding(6, 0, 0, 0) };
         close.Click += (_, _) => Close();
-        copyButton = new Button { Text = "Kopyala", AutoSize = true, Enabled = false, Margin = new Padding(6, 0, 0, 0) };
+        copyButton = new Button { Text = Dil.T("Kopyala", "Copy"), AutoSize = true, Enabled = false, Margin = new Padding(6, 0, 0, 0) };
         copyButton.Click += (_, _) => CopyAnswer();
         buttons.Controls.AddRange(new Control[] { close, copyButton });
         root.Controls.Add(buttons);
@@ -193,7 +199,7 @@ class GecmisPenceresi : Form
         catch (Exception e)
         {
             SetEntries(new List<Gecmis.Kayit>());
-            detailBox.Text = "Geçmiş okunamadı: " + e.Message;
+            detailBox.Text = Dil.T("Geçmiş okunamadı: ", "Could not read the history: ") + e.Message;
         }
     }
 
@@ -211,14 +217,16 @@ class GecmisPenceresi : Form
         list.Items.Clear();
         foreach (var k in shown)
         {
-            var item = new ListViewItem(k.At.LocalDateTime.ToString("dd.MM.yyyy HH:mm", Turkce)) { Tag = k, ToolTipText = OneLine(k.Question, 400) };
+            var item = new ListViewItem(k.At.LocalDateTime.ToString(DateFormat, Kultur)) { Tag = k, ToolTipText = OneLine(k.Question, 400) };
             item.SubItems.Add(OneLine(k.Question, 200));
-            item.SubItems.Add(k.Ok ? k.Model ?? "" : "hata");
+            item.SubItems.Add(k.Ok ? k.Model ?? "" : Dil.T("hata", "error"));
             if (!k.Ok) item.ForeColor = Bad;
             list.Items.Add(item);
         }
         list.EndUpdate();
-        countLabel.Text = all.Count == 0 ? "henüz kayıt yok" : q == "" ? $"{all.Count} kayıt" : $"{shown.Count} / {all.Count} kayıt";
+        countLabel.Text = all.Count == 0 ? Dil.T("henüz kayıt yok", "no entries yet")
+            : q == "" ? Dil.T($"{all.Count} kayıt", $"{all.Count} entries")
+            : Dil.T($"{shown.Count} / {all.Count} kayıt", $"{shown.Count} / {all.Count} entries");
         if (list.Items.Count > 0) list.Items[0].Selected = true;
         else ShowDetail(null);
     }
@@ -238,8 +246,8 @@ class GecmisPenceresi : Form
             detailBox.Text = "";
             return;
         }
-        string head = $"{k.At.LocalDateTime.ToString("dd.MM.yyyy HH:mm:ss", Turkce)} · {(k.Ok ? k.Model ?? "Claude" : "hata")} · {k.Seconds.ToString("0", Turkce)} sn · {SourceLabel(k.Source)}";
-        detailBox.Text = Crlf($"{head}\n\nSoru:\n{k.Question}\n\nCevap:\n{Plain(k.Answer)}");
+        string head = $"{k.At.LocalDateTime.ToString(DateFormat + ":ss", Kultur)} · {(k.Ok ? k.Model ?? "Claude" : Dil.T("hata", "error"))} · {k.Seconds.ToString("0", Kultur)} {Dil.T("sn", "s")} · {SourceLabel(k.Source)}";
+        detailBox.Text = Crlf($"{head}\n\n{Dil.T("Soru", "Question")}:\n{k.Question}\n\n{Dil.T("Cevap", "Answer")}:\n{Plain(k.Answer)}");
     }
 
     void CopyAnswer()
@@ -248,11 +256,11 @@ class GecmisPenceresi : Form
         string answer = Crlf(Plain(((Gecmis.Kayit)list.SelectedItems[0].Tag).Answer));
         if (answer == "") return;
         try { Clipboard.SetText(answer); }
-        catch (Exception e) { MessageBox.Show(this, "Panoya kopyalanamadı: " + e.Message, Text, MessageBoxButtons.OK, MessageBoxIcon.Warning); }
+        catch (Exception e) { MessageBox.Show(this, Dil.T("Panoya kopyalanamadı: ", "Could not copy to the clipboard: ") + e.Message, Text, MessageBoxButtons.OK, MessageBoxIcon.Warning); }
     }
 
     static bool Has(string text, string query) =>
-        Turkce.CompareInfo.IndexOf(text ?? "", query, CompareOptions.IgnoreCase) >= 0;
+        Kultur.CompareInfo.IndexOf(text ?? "", query, CompareOptions.IgnoreCase) >= 0;
 
     // Cevaplar oyun biçiminde saklanır: "||" oyunda tek "|" görünür.
     static string Plain(string text) => (text ?? "").Replace("||", "|");
@@ -267,9 +275,9 @@ class GecmisPenceresi : Form
 
     static string SourceLabel(string source) => source switch
     {
-        "pano" => "pano",
-        "ses" => "görünmez ses",
-        null or "" => "bilinmiyor",
+        "pano" => Dil.T("pano", "clipboard"),
+        "ses" => Dil.T("görünmez ses", "silent voice"),
+        null or "" => Dil.T("bilinmiyor", "unknown"),
         _ => source,
     };
 }

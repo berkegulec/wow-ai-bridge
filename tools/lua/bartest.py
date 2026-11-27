@@ -20,6 +20,7 @@ local DB = {}
 local function charKey() return "Berk-Forever" end
 function time() return 1800000000 end
 local Feat = {}
+local function L(text) return text end -- Türkçe arayüz: çevirisiz
 local combat = false
 function InCombatLockdown() return combat end
 

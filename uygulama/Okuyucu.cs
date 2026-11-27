@@ -17,9 +17,14 @@ static class Okuyucu
         public bool Turkish => new[] { "Turkish", "Türkçe", "tr-TR", "Tolga" }.Any(k =>
             (Description ?? "").Contains(k, StringComparison.OrdinalIgnoreCase) ||
             (Language ?? "").Contains(k, StringComparison.OrdinalIgnoreCase));
+
+        public bool English => (Language ?? "").StartsWith("en", StringComparison.OrdinalIgnoreCase) ||
+            new[] { "English", "İngilizce" }.Any(k => (Description ?? "").Contains(k, StringComparison.OrdinalIgnoreCase));
     }
 
-    public const string Sample = "Merhaba, ben Claude. Oyundaki cevaplarını bu sesle okuyacağım.";
+    // "Dene" düğmesinin cümlesi, arayüz dilinde.
+    public static string Sample => Dil.T("Merhaba, ben Claude. Oyundaki cevaplarını bu sesle okuyacağım.",
+        "Hi, I'm Claude. I'll read your in-game answers in this voice.");
 
     const int SVSFlagsAsync = 1, SVSFPurgeBeforeSpeak = 2, SVSFIsNotXML = 16;
     const int SSFMCreateForWrite = 3, SAFT22kHz16BitMono = 22;
@@ -48,7 +53,8 @@ static class Okuyucu
     public static IReadOnlyList<Ses> Voices() => VoicesAsync().GetAwaiter().GetResult();
 
     // Okumayı başlatır ve hemen döner. Önceki okuma varsa önce susturulur.
-    public static void Speak(string text, Ayarlar cfg, Action<string> onError = null)
+    // lang: metnin dili ("tr"/"en", boşsa Türkçe); ses otomatikse buna uyan ses seçilir.
+    public static void Speak(string text, Ayarlar cfg, Action<string> onError = null, string lang = null)
     {
         string clean = Clean(text);
         if (clean == "")
@@ -64,7 +70,7 @@ static class Okuyucu
             {
                 voice ??= Create("SAPI.SpVoice");
                 voice.Speak("", SVSFlagsAsync | SVSFPurgeBeforeSpeak);
-                var (info, token) = Choose(wanted);
+                var (info, token) = Choose(wanted, lang);
                 if (info.Id != voiceId)
                 {
                     SetRef(voice, "Voice", token);
@@ -86,7 +92,7 @@ static class Okuyucu
     });
 
     // Sınama için: metni hoparlöre değil bir WAV dosyasına okur, seçilen sesi döndürür.
-    public static Ses RenderToWav(string text, Ayarlar cfg, string path)
+    public static Ses RenderToWav(string text, Ayarlar cfg, string path, string lang = null)
     {
         string clean = Clean(text);
         string wanted = cfg?.SpeechVoice ?? "";
@@ -95,7 +101,7 @@ static class Okuyucu
         return Run(() =>
         {
             dynamic v = Create("SAPI.SpVoice");
-            var (info, token) = Choose(wanted);
+            var (info, token) = Choose(wanted, lang);
             SetRef(v, "Voice", token);
             v.Rate = rate;
             dynamic format = Create("SAPI.SpAudioFormat");
@@ -169,14 +175,16 @@ static class Okuyucu
 
     // ---- Sesler ---------------------------------------------------------------
 
-    // İstenen ses; yoksa Türkçe görünen ilk ses; o da yoksa ilk ses.
-    static (Ses Info, object Token) Choose(string wanted)
+    // İstenen ses; yoksa metnin dilinde (İngilizce metne İngilizce ses) görünen ilk ses;
+    // o da yoksa eskisi gibi Türkçe görünen ilk ses; o da yoksa ilk ses.
+    static (Ses Info, object Token) Choose(string wanted, string lang)
     {
         var list = Tokens();
-        if (list.Count == 0) throw new InvalidOperationException("Windows'ta okumaya uygun bir konuşma sesi yok.");
+        if (list.Count == 0) throw new InvalidOperationException(Dil.T("Windows'ta okumaya uygun bir konuşma sesi yok.", "Windows has no speech voice suitable for reading."));
         int i = -1;
         if (!string.IsNullOrEmpty(wanted))
             i = list.FindIndex(t => t.Info.Id.Equals(wanted, StringComparison.OrdinalIgnoreCase) || t.Info.Description == wanted);
+        if (i < 0 && Dil.IsEn(lang)) i = list.FindIndex(t => t.Info.English);
         if (i < 0) i = list.FindIndex(t => t.Info.Turkish);
         return list[Math.Max(i, 0)];
     }

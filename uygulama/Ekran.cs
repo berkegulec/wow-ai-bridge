@@ -30,10 +30,11 @@ static class Ekran
                     .FirstOrDefault();
             if (file == null) await Task.Delay(500);
         }
+        // Bu metinler yalnız uygulamanın kaydına düşer (arayüz dili); oyuncuya Claude söyler.
         if (file == null)
-            throw new FileNotFoundException("oyunun Screenshots klasöründe o ana ait resim yok");
+            throw new FileNotFoundException(Dil.T("oyunun Screenshots klasöründe o ana ait resim yok", "no picture from that moment in the game's Screenshots folder"));
         if (file.Extension.Equals(".tga", StringComparison.OrdinalIgnoreCase))
-            throw new InvalidDataException("oyun görüntüyü TGA olarak kaydetti");
+            throw new InvalidDataException(Dil.T("oyun görüntüyü TGA olarak kaydetti", "the game saved the screenshot as TGA"));
 
         byte[] bytes = await ReadWhenComplete(file.FullName);
         using var source = Image.FromStream(new MemoryStream(bytes));

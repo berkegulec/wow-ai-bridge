@@ -9,7 +9,9 @@
     <AssemblyName>ClaudeWowKoprusu</AssemblyName>
     <RootNamespace>ClaudeWowKoprusu</RootNamespace>
     <Version>0.6.0</Version>
-    <Product>Claude WoW Köprüsü</Product>
+    <Product>WoW AI Bridge</Product>
+    <Authors>berkegulec</Authors>
+    <Copyright>Copyright (c) 2026 berkegulec</Copyright>
     <ApplicationHighDpiMode>PerMonitorV2</ApplicationHighDpiMode>
     <SatelliteResourceLanguages>tr</SatelliteResourceLanguages>
     <GenerateDocumentationFile>false</GenerateDocumentationFile>
@@ -20,6 +22,7 @@
     <None Include="..\ClaudeChat\ClaudeChat.toc" Link="addon\ClaudeChat\ClaudeChat.toc" CopyToOutputDirectory="PreserveNewest" />
     <None Include="..\ClaudeChat\ClaudeChat.lua" Link="addon\ClaudeChat\ClaudeChat.lua" CopyToOutputDirectory="PreserveNewest" />
     <None Include="..\ClaudeChat\Kopru.lua" Link="addon\ClaudeChat\Kopru.lua" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="..\ClaudeChat\Locale_en.lua" Link="addon\ClaudeChat\Locale_en.lua" CopyToOutputDirectory="PreserveNewest" />
     <None Include="..\ClaudeChat\Bindings.xml" Link="addon\ClaudeChat\Bindings.xml" CopyToOutputDirectory="PreserveNewest" />
     <None Include="..\ClaudeChat\Fonts\NotoSans-Regular.ttf" Link="addon\ClaudeChat\Fonts\NotoSans-Regular.ttf" CopyToOutputDirectory="PreserveNewest" />
     <None Include="..\ClaudeChat\Fonts\OFL.txt" Link="addon\ClaudeChat\Fonts\OFL.txt" CopyToOutputDirectory="PreserveNewest" />

@@ -14,8 +14,9 @@ class Ayarlar
     public string ClaudePath { get; set; }
     public int TimeoutSeconds { get; set; } = 180;
     public bool ReadAloud { get; set; } = false; // cevaplar gelince sesli oku
-    public string SpeechVoice { get; set; } = ""; // ses belirteci kimliği; "" = otomatik (Türkçe varsa)
+    public string SpeechVoice { get; set; } = ""; // ses belirteci kimliği; "" = otomatik (metnin diline göre)
     public int SpeechRate { get; set; } = 0; // -10 (yavaş) .. 10 (hızlı)
+    public string Language { get; set; } = "auto"; // arayüz dili: auto | tr | en (cevap dili oyundan gelir)
 
     static readonly JsonSerializerOptions Json = new() { WriteIndented = true };
 
@@ -39,21 +40,24 @@ class Ayarlar
         Dosya.WriteAtomic(Yollar.ConfigFile, JsonSerializer.Serialize(this, Json));
     }
 
-    public static readonly (string Key, string Label)[] Models =
+    // Her okunuşta yeniden kurulur (statik alan değil): etiketler o anki arayüz dilinde olsun,
+    // Dil de ayarları okurken bu sınıfın statik kurulumuna takılmasın.
+    public static (string Key, string Label)[] Models => new[]
     {
-        ("sonnet", "Sonnet (önerilen: hızlı ve iyi)"),
-        ("opus", "Opus (en akıllı, daha yavaş)"),
-        ("haiku", "Haiku (en hızlı)"),
-        ("", "Claude Code'un varsayılanı"),
+        ("sonnet", Dil.T("Sonnet (önerilen: hızlı ve iyi)", "Sonnet (recommended: fast and good)")),
+        ("opus", Dil.T("Opus (en akıllı, daha yavaş)", "Opus (smartest, slower)")),
+        ("haiku", Dil.T("Haiku (en hızlı)", "Haiku (fastest)")),
+        ("", Dil.T("Claude Code'un varsayılanı", "Claude Code default")),
     };
 
-    public static readonly (string Key, string Label)[] Lengths =
+    public static (string Key, string Label)[] Lengths => new[]
     {
-        ("kisa", "Kısa (2-3 satır)"),
-        ("normal", "Normal (3-6 satır)"),
-        ("detayli", "Detaylı (gerekirse 10-15 satır)"),
+        ("kisa", Dil.T("Kısa (2-3 satır)", "Short (2-3 lines)")),
+        ("normal", Dil.T("Normal (3-6 satır)", "Normal (3-6 lines)")),
+        ("detayli", Dil.T("Detaylı (gerekirse 10-15 satır)", "Detailed (up to 10-15 lines)")),
     };
 
+    // Oyunun ayarlarında görünen model adı (posta kutusundaki app.model).
     public static string ModelLabel(string key)
     {
         return key switch
@@ -61,7 +65,7 @@ class Ayarlar
             "sonnet" => "Sonnet",
             "opus" => "Opus",
             "haiku" => "Haiku",
-            _ => "Varsayılan",
+            _ => Dil.T("Varsayılan", "Default"),
         };
     }
 }

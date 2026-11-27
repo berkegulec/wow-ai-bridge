@@ -92,8 +92,9 @@ class ClaudeIstemci
 
     // onLine: çıktının her satırı geldiği anda (stream-json ilerlemesi için).
     // cancel: oyundan iptal; süreç öldürülür, OperationCanceledException fırlar.
+    // lang: süre dolunca oyuna gidecek hata metninin dili.
     static async Task<(int Code, string Out, string Err)> Run(string bin, IEnumerable<string> args, string input, int timeoutSeconds,
-        Action<string> onLine = null, CancellationToken cancel = default)
+        Action<string> onLine = null, CancellationToken cancel = default, string lang = null)
     {
         using var p = Process.Start(StartInfo(bin, args));
         await p.StandardInput.WriteAsync(input ?? "");
@@ -118,8 +119,8 @@ class ClaudeIstemci
         catch (OperationCanceledException)
         {
             try { p.Kill(true); } catch { }
-            if (cancel.IsCancellationRequested) throw new OperationCanceledException("İptal edildi.", cancel);
-            throw new TimeoutException($"Claude {timeoutSeconds} saniye içinde cevap vermedi.");
+            if (cancel.IsCancellationRequested) throw new OperationCanceledException(Dil.T(lang, "İptal edildi.", "Canceled."), cancel);
+            throw new TimeoutException(Dil.T(lang, $"Claude {timeoutSeconds} saniye içinde cevap vermedi.", $"Claude did not answer within {timeoutSeconds} seconds."));
         }
         await outTask;
         return (p.ExitCode, output.ToString(), await errTask);
@@ -141,8 +142,8 @@ class ClaudeIstemci
     // --fork-session: kopya yeni bir kimlik alır, oyundaki sohbet kendi oturumunda sürer.
     public static void OpenSession(Ayarlar cfg, string sessionId)
     {
-        if (!Guid.TryParse(sessionId, out var id)) throw new ArgumentException("geçersiz oturum kimliği");
-        string bin = Find(cfg.ClaudePath) ?? throw new InvalidOperationException("Claude Code bulunamadı.");
+        if (!Guid.TryParse(sessionId, out var id)) throw new ArgumentException(Dil.T("geçersiz oturum kimliği", "invalid session id"));
+        string bin = Find(cfg.ClaudePath) ?? throw new InvalidOperationException(Dil.T("Claude Code bulunamadı.", "Claude Code was not found."));
         Directory.CreateDirectory(Yollar.SandboxDir);
         var psi = new ProcessStartInfo("cmd.exe")
         {
@@ -158,7 +159,7 @@ class ClaudeIstemci
     public static async Task<Status> GetStatus(string configured)
     {
         string bin = Find(configured);
-        if (bin == null) return new Status(null, null, false, null, "Claude Code bulunamadı.");
+        if (bin == null) return new Status(null, null, false, null, Dil.T("Claude Code bulunamadı.", "Claude Code was not found."));
         string version = null;
         try
         {
@@ -177,7 +178,7 @@ class ClaudeIstemci
         }
         catch (Exception e)
         {
-            return new Status(bin, version, false, null, "Giriş durumu okunamadı: " + e.Message);
+            return new Status(bin, version, false, null, Dil.T("Giriş durumu okunamadı: ", "Could not read the login status: ") + e.Message);
         }
     }
 
@@ -203,10 +204,14 @@ class ClaudeIstemci
     // biçiminde gider (metin + base64 resim tek kullanıcı mesajında), cevap da öyle döner.
     // Çıktı her zaman stream-json: satırlar geldikçe ilerleme (web araması) görülür,
     // sonuç sondaki {"type":"result"} satırındadır.
+    // lang: hata metinlerinin dili ("tr"/"en", boşsa Türkçe). Bu metinler cevap yerine oyunda
+    // görünür, o yüzden uygulamanın değil isteğin dilindedir.
     public static async Task<Answer> Ask(Ayarlar cfg, string systemPrompt, string prompt, string sessionId = null, bool resume = false,
-        string imagePath = null, Action<string> progress = null, CancellationToken cancel = default)
+        string imagePath = null, Action<string> progress = null, CancellationToken cancel = default, string lang = null)
     {
-        string bin = Find(cfg.ClaudePath) ?? throw new InvalidOperationException("Claude Code bulunamadı. Uygulamada Claude Code satırındaki Kur düğmesine bas.");
+        string bin = Find(cfg.ClaudePath) ?? throw new InvalidOperationException(Dil.T(lang,
+            "Claude Code bulunamadı. Uygulamada Claude Code satırındaki Kur düğmesine bas.",
+            "Claude Code was not found. Install it from the Claude Code row in the WoW AI Bridge app."));
         Directory.CreateDirectory(Yollar.SandboxDir);
         string systemFile = Path.Combine(Yollar.SandboxDir, $"sistem-{Environment.ProcessId}-{DateTime.UtcNow.Ticks}.txt");
         File.WriteAllText(systemFile, systemPrompt, new UTF8Encoding(false));
@@ -234,7 +239,7 @@ class ClaudeIstemci
                 string state = ProgressOf(line);
                 if (state != null) progress(state);
             };
-            r = await Run(bin, args, imagePath == null ? prompt : ImageMessage(prompt, imagePath), cfg.TimeoutSeconds, onLine, cancel);
+            r = await Run(bin, args, imagePath == null ? prompt : ImageMessage(prompt, imagePath), cfg.TimeoutSeconds, onLine, cancel, lang);
         }
         finally
         {
@@ -254,7 +259,8 @@ class ClaudeIstemci
         {
             string detail = (r.Err + " " + r.Out).Trim();
             if (detail.Length > 300) detail = detail[..300];
-            throw new InvalidOperationException($"Claude beklenmedik bir çıktı verdi (kod {r.Code}): {detail}");
+            throw new InvalidOperationException(Dil.T(lang, $"Claude beklenmedik bir çıktı verdi (kod {r.Code}): {detail}",
+                $"Claude gave unexpected output (code {r.Code}): {detail}"));
         }
         using (doc)
         {
@@ -264,8 +270,10 @@ class ClaudeIstemci
             if (isError)
             {
                 if (Regex.IsMatch(result ?? "", @"not logged in|/login|please (sign|log) in", RegexOptions.IgnoreCase))
-                    throw new InvalidOperationException("Claude'a giriş yapılmamış: uygulamada Claude Code satırındaki Giriş yap düğmesine bas.");
-                throw new InvalidOperationException("Claude hata verdi: " + result);
+                    throw new InvalidOperationException(Dil.T(lang,
+                        "Claude'a giriş yapılmamış: uygulamada Claude Code satırındaki Giriş yap düğmesine bas.",
+                        "Not logged in to Claude: log in from the Claude Code row in the WoW AI Bridge app."));
+                throw new InvalidOperationException(Dil.T(lang, "Claude hata verdi: ", "Claude returned an error: ") + result);
             }
             string model = null;
             if (root.TryGetProperty("modelUsage", out var mu) && mu.ValueKind == JsonValueKind.Object)

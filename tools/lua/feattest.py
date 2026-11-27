@@ -25,6 +25,7 @@ local function clean(s) return (tostring(s or ""):gsub("\n", " ")) end
 local function utf8sub(s, n) return tostring(s):sub(1, n) end
 local function plainAnswer(s) return clean(s) end
 local VERSION = "0.6.0"
+local TITLE = "AI Sohbet"
 local ANSWER_TIMEOUT = 360
 local SLOT_NAMES = { [5] = "Göğüs", [16] = "Ana el" }
 local INV_SLOTS = { INVTYPE_CHEST = { 5 }, INVTYPE_WEAPON = { 16, 17 } }
@@ -68,6 +69,7 @@ function GetRealmName() return "Forever" end
 local DB = { journal = {}, pending = {} }
 local function charKey() return UnitName("player") .. "-" .. GetRealmName() end
 local Feat = {}
+local function L(text) return text end -- Türkçe arayüz: çevirisiz
 local Side = { handlers = {} }
 local Death = { logging = true, events = 0 }
 local Remind = { list = function() return {} end }

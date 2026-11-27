@@ -5,6 +5,11 @@ static class Program
     [STAThread]
     static int Main(string[] args)
     {
+        // --dil tr|en: arayüz dilini yalnız bu çalıştırma için zorlar (ör. --resim out.png --dil en);
+        // ayar dosyası değişmez.
+        int dil = Array.IndexOf(args, "--dil");
+        if (dil >= 0 && dil + 1 < args.Length && args[dil + 1] is "tr" or "en") Dil.Use(args[dil + 1]);
+
         // Pencere açmadan kullanılan modlar (kurulum betikleri ve sınama için).
         if (args.Length >= 2 && args[0] == "--addon-kur") return InstallHeadless(args[1]);
         if (args.Length >= 2 && args[0] == "--sinama") return TestHeadless(args[1]);
@@ -19,6 +24,13 @@ static class Program
         // Tek kopya: ikinci açılış, açık olanın penceresini öne getirir.
         using var mutex = new Mutex(true, @"Local\ClaudeWowKoprusu", out bool first);
         using var showEvent = new EventWaitHandle(false, EventResetMode.AutoReset, @"Local\ClaudeWowKoprusu.Goster");
+        if (!first && args.Contains("--yeniden"))
+        {
+            // Yeniden başlatma (dil değişti): eski kopya kapanıp kilidi bırakana kadar beklenir.
+            // Eski kopya kilidi bırakmadan çıkarsa kilit "terk edilmiş" gelir; o da alınmış sayılır.
+            try { first = mutex.WaitOne(TimeSpan.FromSeconds(10)); }
+            catch (AbandonedMutexException) { first = true; }
+        }
         if (!first)
         {
             showEvent.Set();
@@ -61,11 +73,12 @@ static class Program
         }
     }
 
-    // --resim <png>: pencereyi ekrana getirmeden bir resim dosyasına çizer (görünüş kontrolü için).
+    // --resim <png> [--dil tr|en]: pencereyi ekrana getirmeden bir resim dosyasına çizer
+    // (görünüş kontrolü için); ayarlar penceresi <png>-ayarlar.png olur.
     static int Snapshot(string png)
     {
         ApplicationConfiguration.Initialize();
-        using var form = new AnaPencere(startHidden: true);
+        using var form = new AnaPencere(startHidden: true, snapshot: true);
         form.StartPosition = FormStartPosition.Manual;
         form.Location = new Point(-5000, -5000);
         form.ShowFromTray();
@@ -78,6 +91,7 @@ static class Program
         using var bmp = new Bitmap(form.Width, form.Height);
         form.DrawToBitmap(bmp, new Rectangle(Point.Empty, form.Size));
         bmp.Save(png, System.Drawing.Imaging.ImageFormat.Png);
+        form.SnapshotSettings(Path.ChangeExtension(png, null) + "-ayarlar.png");
         return 0;
     }
 
@@ -388,6 +402,23 @@ static class Program
                 && Istem.Prompt(new Kopru.Request { Question = "x" }, cfg).Contains("@cubuk <tuş, 1-12>")
                 && Istem.Dungeon(new Kopru.Request { Question = "The Deadmines", Context = context }).Contains("ZİNDAN: The Deadmines"));
 
+            Console.WriteLine("   Cevap dili (lang)");
+            var json = System.Text.Json.JsonSerializer.Deserialize<Kopru.Request>("{\"q\":\"Where is Hogger?\",\"lang\":\"en\"}");
+            Check("lang alanı okunuyor", json.Lang == "en");
+            string enPrompt = Istem.Prompt(json, cfg), trPrompt = Istem.Prompt(new Kopru.Request { Question = "Hogger nerede?" }, cfg);
+            Check("Lang en: istemde İngilizce cevap dili, sorunun hemen altında",
+                enPrompt.Contains("OYUNCUNUN SORUSU: Where is Hogger?" + Environment.NewLine + Istem.AnswerLanguage("en")) && enPrompt.Contains("CEVAP DİLİ: İngilizce.") && !enPrompt.Contains("CEVAP DİLİ: Türkçe"));
+            Check("Lang yok: Türkçe cevap dili", trPrompt.Contains("CEVAP DİLİ: Türkçe.") && !trPrompt.Contains("CEVAP DİLİ: İngilizce"));
+            Check("varsayılan sistem istemi dil dayatmıyor", !Istem.DefaultSystem.Contains("Türkçe yaz") && !Istem.DefaultSystem.Contains("Türkçe açıklama"));
+            string enCard = Istem.Dungeon(new Kopru.Request { Question = "The Deadmines", Context = context, Lang = "en" });
+            Check("zindan kartı (en): İngilizce cevap dili, etiketler Türkçe",
+                enCard.Contains("CEVAP DİLİ: İngilizce.") && new[] { "Özet:", "Boss:", "Dikkat:", "Ganimet:", "Görev:", "İpucu:" }.All(enCard.Contains));
+            string trEn = Istem.Translate(new Kopru.Request { Kind = "tr", Question = "LF1M tank", Lang = "en" });
+            Check("çeviri tr türü, Lang en: İngilizceye", trEn.Contains("İngilizceye çevir") && !trEn.Contains("Türkçe"));
+            Check("çeviri tr türü, Lang yok: Türkçeye", Istem.Translate(new Kopru.Request { Kind = "tr", Question = "LF1M tank" }).Contains("Türkçeye çevir"));
+            Check("çeviri tren türü: kaynak Türkçe sayılmıyor", !Istem.Translate(new Kopru.Request { Kind = "tren", Question = "x" }).Contains("Türkçe metni"));
+            Check("oyuna giden metin isteğin dilinde", Dil.T("en", "a", "b") == "b" && Dil.T(null, "a", "b") == "a" && Dil.T("", "a", "b") == "a" && Dil.T("EN", "a", "b") == "b");
+
             if (!offlineOnly)
             {
                 var offline = cfg.Copy();
@@ -441,7 +472,7 @@ static class Program
             foreach (var v in voices)
                 Console.WriteLine($"  [{(v.OneCore ? "OneCore" : "SAPI5")}] {v.Description} · {v.Language}{(v.Turkish ? " · Türkçe" : "")} · {v.Id}");
             Console.WriteLine("Ayarlı ses: " + (string.IsNullOrEmpty(cfg.SpeechVoice) ? "otomatik" : cfg.SpeechVoice) + $", hız {cfg.SpeechRate}");
-            var chosen = Okuyucu.RenderToWav(Okuyucu.Sample, cfg, wav);
+            var chosen = Okuyucu.RenderToWav(Okuyucu.Sample, cfg, wav, Dil.Code);
             Console.WriteLine("Seçilen ses: " + chosen.Description);
             Console.WriteLine("Okunan cümle: " + Okuyucu.Sample);
             Console.WriteLine($"WAV: {Path.GetFullPath(wav)} ({new FileInfo(wav).Length} bayt)");

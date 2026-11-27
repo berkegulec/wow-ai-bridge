@@ -71,10 +71,13 @@ static class Kurulum
         {
             string dir = Yollar.SlotDir(wow, i);
             Directory.CreateDirectory(dir);
+            // Addon listesindeki ad: oyun istemcinin diline uyan -xxXX satırını seçer, yoksa düzünü.
             File.WriteAllText(Path.Combine(dir, Yollar.SlotName(i) + ".toc"), string.Join("\n",
                 $"## Interface: {iface}",
-                $"## Title: |cff888888Claude Sohbet · posta kutusu {i:00}|r",
-                "## Notes: Claude Sohbet'in iç dosyası. Kapatma.",
+                $"## Title: |cff888888AI Chat · mailbox {i:00}|r",
+                $"## Title-trTR: |cff888888AI Sohbet · posta kutusu {i:00}|r",
+                "## Notes: AI Chat internal file. Do not disable.",
+                "## Notes-trTR: AI Sohbet'in iç dosyası. Kapatma.",
                 "## LoadOnDemand: 1",
                 "## Dependencies: ClaudeChat",
                 "## Group: ClaudeChat",
@@ -180,12 +183,13 @@ static class Kurulum
         "if ((Test-Path -LiteralPath $dir) -and -not (IsLink $dir)) { Remove-Item -LiteralPath $dir -Recurse -Force -ErrorAction SilentlyContinue }",
         "exit 0");
 
-    static readonly Dictionary<int, string> ElevatedErrors = new()
+    static string ElevatedError(int code) => code switch
     {
-        [21] = "korumalı klasör bir bağlantı (link)",
-        [22] = "kopyalanan ses dosyası derlenenle aynı değil (SHA-256)",
-        [23] = "kayıt defterine yazılamadı",
-        [30] = "yönetici betiği çalışmadan önce değiştirilmiş",
+        21 => Dil.T("korumalı klasör bir bağlantı (link)", "the protected folder is a link"),
+        22 => Dil.T("kopyalanan ses dosyası derlenenle aynı değil (SHA-256)", "the copied voice file does not match the built one (SHA-256)"),
+        23 => Dil.T("kayıt defterine yazılamadı", "could not write to the registry"),
+        30 => Dil.T("yönetici betiği çalışmadan önce değiştirilmiş", "the administrator script was changed before it ran"),
+        _ => Dil.T("çıkış kodu ", "exit code ") + code,
     };
 
     // Betiği dosyaya yazar; yönetici olarak çalışan küçük önyükleyici dosyanın
@@ -218,11 +222,11 @@ static class Kurulum
             }
             catch (Win32Exception e) when (e.NativeErrorCode == 1223)
             {
-                throw new OperationCanceledException("Yönetici izni verilmedi.");
+                throw new OperationCanceledException(Dil.T("Yönetici izni verilmedi.", "Administrator permission was not given."));
             }
             p.WaitForExit();
             if (p.ExitCode != 0)
-                throw new InvalidOperationException("Kurulum başarısız: " + (ElevatedErrors.TryGetValue(p.ExitCode, out var why) ? why : "çıkış kodu " + p.ExitCode));
+                throw new InvalidOperationException(Dil.T("Kurulum başarısız: ", "Setup failed: ") + ElevatedError(p.ExitCode));
         }
         finally
         {
@@ -233,7 +237,7 @@ static class Kurulum
     public static void InstallVoice()
     {
         string dll = Yollar.BundledVoiceDll;
-        if (!File.Exists(dll)) throw new FileNotFoundException("Ses motoru uygulamanın yanında yok: " + dll);
+        if (!File.Exists(dll)) throw new FileNotFoundException(Dil.T("Ses motoru uygulamanın yanında yok: ", "The voice engine is missing next to the app: ") + dll);
         string sha = Convert.ToHexString(SHA256.HashData(File.ReadAllBytes(dll)));
         RunElevated(InstallScript(dll, sha));
     }

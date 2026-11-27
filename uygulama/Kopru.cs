@@ -28,7 +28,11 @@ class Kopru : IDisposable
         [JsonPropertyName("shot")] public long Shot { get; set; }
         // Uygulamanın doldurduğu: "var" = resim soruya eklendi, "yok" = istendi ama bulunamadı.
         [JsonIgnore] public string ShotState { get; set; }
-        // Yan istek türü (sohbete yazılmaz): "tr" = gelen mesajı Türkçeye, "tren" = Türkçeyi İngilizceye çevir.
+        // Oyuncunun seçtiği dil: "tr" ya da "en". Cevap bu dilde istenir; uygulamanın oyuna
+        // yazdığı hata metinleri de. Boşsa Türkçe (eski addon sürümleri göndermez).
+        [JsonPropertyName("lang")] public string Lang { get; set; }
+        // Yan istek türü (sohbete yazılmaz): "tr" = gelen mesajı oyuncunun diline (Lang),
+        // "tren" = oyuncunun yazdığını İngilizce sohbete çevir.
         [JsonPropertyName("kind")] public string Kind { get; set; }
         [JsonPropertyName("from")] public string From { get; set; }        // çevrilecek mesajı yazan
         [JsonPropertyName("g")] public bool Guide { get; set; }            // rehber modu: @adim satırları istenir
@@ -158,7 +162,7 @@ class Kopru : IDisposable
         }
         catch (Exception e)
         {
-            log("Ses gelen kutusu okunamadı: " + e.Message);
+            log(Dil.T("Ses gelen kutusu okunamadı: ", "Could not read the voice inbox: ") + e.Message);
         }
         finally
         {
@@ -207,7 +211,7 @@ class Kopru : IDisposable
         }
         catch (Exception e)
         {
-            log("Bozuk soru mesajı atlandı: " + e.Message);
+            log(Dil.T("Bozuk soru mesajı atlandı: ", "Skipped a broken question message: ") + e.Message);
         }
         return true;
     }
@@ -217,14 +221,15 @@ class Kopru : IDisposable
     {
         switch (req.Command)
         {
-            case "oku":
+            case "oku": // ses, metnin diline (Lang) göre seçilir
                 string text = Okuyucu.Clean(req.Text);
-                Okuyucu.Speak(text, config(), e => log("Sesli okunamadı: " + e));
-                log(text == "" ? "Sesli okuma: okunacak metin boş." : $"Sesli okunuyor ({text.Length} karakter).");
+                Okuyucu.Speak(text, config(), e => log(Dil.T("Sesli okunamadı: ", "Could not read aloud: ") + e), req.Lang);
+                log(text == "" ? Dil.T("Sesli okuma: okunacak metin boş.", "Reading aloud: the text is empty.")
+                    : Dil.T($"Sesli okunuyor ({text.Length} karakter).", $"Reading aloud ({text.Length} characters)."));
                 break;
             case "sus":
                 Okuyucu.Stop();
-                log("Sesli okuma durduruldu.");
+                log(Dil.T("Sesli okuma durduruldu.", "Reading aloud stopped."));
                 break;
             case "iptal": // t = iptal edilen sorunun kimliği
                 CancelRequest(req.Text);
@@ -236,7 +241,7 @@ class Kopru : IDisposable
                 SaveGameTest(req.Text);
                 break;
             default:
-                log("Bilinmeyen komut atlandı: " + req.Command);
+                log(Dil.T("Bilinmeyen komut atlandı: ", "Skipped an unknown command: ") + req.Command);
                 break;
         }
     }
@@ -255,7 +260,7 @@ class Kopru : IDisposable
             bytes = Convert.FromBase64String(Regex.Replace(joined, "End$", ""));
         }
         return JsonSerializer.Deserialize<Request>(Encoding.UTF8.GetString(bytes))
-            ?? throw new InvalidDataException("boş istek");
+            ?? throw new InvalidDataException(Dil.T("boş istek", "empty request"));
     }
 
     // ---- Cevaplama ----------------------------------------------------------
@@ -310,11 +315,12 @@ class Kopru : IDisposable
             catch (OperationCanceledException) when (cancel.IsCancellationRequested)
             {
                 // Oyun bu cevabı göstermez; zil yine çalar ki sıradaki cevaplar kaymasın.
-                stored = new StoredAnswer { Id = req.Id, Ok = false, Text = "İptal edildi." };
-                log("Soru oyundan iptal edildi.");
+                stored = new StoredAnswer { Id = req.Id, Ok = false, Text = Dil.T(req.Lang, "İptal edildi.", "Canceled.") };
+                log(Dil.T("Soru oyundan iptal edildi.", "The question was canceled in the game."));
             }
             catch (Exception e)
             {
+                // Hata metni oyunda görünür: AskClaude ve ClaudeIstemci onu isteğin dilinde yazar.
                 stored = new StoredAnswer { Id = req.Id, Ok = false, Text = Format(e.Message, cfg.Ascii) };
             }
             finally
@@ -332,16 +338,17 @@ class Kopru : IDisposable
                 }
                 Publish(cfg);
                 Ring(cfg.WowDir, req.Signal);
-                if (stored.Ok && cfg.ReadAloud && spoken != null) Okuyucu.Speak(spoken, cfg, e => log("Sesli okunamadı: " + e));
+                if (stored.Ok && cfg.ReadAloud && spoken != null)
+                    Okuyucu.Speak(spoken, cfg, e => log(Dil.T("Sesli okunamadı: ", "Could not read aloud: ") + e), req.Lang);
             }
             catch (Exception e)
             {
-                log("Cevap oyuna yazılamadı: " + e.Message);
+                log(Dil.T("Cevap oyuna yazılamadı: ", "Could not write the answer to the game: ") + e.Message);
             }
             Busy = false;
             var activity = new Activity(DateTime.Now, req.Question, stored.Text, stored.Ok, stored.Model, answer?.Seconds ?? 0, req.Source);
             try { Gecmis.Append(activity); }
-            catch (Exception e) { log("Soru geçmişine yazılamadı: " + e.Message); }
+            catch (Exception e) { log(Dil.T("Soru geçmişine yazılamadı: ", "Could not write to the question history: ") + e.Message); }
             Answered?.Invoke(activity);
         }
     }
@@ -399,17 +406,19 @@ class Kopru : IDisposable
         }
         catch (Exception e)
         {
-            log("Oyun sınaması kaydedilemedi: " + e.Message);
+            log(Dil.T("Oyun sınaması kaydedilemedi: ", "Could not save the game test: ") + e.Message);
         }
         if (lines.Length == 1)
         {
-            log("Oyun sınaması: " + lines[0]);
+            log(Dil.T("Oyun sınaması: ", "Game test: ") + lines[0]);
             return;
         }
-        var problems = lines.Where(l => l.StartsWith("[sorun]")).Select(l => l["[sorun]".Length..].Trim()).ToList();
+        // Addon İngilizce arayüzde "[problem]" de yazabilir.
+        var problems = lines.Select(l => l.StartsWith("[sorun]") ? l["[sorun]".Length..] : l.StartsWith("[problem]") ? l["[problem]".Length..] : null)
+            .Where(l => l != null).Select(l => l.Trim()).ToList();
         log(problems.Count == 0
-            ? $"Oyun sınaması geldi: {lines.Length} madde, sorun yok (oyun-sinama.txt)."
-            : $"Oyun sınaması geldi: {problems.Count} sorun: " + string.Join("; ", problems));
+            ? Dil.T($"Oyun sınaması geldi: {lines.Length} madde, sorun yok (oyun-sinama.txt).", $"Game test received: {lines.Length} items, no problems (oyun-sinama.txt).")
+            : Dil.T($"Oyun sınaması geldi: {problems.Count} sorun: ", $"Game test received: {problems.Count} problems: ") + string.Join("; ", problems));
     }
 
     // Hafızası açık sohbetin Claude oturumunu bilgisayarda Claude Code'da açar (kopya).
@@ -418,17 +427,19 @@ class Kopru : IDisposable
         var k = string.IsNullOrWhiteSpace(chat) ? null : Oturumlar.Get(chat.Trim());
         if (k == null)
         {
-            log("Bu sohbetin henüz Claude oturumu yok: hafızası açık sohbette önce bir soru sor.");
+            log(Dil.T("Bu sohbetin henüz Claude oturumu yok: hafızası açık sohbette önce bir soru sor.",
+                "This chat has no Claude session yet: ask a question in a chat with memory on first."));
             return;
         }
         try
         {
             ClaudeIstemci.OpenSession(config(), k.Id);
-            log($"\"{k.Name ?? "Sohbet"}\" Claude Code'da açıldı (kopya; oyundaki sohbet ayrı devam eder).");
+            log(Dil.T($"\"{k.Name ?? "Sohbet"}\" Claude Code'da açıldı (kopya; oyundaki sohbet ayrı devam eder).",
+                $"\"{k.Name ?? "Chat"}\" opened in Claude Code (a copy; the in-game chat goes on separately)."));
         }
         catch (Exception e)
         {
-            log("Oturum açılamadı: " + e.Message);
+            log(Dil.T("Oturum açılamadı: ", "Could not open the session: ") + e.Message);
         }
     }
 
@@ -455,8 +466,8 @@ class Kopru : IDisposable
         }
         catch (Exception e)
         {
-            req.ShotState = "yok";
-            log("Ekran görüntüsü eklenemedi: " + e.Message);
+            req.ShotState = "yok"; // oyuncuya bunu Claude söyler, cevap dilinde
+            log(Dil.T("Ekran görüntüsü eklenemedi: ", "Could not attach the screenshot: ") + e.Message);
             return null;
         }
     }
@@ -464,25 +475,29 @@ class Kopru : IDisposable
     public static async Task<ClaudeIstemci.Answer> AskClaude(Ayarlar cfg, Request req, Action<string> log, string image = null,
         Action<string> progress = null, CancellationToken cancel = default)
     {
+        // Oyuna gidecek hata metinleri (bulunamadı, giriş, süre doldu) isteğin dilinde yazılır.
+        string lang = Dil.Norm(req.Lang);
         if (req.Kind == "tr" || req.Kind == "tren")
         {
             var quick = cfg.Copy();
             quick.Web = false; // çeviri için arama gerekmez, hızlı olsun
-            return await ClaudeIstemci.Ask(quick, Istem.TranslateSystem, Istem.Translate(req), progress: progress, cancel: cancel);
+            return await ClaudeIstemci.Ask(quick, Istem.TranslateSystem, Istem.Translate(req), progress: progress, cancel: cancel, lang: lang);
         }
         if (req.Kind == "zindan") // zindan kartı: oturumsuz, web araması ayara göre
-            return await ClaudeIstemci.Ask(cfg, Istem.System(), Istem.Dungeon(req), progress: progress, cancel: cancel);
+            return await ClaudeIstemci.Ask(cfg, Istem.System(), Istem.Dungeon(req), progress: progress, cancel: cancel, lang: lang);
         if (!string.IsNullOrEmpty(req.Kind))
-            throw new InvalidOperationException("Uygulama bu istek türünü tanımıyor (" + req.Kind + "): uygulamayı güncelle.");
+            throw new InvalidOperationException(Dil.T(lang, "Uygulama bu istek türünü tanımıyor (" + req.Kind + "): uygulamayı güncelle.",
+                "The app does not know this request type (" + req.Kind + "): update WoW AI Bridge."));
 
         string chat = req.Memory && !string.IsNullOrWhiteSpace(req.Chat) ? req.Chat.Trim() : null;
         if (chat == null)
-            return await ClaudeIstemci.Ask(cfg, Istem.System(), Istem.Prompt(req, cfg), imagePath: image, progress: progress, cancel: cancel);
+            return await ClaudeIstemci.Ask(cfg, Istem.System(), Istem.Prompt(req, cfg), imagePath: image, progress: progress, cancel: cancel, lang: lang);
 
         var known = Oturumlar.Get(chat);
         if (known != null && known.Turns >= MaxSessionTurns)
         {
-            log($"Sohbetin Claude oturumu {known.Turns} soruya ulaştı: yeni oturum açılıyor, son konuşmalar aktarılıyor.");
+            log(Dil.T($"Sohbetin Claude oturumu {known.Turns} soruya ulaştı: yeni oturum açılıyor, son konuşmalar aktarılıyor.",
+                $"The chat's Claude session reached {known.Turns} questions: opening a new session with the recent conversation."));
             known = null;
         }
         if (known != null)
@@ -490,20 +505,21 @@ class Kopru : IDisposable
             try
             {
                 var a = await ClaudeIstemci.Ask(cfg, Istem.System(), Istem.Prompt(req, cfg, withHistory: false), known.Id, resume: true,
-                    imagePath: image, progress: progress, cancel: cancel);
+                    imagePath: image, progress: progress, cancel: cancel, lang: lang);
                 Oturumlar.Set(chat, a.SessionId ?? known.Id, known.Turns + 1, req.ChatName);
                 return a;
             }
             catch (ClaudeIstemci.SessionMissingException)
             {
-                log("Sohbetin Claude oturumu bulunamadı: yeni oturum açılıyor, son konuşmalar aktarılıyor.");
+                log(Dil.T("Sohbetin Claude oturumu bulunamadı: yeni oturum açılıyor, son konuşmalar aktarılıyor.",
+                    "The chat's Claude session was not found: opening a new session with the recent conversation."));
             }
         }
         string id = Guid.NewGuid().ToString();
         var b = await ClaudeIstemci.Ask(cfg, Istem.System(), Istem.Prompt(req, cfg), id, resume: false,
-            imagePath: image, progress: progress, cancel: cancel);
+            imagePath: image, progress: progress, cancel: cancel, lang: lang);
         Oturumlar.Set(chat, b.SessionId ?? id, 1, req.ChatName);
-        log("Bu sohbet için yeni bir Claude oturumu açıldı (hafıza açık).");
+        log(Dil.T("Bu sohbet için yeni bir Claude oturumu açıldı (hafıza açık).", "Opened a new Claude session for this chat (memory on)."));
         return b;
     }
 
@@ -741,7 +757,7 @@ class Kopru : IDisposable
     public void Publish(Ayarlar cfg)
     {
         string wow = cfg.WowDir;
-        if (!Yollar.IsWowDir(wow)) throw new InvalidOperationException("oyun klasörü ayarlı değil");
+        if (!Yollar.IsWowDir(wow)) throw new InvalidOperationException(Dil.T("oyun klasörü ayarlı değil", "the game folder is not set"));
         string source;
         lock (gate) source = InboxSource(answers, cfg);
         var bytes = new UTF8Encoding(false).GetBytes(source);
@@ -753,13 +769,13 @@ class Kopru : IDisposable
             Dosya.WriteAtomic(Path.Combine(dir, "Inbox.lua"), bytes);
             written++;
         }
-        if (written == 0) throw new InvalidOperationException("posta kutuları yok: uygulamada Addon'u kur");
+        if (written == 0) throw new InvalidOperationException(Dil.T("posta kutuları yok: uygulamada Addon'u kur", "no mailboxes: press Install addon in the app"));
     }
 
     public static string InboxSource(IEnumerable<StoredAnswer> list, Ayarlar cfg)
     {
         var sb = new StringBuilder();
-        sb.Append("-- Claude WoW Köprüsü tarafından yazıldı. Elle değiştirme.\n");
+        sb.Append("-- WoW AI Bridge tarafından yazıldı. Elle değiştirme.\n");
         sb.Append("ClaudeChat_Inbox = {\n");
         sb.Append("  v = 1,\n");
         sb.Append("  updated = ").Append(DateTimeOffset.UtcNow.ToUnixTimeSeconds()).Append(",\n");
@@ -872,7 +888,7 @@ class Kopru : IDisposable
             string file = Yollar.Signal(wow, i);
             if (File.Exists(file)) Dosya.WriteAtomic(file, Dosya.Empty);
         }
-        log("Zil dosyaları sıfırlandı (500 cevap doldu).");
+        log(Dil.T("Zil dosyaları sıfırlandı (500 cevap doldu).", "Signal files reset (500 answers reached)."));
     }
 
     // Uygulama açıkken beat1/beat2 sırayla çalar; oyun buna bakıp "uygulama hazır" der.
@@ -947,7 +963,8 @@ class Kopru : IDisposable
     }
 }
 
-// Claude'a giden metinler.
+// Claude'a giden metinler. İstemler Türkçe kalır (iç metin); cevabın dili her soruda
+// ayrıca söylenir (AnswerLanguage), sistem istemi dil belirtmez.
 static class Istem
 {
     public const string DefaultSystem =
@@ -958,11 +975,21 @@ WoW Forever hakkında: Blizzard'ın 4 Kasım 2026'da çıkardığı, Classic (20
 Her soruyla birlikte OYUN BAĞLAMI gelir: oyuncunun bölgesi, koordinatı, seviyesi, ırkı, sınıfı, tarafı, hedefi ve görev defteri. Cevabını buna göre ver. ""Bu görev"", ""buradaki"", ""hedefimdeki"" gibi ifadeler bu bağlama işaret eder.
 
 Yazım kuralları:
-- Türkçe yaz. Kısa ve net ol.
+- Her soruyla birlikte CEVAP DİLİ gelir: cevabı o dilde yaz. Kısa ve net ol.
 - Markdown kullanma: yıldız, diyez, tablo, kod bloğu, link yok. Liste gerekiyorsa satır başına ""- "" koy.
 - Yer tarif ederken bölge adını ve koordinatı ver (örnek: Elwynn Forest 42, 65) ve oyuncunun şu anki koordinatına göre yönü söyle (kuzeydoğuya, yaklaşık 300 metre gibi).
-- Görev, NPC, eşya ve bölge adlarını oyunda göründüğü gibi (genelde İngilizce) yaz; gerekirse yanına kısa Türkçe açıklama ekle.
+- Görev, NPC, eşya ve bölge adlarını oyunda göründüğü gibi (genelde İngilizce) yaz; gerekirse yanına cevap dilinde kısa bir açıklama ekle.
 - Bot, otomasyon, hile ya da Blizzard kurallarını çiğneyen şeylere yardım etme.";
+
+    // Her soruda giden cevap dili satırı. Kullanıcının kendi sistem istemi "Türkçe yaz"
+    // diyebilir; bu satır onu geçer. labels: zindan kartı, satır etiketleri Türkçe kalır.
+    public static string AnswerLanguage(string lang, bool labels = false)
+    {
+        string name = Dil.T(lang, "Türkçe", "İngilizce");
+        return labels
+            ? $"CEVAP DİLİ: {name}. Satır başındaki etiketler dışında her şeyi {name} yaz (sistem isteminde başka bir dil yazsa bile)."
+            : $"CEVAP DİLİ: {name}. Cevabın tamamını {name} yaz (sistem isteminde ya da önceki konuşmada başka bir dil olsa bile).";
+    }
 
     public static string System()
     {
@@ -1011,6 +1038,7 @@ Yazım kuralları:
             sb.AppendLine("EKRAN GÖRÜNTÜSÜ: Oyuncu bir ekran görüntüsü eklemek istedi ama görüntü alınamadı. Cevabının başında bunu tek kısa cümleyle söyle, sonra bağlama göre cevap ver.");
         sb.AppendLine();
         sb.Append("OYUNCUNUN SORUSU: ").AppendLine(req.Question);
+        sb.AppendLine(AnswerLanguage(req.Lang)); // sorunun hemen altında: gözden kaçmasın
         sb.AppendLine();
         sb.AppendLine(req.Guide ? GuideRule : PointsRule);
         sb.AppendLine();
@@ -1052,13 +1080,16 @@ Yazım kuralları:
         sb.AppendLine(string.IsNullOrWhiteSpace(req.Context) ? "bilinmiyor" : req.Context);
         sb.AppendLine();
         sb.Append("ZİNDAN: ").AppendLine(req.Question);
+        sb.AppendLine(AnswerLanguage(req.Lang, labels: true));
         sb.AppendLine();
         sb.AppendLine(DungeonRule);
         return sb.ToString();
     }
 
+    // Etiketler addon'un ayrıştırdığı anahtarlar: her dilde Türkçe yazılır, addon gösterirken çevirir.
     const string DungeonRule =
-@"Bu zindan için oyunda ekranın kenarında duracak kısa bir ZİNDAN KARTI hazırla. Yalnız kartı yaz: önsöz, başlık ya da kapanış cümlesi yok. Her satır aşağıdaki etiketlerden biriyle başlar; en fazla 16 satır, her satır tek satır ve kısa (110 harften az):
+@"Bu zindan için oyunda ekranın kenarında duracak kısa bir ZİNDAN KARTI hazırla. Yalnız kartı yaz: önsöz, başlık ya da kapanış cümlesi yok. Her satır aşağıdaki etiketlerden biriyle başlar; en fazla 16 satır, her satır tek satır ve kısa (110 harften az).
+Etiketleri (Özet:, Boss:, Dikkat:, Ganimet:, Görev:, İpucu:) cevap dili ne olursa olsun tam burada yazıldığı gibi yaz, çevirme; satırın geri kalanını cevap dilinde yaz:
 Özet: <seviye aralığı, kaç boss, ortalama süre, girişin yeri>
 Boss: <boss adı> - <tek satırlık taktik>   (önemli her boss için bir satır, karşılaşma sırasıyla)
 Dikkat: <tuzak, tehlikeli grup, kaçınılacak şey>
@@ -1073,9 +1104,10 @@ Görev: <bu zindanla ilgili görev> - <ne yapılacak; oyuncunun defterinde yoksa
     const string GuideRule =
 @"REHBER MODU (oyuncu adım adım plan istedi; oyuncu bu satırları görmez, addon onları ekranın kenarında adım listesine çevirir):
 Planı cevabında birkaç satırla anlat, sonra cevabın en sonuna yapılış sırasıyla her adım için bir satır ekle (en fazla 10):
-@adim <kısa adım, en fazla 80 harf> | <bölge adı> | <x> | <y> | <ilgili görevin adı>
-Örnek: @adim Marshal Dughan'dan Wolves Across the Border'ı al | Elwynn Forest | 42.1 | 65.9 | Wolves Across the Border
+@adim <cevap dilinde kısa adım, en fazla 80 harf> | <bölge adı> | <x> | <y> | <ilgili görevin adı>
+Örnek (Türkçe cevapta): @adim Marshal Dughan'dan Wolves Across the Border'ı al | Elwynn Forest | 42.1 | 65.9 | Wolves Across the Border
 - Yeri belli olmayan adımda bölge, x ve y boş kalsın: @adim Hearthstone'u Goldshire'a bağla | | | |
+- Adım metnini cevap dilinde yaz (örnekler Türkçe cevap içindir); @adim kelimesi her dilde aynen kalır.
 - Görev adını oyunda göründüğü gibi yaz; adım bir görevle ilgili değilse boş bırak.
 - Rehber modunda @nokta satırı ekleme: yerler adımlarda.";
 
@@ -1083,9 +1115,10 @@ Planı cevabında birkaç satırla anlat, sonra cevabın en sonuna yapılış s�
     const string RemindRule =
 @"HATIRLATMA (yalnız oyuncu açıkça bir şeyi hatırlatmanı isterse; oyuncu bu satırı görmez):
 Cevabın en sonuna şu satırlardan birini ekle, addon zamanı gelince hatırlatır:
-@hatirlat seviye <N> | <kısa hatırlatma metni>
-@hatirlat bolge <oyundaki bölge adı> | <kısa hatırlatma metni>
-@hatirlat dakika <N> | <kısa hatırlatma metni>
+@hatirlat seviye <N> | <cevap dilinde kısa hatırlatma metni>
+@hatirlat bolge <oyundaki bölge adı> | <cevap dilinde kısa hatırlatma metni>
+@hatirlat dakika <N> | <cevap dilinde kısa hatırlatma metni>
+@hatirlat, seviye, bolge ve dakika kelimeleri her dilde aynen kalır.
 Cevabında hatırlatmayı kurduğunu tek cümleyle söyle. İstenmediyse hiç ekleme.";
 
     // Çeviri: oyun sohbetine uygun, kısa ve tek satır.
@@ -1094,19 +1127,22 @@ Cevabında hatırlatmayı kurduğunu tek cümleyle söyle. İstenmediyse hiç ek
 Yalnız çeviriyi yazarsın: tek satır, tırnak yok, açıklama ya da önsöz yok.
 Oyun terimlerini ve kısaltmalarını (LF, LFG, LFM, WTS, WTB, inc, oom, brb, afk, ty, np, gz, CC, DPS, tank, heal, pull, wipe, ninja gibi) bilirsin.";
 
+    // "tren": oyuncunun yazdığını İngilizce sohbete (kaynak dil Türkçe olmayabilir).
+    // "tr": gelen sohbet mesajını oyuncunun diline (req.Lang: Türkçe ya da İngilizce).
     public static string Translate(Kopru.Request req)
     {
         if (req.Kind == "tren")
-            return "Şu Türkçe metni WoW oyuncularının sohbette yazdığı doğal ve kısa İngilizceye çevir; yerindeyse yaygın oyun kısaltmalarını kullan.\n\nMETİN: " + req.Question;
+            return "Şu metni (hangi dilde yazılmış olursa olsun) WoW oyuncularının sohbette yazdığı doğal ve kısa İngilizceye çevir; yerindeyse yaygın oyun kısaltmalarını kullan. Metin zaten İngilizceyse sohbete uygun biçimde düzeltip yaz.\n\nMETİN: " + req.Question;
         string from = string.IsNullOrWhiteSpace(req.From) ? "" : $" (yazan: {req.From.Trim()})";
-        return $"Şu oyun içi sohbet mesajını Türkçeye çevir{from}. Kısaltmaları Türkçede anlaşılır yaz, gerekirse parantez içinde çok kısa aç. Mesaj zaten Türkçeyse anlamını kısaca yaz.\n\nMESAJ: " + req.Question;
+        string to = Dil.T(req.Lang, "Türkçeye", "İngilizceye"), inLang = Dil.T(req.Lang, "Türkçede", "İngilizcede"), already = Dil.T(req.Lang, "Türkçeyse", "İngilizceyse");
+        return $"Şu oyun içi sohbet mesajını {to} çevir{from}. Kısaltmaları {inLang} anlaşılır yaz, gerekirse parantez içinde çok kısa aç. Mesaj zaten {already} anlamını kısaca yaz.\n\nMESAJ: " + req.Question;
     }
 
     // Sistem istemi kullanıcı tarafından değiştirilebilir; bu kural her soruda gider.
     const string PointsRule =
 @"HARİTA NOKTALARI (oyuncu bu satırları görmez, addon onları haritada düğmeye çevirir):
 Cevabın oyuncuyu belirli bir yere yönlendiriyorsa (NPC, görev hedefi, mağara girişi gibi), cevabın en sonuna her yer için bir satır ekle:
-@nokta <bölge adı> | <x> | <y> | <kısa etiket>
+@nokta <bölge adı> | <x> | <y> | <cevap dilinde kısa etiket>
 Örnek: @nokta Elwynn Forest | 42.1 | 65.9 | Marshal Dughan
 - Bölge adını OYUN BAĞLAMI'nda ya da oyunda göründüğü gibi yaz.
 - En fazla 3 satır. Belirli bir yer yoksa hiç ekleme.

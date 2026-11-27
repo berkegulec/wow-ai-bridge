@@ -1,7 +1,7 @@
--- ClaudeChat: oyun içinden Claude'a soru sormak için sohbet penceresi.
+-- ClaudeChat (oyunda "AI Sohbet"): oyun içinden yapay zekâya (bugün Claude) soru sormak için sohbet penceresi.
 --
 -- WoW addon'ları internete çıkamaz ve program başlatamaz. Soruyu Claude'a
--- bilgisayardaki "Claude WoW Köprüsü" uygulaması iletir; taşıma Kopru.lua'da.
+-- bilgisayardaki "WoW AI Bridge" uygulaması iletir; taşıma Kopru.lua'da.
 -- Sohbetler ve pencere ayarları burada (ClaudeChatDB); Claude ayarları (model,
 -- web araması, cevap uzunluğu) uygulamanın penceresinde.
 
@@ -10,6 +10,9 @@ local K = ns.Kopru
 
 local GetMetadata = (C_AddOns and C_AddOns.GetAddOnMetadata) or GetAddOnMetadata
 local VERSION = (GetMetadata and GetMetadata(ADDON_NAME, "Version")) or "?"
+-- Oyunda görünen ad sağlayıcıdan bağımsız (bugün Claude, ileride Codex ve API'ler).
+-- İç adlar (ClaudeChat, ClaudeChatDB, posta kutuları) eski uyumluluk için değişmez.
+local TITLE = "AI Sohbet"
 
 local MAX_HISTORY = 200 -- sohbet başına saklanan satır
 local MAX_QUESTS = 25
@@ -32,7 +35,7 @@ local TEXT_COPY = "Görünmez gönderim kurulu değil: şimdi Ctrl+C'ye bas, cev
 local APP_TEXT = {
   ready = { "Uygulama hazır", 0.45, 0.9, 0.45 },
   checking = { "Uygulama kontrol ediliyor...", 0.65, 0.65, 0.65 },
-  closed = { "Uygulama kapalı: bilgisayarda Claude WoW Köprüsü'nü aç", 1, 0.4, 0.4 },
+  closed = { "Uygulama kapalı: bilgisayarda WoW AI Bridge'i aç", 1, 0.4, 0.4 },
   stuck = { "Uygulama yanıt vermiyor", 1, 0.6, 0.2 },
   ["need-login"] = { "Uygulamada Claude girişi gerekli", 1, 0.6, 0.2 },
   problem = { "Uygulamada sorun var: penceresine bak", 1, 0.6, 0.2 },
@@ -81,6 +84,41 @@ local Death = {} -- ölüm analizi
 -- Sonraki özellikler: sınama, kaldığın yer, makro, banka/karakterler, zindan kartı,
 -- bildirim, kopyala (Feat.containers bağlam bloğunda tanımlanır).
 local Feat = {}
+
+-- Dil: arayüz ve cevaplar Türkçe ya da İngilizce (DB.lang: nil = otomatik, "tr", "en").
+-- Yazıların anahtarı Türkçesi: L"..." İngilizcede Locale_en.lua'daki karşılığını verir
+-- (yoksa Türkçesini). Dosya düzeyindeki tablolar ayarlar okunmadan kurulur; onları
+-- Feat.localize oyun açılınca bir kez çevirir. Claude'a giden bağlam Türkçe kalır.
+local L
+do
+  local EN = ns.EN or {}
+  local current
+  local isLoaded = (C_AddOns and C_AddOns.IsAddOnLoaded) or IsAddOnLoaded
+  -- Otomatik: oyun Türkçeyse ya da WoWTR (Türkçe yama) yüklüyse Türkçe, değilse İngilizce.
+  function Feat.autoLang()
+    if (GetLocale and GetLocale() == "trTR") or (isLoaded and isLoaded("WoWTR")) then
+      return "tr"
+    end
+    return "en"
+  end
+  function Feat.lang()
+    if not current then
+      local want = ClaudeChatDB and ClaudeChatDB.lang
+      current = (want == "tr" or want == "en") and want or Feat.autoLang()
+    end
+    return current
+  end
+  function Feat.resetLang()
+    current = nil
+  end
+  function L(text)
+    if current ~= "tr" and Feat.lang() == "en" then
+      return EN[text] or text
+    end
+    return text
+  end
+end -- dil
+
 local rows = {}
 local state = "idle" -- idle | copy | waiting
 
@@ -975,6 +1013,7 @@ local function attachedText(raw)
       out[#out + 1] = "EKLENEN GÖREV: id " .. id .. " (görev defterinde değil)"
     end
   end
+  raw = Feat.trTokens(raw)
   for title in raw:gmatch("%[Görev: (.-)%]") do
     for _, q in ipairs(quests) do
       if q.title == title then
@@ -1103,7 +1142,7 @@ end
 
 local function newSession()
   DB.sessionCounter = (DB.sessionCounter or 0) + 1
-  local session = { id = DB.sessionCounter, name = "Yeni sohbet", history = {}, updated = time(), mem = DB.memDefault ~= false }
+  local session = { id = DB.sessionCounter, name = L"Yeni sohbet", history = {}, updated = time(), mem = DB.memDefault ~= false }
   newChatKey(session)
   DB.sessions[#DB.sessions + 1] = session
   DB.current = #DB.sessions
@@ -1121,7 +1160,7 @@ end
 local function updateMemButton()
   if memButton then
     local on = currentSession().mem
-    memButton:SetText(on and "Hafıza: açık" or "Hafıza: kapalı")
+    memButton:SetText(on and L"Hafıza: açık" or L"Hafıza: kapalı")
     if on then
       memButton:LockHighlight()
     else
@@ -1136,9 +1175,9 @@ local function toggleMemory()
   newChatKey(session) -- açınca temiz bir Claude oturumu başlar (son konuşmalar aktarılır)
   updateMemButton()
   if session.mem then
-    display("sys", "Hafıza açık: bu sohbet bundan sonra tek bir Claude oturumunda sürer, Claude bütün konuşmayı hatırlar. (Düğmeye sağ tık: sohbeti bilgisayarda Claude Code'da aç.)")
+    display("sys", L"Hafıza açık: bu sohbet bundan sonra tek bir Claude oturumunda sürer, Claude bütün konuşmayı hatırlar. (Düğmeye sağ tık: sohbeti bilgisayarda Claude Code'da aç.)")
   else
-    display("sys", "Hafıza kapalı: her soru ayrı sorulur, yanında yalnız son birkaç soru ve cevap gider.")
+    display("sys", L"Hafıza kapalı: her soru ayrı sorulur, yanında yalnız son birkaç soru ve cevap gider.")
   end
 end
 
@@ -1152,7 +1191,7 @@ end
 -- altında bağlantılar, en sonda bir boş satır (sorular birbirine karışmasın).
 local function displayEntry(entry)
   if entry.k ~= "claude" and entry.k ~= "err" then
-    display(entry.k, entry.s and (entry.t .. "  |cff8a8a8a[ekran görüntüsü]|r") or entry.t)
+    display(entry.k, entry.s and (entry.t .. L"  |cff8a8a8a[ekran görüntüsü]|r") or entry.t)
     return
   end
   local c = COLORS[entry.k]
@@ -1181,14 +1220,14 @@ local function displayEntry(entry)
         blankBefore = true
       end
       local label = (p.label and p.label ~= "") and p.label or p.map
-      messages:AddMessage("    " .. actionLink("wp", entry.n, i, string.format("Haritada göster: %s  (%s %.0f, %.0f)", label, p.map, p.x, p.y)))
+      messages:AddMessage("    " .. actionLink("wp", entry.n, i, string.format(L"Haritada göster: %s  (%s %.0f, %.0f)", label, p.map, p.x, p.y)))
     end
     for i, q in ipairs(entry.q or {}) do
       if not blankBefore then
         messages:AddMessage(" ")
         blankBefore = true
       end
-      messages:AddMessage("    " .. actionLink("quest", entry.n, i, "Görevi seç: " .. q.title))
+      messages:AddMessage("    " .. actionLink("quest", entry.n, i, L"Görevi seç: " .. q.title))
     end
     -- Makrolar: bağlantı makroyu oluşturur; altında makronun satırları sönük.
     for i, m in ipairs(entry.m or {}) do
@@ -1196,7 +1235,7 @@ local function displayEntry(entry)
         messages:AddMessage(" ")
         blankBefore = true
       end
-      messages:AddMessage("    " .. actionLink("macro", entry.n, i, "Makroyu oluştur: " .. m.name))
+      messages:AddMessage("    " .. actionLink("macro", entry.n, i, L"Makroyu oluştur: " .. m.name))
       for line in (tostring(m.body) .. "\n"):gmatch("(.-)\r?\n") do
         if line ~= "" then
           messages:AddMessage("        |cff9a9a9a" .. (line:gsub("|", "||")) .. "|r")
@@ -1213,11 +1252,15 @@ local function displayEntry(entry)
       for _, b in ipairs(entry.b) do
         parts[#parts + 1] = b.slot .. " " .. b.name
       end
-      messages:AddMessage("    " .. actionLink("bar", entry.n, 0, "Çubuğa diz: " .. table.concat(parts, ", ")))
+      messages:AddMessage("    " .. actionLink("bar", entry.n, 0, L"Çubuğa diz: " .. table.concat(parts, ", ")))
     end
     local dim = "|cff7f97b2" -- ikincil bağlantılar sönük mavi
-    messages:AddMessage("    " .. actionLink("say", entry.n, 0, "Gruba yaz", dim) .. "    " .. actionLink("tts", entry.n, 0, "Sesli oku", dim)
-      .. "    " .. actionLink("copy", entry.n, 0, "Kopyala", dim))
+    local star = Feat.starIndex(entry.n)
+    local tags = star and Feat.tagText(DB.starred[star].tags) or ""
+    messages:AddMessage("    " .. (star and actionLink("star", entry.n, 0, L"Yıldızlı", "|cffffd200") or actionLink("star", entry.n, 0, L"Yıldızla", dim))
+      .. "    " .. actionLink("tag", entry.n, 0, tags ~= "" and (L"Etiket: " .. tags) or L"Etiketle", dim)
+      .. "    " .. actionLink("say", entry.n, 0, L"Gruba yaz", dim) .. "    " .. actionLink("tts", entry.n, 0, L"Sesli oku", dim)
+      .. "    " .. actionLink("copy", entry.n, 0, L"Kopyala", dim))
   end
   messages:AddMessage(" ")
   Feat.follow(bottom)
@@ -1270,20 +1313,9 @@ local function historyForApp(session)
   return lines
 end
 
+-- Yardım kendi penceresinde (Feat.openHelp); sohbete yazılmaz.
 local function showHelp()
-  display("sys", "Claude Sohbet nasıl kullanılır:")
-  display("sys", "1) Bilgisayarda Claude WoW Köprüsü uygulaması açık olsun (sağ üstte durumu görünür).")
-  display("sys", "2) Sorunu aşağıdaki kutuya yaz, Enter'a bas. Sohbetten de olur: /sor Hogger nerede?")
-  display("sys", "3) Cevap birkaç saniye içinde burada belirir.")
-  display("sys", "Soldaki listeden sohbetler arasında geç, \"+ Yeni sohbet\" ile yenisini aç; başlığa tıklayıp adını değiştir.")
-  display("sys", "\"Ekle\" menüsü çantanın ya da bankanın tamamını, bütün karakterlerini ya da bir görevin tam metnini soruya ekler (takip ettiğin görevler en üstte, işaretli). Çantadaki bir eşyaya Shift+tık yaparsan eşya kutuya düşer (\"bu bana iyi mi?\"). \"Hazır sorular\" tek tıkla sorar.")
-  display("sys", "\"Ekran ekle\" o an ekranda açık olanın (yetenek ağacı, eşya, harita) görüntüsünü soruya ekler; tuş ataması da var.")
-  display("sys", "Cevabın altındaki mavi bağlantılar: Haritada göster (işaret koyar), Makroyu oluştur (\"bana makro yaz\" de), Gruba yaz, Sesli oku, Kopyala.")
-  display("sys", "Zindana girince zindan kartı önerilir (bosslar, tuzaklar, ganimet); /claude zindan <ad> ile de açılır. Bir şey çalışmıyorsa: /claude test")
-  display("sys", "\"Farm için yetenekleri 1-2-3-4 diye diz\" gibi sorularda cevabın altında \"Çubuğa diz\" çıkar: yetenekleri ana çubuğa yerleştirir; Geri al ya da /claude cubuk geri eski düzeni getirir.")
-  display("sys", "\"Rehber: ...\" diye sorarsan (ya da /claude rehber <hedef>) adımlar ekranın sağında liste olur. \"20 olunca bana ... hatırlat\" dersen zamanı gelince hatırlatır (/claude hatirlat).")
-  display("sys", "Gelen sohbet mesajlarının yanındaki [Çevir] Türkçeye çevirir; /cevir <Türkçe> İngilizcesini verir. Bekleyen soruyu Vazgeç düğmesi ya da /claude vazgec iptal eder.")
-  display("sys", "Model, web araması, cevap uzunluğu ve sesli okuma uygulamanın penceresinde. Tuş atamak için: Oyun menüsü > Ayarlar > Tuş Atamaları > AddOns > Claude Sohbet.")
+  Feat.openHelp(true)
 end
 
 function renderSession()
@@ -1291,7 +1323,8 @@ function renderSession()
   session.unread = nil
   messages:Clear()
   if #session.history == 0 then
-    showHelp()
+    display("sys", "|cffd97757" .. TITLE .. " " .. VERSION .. "|r  |cff8a8a8a" .. Feat.AUTHOR .. "  -  " .. Feat.SITE:gsub("^https?://", "") .. "|r")
+    display("sys", L"Sorunu aşağıdaki kutuya yaz, Enter'a bas. Neler yapabildiğimi görmek için: " .. actionLink("help", 0, 0, L"Yardım"))
   else
     for _, entry in ipairs(session.history) do
       displayEntry(entry)
@@ -1341,7 +1374,7 @@ local function deleteSession(id)
   if #DB.sessions <= 1 then
     local only = DB.sessions[1]
     wipe(only.history)
-    only.name = "Yeni sohbet"
+    only.name = L"Yeni sohbet"
     only.updated = time()
     newChatKey(only) -- eski Claude oturumundan devam etmesin
   else
@@ -1425,7 +1458,7 @@ local function getRow(i)
     end
     local token = {}
     self.confirm = token
-    row.info:SetText("|cffff6060Silmek için tekrar tıkla|r")
+    row.info:SetText(L"|cffff6060Silmek için tekrar tıkla|r")
     C_Timer.After(3, function()
       if self.confirm == token then
         self.confirm = nil
@@ -1486,7 +1519,7 @@ function refreshList()
     end
     if not row.deleteButton.confirm then
       if sessionPending(s) then
-        row.info:SetText("|cffffd100Claude yazıyor...|r")
+        row.info:SetText(L"|cffffd100Claude yazıyor...|r")
       else
         local questions = 0
         for _, e in ipairs(s.history) do
@@ -1494,7 +1527,7 @@ function refreshList()
             questions = questions + 1
           end
         end
-        row.info:SetText(string.format("%s · %d soru", stamp(s.updated), questions))
+        row.info:SetText(string.format(L"%s · %d soru", stamp(s.updated), questions))
       end
     end
     local isCurrent = s == current
@@ -1543,13 +1576,13 @@ local function expirePending()
       expired = true
       local session = findSession(p.session)
       if session then
-        record(session, "err", "Cevap gelmedi. Bilgisayarda uygulama açık mı? Sağ üstteki duruma bak, gerekirse tekrar sor.")
+        record(session, "err", L"Cevap gelmedi. Bilgisayarda uygulama açık mı? Sağ üstteki duruma bak, gerekirse tekrar sor.")
       end
       if p.via == "voice" and K:AppState() == "ready" then
         -- Uygulama açık ama soru ona ulaşmadı: görünmez ses çalışmıyor olabilir.
         K.voiceBroken = true
         if session then
-          record(session, "sys", "Bu oturumda sorular Ctrl+C ile gönderilecek. Sorun sürerse uygulamada \"Görünmez gönderim\"i yeniden kur.")
+          record(session, "sys", L"Bu oturumda sorular Ctrl+C ile gönderilecek. Sorun sürerse uygulamada \"Görünmez gönderim\"i yeniden kur.")
         end
       end
     end
@@ -1593,7 +1626,7 @@ function readyStatus()
           here = true
         else
           local s = findSession(p.session)
-          elsewhere = elsewhere or (s and s.name) or "başka bir"
+          elsewhere = elsewhere or (s and s.name) or L"başka bir"
         end
       end
     end
@@ -1602,13 +1635,13 @@ function readyStatus()
     Side.cancelButton:SetShown(here)
   end
   if here and K.app and K.app.web then
-    setStatus("Claude web'de arıyor...", 0.55, 0.8, 1)
+    setStatus(L"Claude web'de arıyor...", 0.55, 0.8, 1)
   elseif here then
     setStatus(TEXT_SENT, 0.55, 0.8, 1)
   elseif elsewhere then
-    setStatus("Hazır. (\"" .. utf8sub(elsewhere, 20) .. "\" sohbetinde Claude düşünüyor)")
+    setStatus(L"Hazır. (\"" .. utf8sub(elsewhere, 20) .. L"\" sohbetinde Claude düşünüyor)")
   elseif side then
-    setStatus("Hazır. (Claude bir çeviri üzerinde çalışıyor)")
+    setStatus(L"Hazır. (Claude bir çeviri üzerinde çalışıyor)")
   else
     setStatus(TEXT_READY)
   end
@@ -1633,7 +1666,7 @@ local function cancelCopy()
     copyId = nil
     local session = p and findSession(p.session)
     if session then
-      record(session, "sys", "(Bu soru gönderilmedi.)")
+      record(session, "sys", L"(Bu soru gönderilmedi.)")
     end
   end
   state = "idle"
@@ -1660,6 +1693,7 @@ local function relatedQuests(raw, answer)
       end
     end
   end
+  raw = Feat.trTokens(raw)
   for title in raw:gmatch("%[Görev: (.-)%]") do
     for _, q in ipairs(quests) do
       if q.title == title then
@@ -1685,7 +1719,7 @@ end
 function Shot.update()
   local b = Shot.button
   if b then
-    b:SetText(Shot.at and "Ekran eklendi" or "Ekran ekle")
+    b:SetText(Shot.at and L"Ekran eklendi" or L"Ekran ekle")
     if Shot.at then
       b:LockHighlight()
     else
@@ -1745,9 +1779,9 @@ function Shot.finish(ok)
   Shot.restore = nil
   if ok then
     Shot.at = Shot.taken
-    setStatus("Ekran görüntüsü eklendi: sorunu yaz, Enter'a bas. (Düğmeye sağ tık: kaldır)", 0.55, 0.8, 1)
+    setStatus(L"Ekran görüntüsü eklendi: sorunu yaz, Enter'a bas. (Düğmeye sağ tık: kaldır)", 0.55, 0.8, 1)
   else
-    setStatus("Ekran görüntüsü alınamadı.", 1, 0.4, 0.4)
+    setStatus(L"Ekran görüntüsü alınamadı.", 1, 0.4, 0.4)
   end
   Shot.update()
   local after = Shot.after
@@ -1771,7 +1805,7 @@ function Shot.use()
   return at
 end
 
--- Düğme, tuş ataması ve /claude ekran: görüntüyü al, pencereyi aç, yazmaya başla.
+-- Düğme, tuş ataması ve /ai ekran: görüntüyü al, pencereyi aç, yazmaya başla.
 function Shot.start()
   Shot.take(function()
     frame:Show()
@@ -1815,7 +1849,7 @@ function Side.ask(kind, text, fields, data)
   end
   local id = string.format("%d%04d", time(), math.random(0, 9999))
   local sig, reset = K:RequestFields()
-  local body = { v = 1, id = id, kind = kind, q = text, sig = sig, reset = reset, addon = VERSION }
+  local body = { v = 1, id = id, kind = kind, q = text, sig = sig, reset = reset, addon = VERSION, lang = Feat.lang() }
   for k, v in pairs(fields or {}) do
     body[k] = v
   end
@@ -1868,9 +1902,10 @@ local function ask(question)
     sig = sig,
     reset = reset,
     addon = VERSION,
+    lang = Feat.lang(), -- cevabın dili
   })
   local pending = { session = session.id, at = time(), raw = raw:find("|H", 1, true) and raw or nil, guide = guide }
-  if not pending.raw and raw:find("[Görev: ", 1, true) then
+  if not pending.raw and Feat.trTokens(raw):find("[Görev: ", 1, true) then
     pending.raw = raw
   end
   if Side.send(id, payload, pending) then
@@ -1951,7 +1986,7 @@ local function applyInbox(inbox)
       session.updated = time()
       if session ~= currentSession() then
         session.unread = true
-        display("sys", "Cevap \"" .. session.name .. "\" sohbetine geldi (solda yeşil nokta).")
+        display("sys", L"Cevap \"" .. session.name .. L"\" sohbetine geldi (solda yeşil nokta).")
       end
       if a.ok ~= false then
         if pending.guide and type(a.steps) == "table" then
@@ -1997,15 +2032,15 @@ end
 local function onTrouble(kind, n)
   if kind == "missing" and (n or 1) > 1 then
     -- Kutular yeni kurulumla çoğaldı ama oyun yalnız açılıştakileri görüyor.
-    setStatus("Bu oturumun posta kutuları bitti: Yeniden yükle'ye tıkla (yeni kutular oyun yeniden başlayınca gelir).", 1, 0.6, 0.2)
-    Feat.reloadOffer("Bu oturumun posta kutuları bitti; kalan cevaplar yeniden yükleyince gelir. (Uygulamanın kurduğu yeni kutular oyunu tamamen kapatıp açınca kullanılır.)")
+    setStatus(L"Bu oturumun posta kutuları bitti: Yeniden yükle'ye tıkla (yeni kutular oyun yeniden başlayınca gelir).", 1, 0.6, 0.2)
+    Feat.reloadOffer(L"Bu oturumun posta kutuları bitti; kalan cevaplar yeniden yükleyince gelir. (Uygulamanın kurduğu yeni kutular oyunu tamamen kapatıp açınca kullanılır.)")
   elseif kind == "missing" then
-    setStatus("Posta kutuları eksik: uygulamada Addon'u kur, sonra oyunu yeniden başlat.", 1, 0.4, 0.4)
+    setStatus(L"Posta kutuları eksik: uygulamada Addon'u kur, sonra oyunu yeniden başlat.", 1, 0.4, 0.4)
   elseif kind == "out" then
-    setStatus("Bu oturumun posta kutuları bitti: Yeniden yükle'ye tıkla ya da /reload yap, kalan cevaplar gelir.", 1, 0.6, 0.2)
-    Feat.reloadOffer("Bu oturumun posta kutuları bitti; kalan cevaplar yeniden yükleyince gelir.")
+    setStatus(L"Bu oturumun posta kutuları bitti: Yeniden yükle'ye tıkla ya da /reload yap, kalan cevaplar gelir.", 1, 0.6, 0.2)
+    Feat.reloadOffer(L"Bu oturumun posta kutuları bitti; kalan cevaplar yeniden yükleyince gelir.")
   elseif kind == "low" then
-    Feat.reloadOffer("Posta kutusu azaldı: bu oturumda " .. tostring(n) .. " cevaplık kaldı. Uygun bir anda yeniden yükle (bekleyen cevaplar kaybolmaz).", true)
+    Feat.reloadOffer(L"Posta kutusu azaldı: bu oturumda " .. tostring(n) .. L" cevaplık kaldı. Uygun bir anda yeniden yükle (bekleyen cevaplar kaybolmaz).", true)
   end
 end
 
@@ -2145,7 +2180,7 @@ end
 local function selectQuest(q, focus)
   local index = questIndex(q.id)
   if not index then
-    display("sys", "\"" .. q.title .. "\" artık görev defterinde değil.")
+    display("sys", "\"" .. q.title .. L"\" artık görev defterinde değil.")
     return false
   end
   if C_QuestLog and C_QuestLog.AddQuestWatch then
@@ -2208,7 +2243,7 @@ local function showOnMap(p, entry)
   local label = (p.label ~= "" and p.label) or p.map
   local mapID = findMap(p.map)
   if not mapID then
-    display("sys", string.format("\"%s\" haritada bulunamadı. Koordinat: %.1f, %.1f", p.map, p.x, p.y))
+    display("sys", string.format(L"\"%s\" haritada bulunamadı. Koordinat: %.1f, %.1f", p.map, p.x, p.y))
     return
   end
   local quest = entry and questForPoint(entry, p)
@@ -2216,7 +2251,7 @@ local function showOnMap(p, entry)
   local done = {}
   if TomTom and TomTom.AddWaypoint then
     if pcall(TomTom.AddWaypoint, TomTom, mapID, x, y, { title = label, from = "ClaudeChat", persistent = false }) then
-      done[#done + 1] = "TomTom oku"
+      done[#done + 1] = L"TomTom oku"
     end
   end
   if C_Map.SetUserWaypoint and UiMapPoint and UiMapPoint.CreateFromCoordinates then
@@ -2229,7 +2264,7 @@ local function showOnMap(p, entry)
       if C_SuperTrack and C_SuperTrack.SetSuperTrackedUserWaypoint then
         pcall(C_SuperTrack.SetSuperTrackedUserWaypoint, true)
       end
-      done[#done + 1] = "harita işareti ve yön oku"
+      done[#done + 1] = L"harita işareti ve yön oku"
     end
   end
   -- İlgili görev: takibe al ve haritada seçili aç. Görevin haritası noktanınkinden
@@ -2257,11 +2292,11 @@ local function showOnMap(p, entry)
       end
     end
   end
-  local questNote = quest and (" Görev seçildi ve takipte: " .. quest.title .. ".") or ""
+  local questNote = quest and (L" Görev seçildi ve takipte: " .. quest.title .. ".") or ""
   if #done > 0 then
-    display("sys", string.format("%s (%.1f, %.1f): %s kondu.%s", label, p.x, p.y, table.concat(done, " ve "), questNote))
+    display("sys", string.format(L"%s (%.1f, %.1f): %s kondu.%s", label, p.x, p.y, table.concat(done, L" ve "), questNote))
   else
-    display("sys", string.format("%s: harita açıldı; bu oyun sürümü işaret koymaya izin vermiyor. Koordinat %.1f, %.1f.%s", label, p.x, p.y, questNote))
+    display("sys", string.format(L"%s: harita açıldı; bu oyun sürümü işaret koymaya izin vermiyor. Koordinat %.1f, %.1f.%s", label, p.x, p.y, questNote))
   end
 end
 
@@ -2311,13 +2346,13 @@ local function sendToGroup(entry, button)
     channel = "PARTY"
   end
   if not channel then
-    setStatus(button == "RightButton" and "Bir guild'de değilsin." or "Grupta değilsin. (Sağ tık: guild'e yaz.)", 1, 0.6, 0.2)
+    setStatus(button == "RightButton" and L"Bir guild'de değilsin." or L"Grupta değilsin. (Sağ tık: guild'e yaz.)", 1, 0.6, 0.2)
     return
   end
   local key = entry.n .. channel
   if sayArmed ~= key then
     sayArmed = key
-    setStatus("Cevabı " .. CHANNEL_NAMES[channel] .. " yazmak için bağlantıya tekrar tıkla.", 1, 0.82, 0)
+    setStatus(L"Cevabı " .. CHANNEL_NAMES[channel] .. L" yazmak için bağlantıya tekrar tıkla.", 1, 0.82, 0)
     C_Timer.After(4, function()
       if sayArmed == key then
         sayArmed = nil
@@ -2336,25 +2371,25 @@ local function sendToGroup(entry, button)
       pcall(SendChat, msg, channel)
     end)
   end
-  setStatus("Cevap " .. CHANNEL_NAMES[channel] .. " yazıldı.", 0.45, 0.9, 0.45)
+  setStatus(L"Cevap " .. CHANNEL_NAMES[channel] .. L" yazıldı.", 0.45, 0.9, 0.45)
 end
 
 -- Uygulama Windows'un Türkçe sesiyle okur (oyunun kendi sesleri arasında Türkçe yok).
 local function readAloud(entry)
   if K:VoiceAvailable() and K:SendCommand("oku", plainAnswer(entry.t)) then
-    setStatus("Uygulama cevabı sesli okuyor. Durdurmak için: \"Sesi durdur\" düğmesi.", 0.55, 0.8, 1)
+    setStatus(L"Uygulama cevabı sesli okuyor. Durdurmak için: \"Sesi durdur\" düğmesi.", 0.55, 0.8, 1)
   else
-    setStatus("Sesli okuma için uygulamada \"Görünmez gönderim\" kurulu olmalı.", 1, 0.6, 0.2)
+    setStatus(L"Sesli okuma için uygulamada \"Görünmez gönderim\" kurulu olmalı.", 1, 0.6, 0.2)
   end
 end
 
 -- Uygulamanın okumasını keser (elle istenen ya da "Cevapları sesli oku" ile kendiliğinden başlayan).
 local function stopSpeech()
   if K:SendCommand("sus", "") then
-    setStatus("Sesli okuma durduruldu.", 0.8, 0.8, 0.8)
+    setStatus(L"Sesli okuma durduruldu.", 0.8, 0.8, 0.8)
     return true
   end
-  setStatus("Durdurmak için uygulamada \"Görünmez gönderim\" kurulu olmalı.", 1, 0.6, 0.2)
+  setStatus(L"Durdurmak için uygulamada \"Görünmez gönderim\" kurulu olmalı.", 1, 0.6, 0.2)
   return false
 end
 
@@ -2364,7 +2399,7 @@ local function onLink(_, data, _, button)
     return
   end
   if kind == "test" then
-    Feat.linkClicked("pencere") -- /claude test
+    Feat.linkClicked("pencere") -- /ai test
     return
   end
   if kind == "reload" then
@@ -2375,7 +2410,11 @@ local function onLink(_, data, _, button)
     Feat.undoBar()
     return
   end
-  local entry = findEntry(tonumber(n))
+  if kind == "help" then
+    Feat.openHelp(true)
+    return
+  end
+  local entry, entrySession = findEntry(tonumber(n))
   if not entry then
     return
   end
@@ -2391,7 +2430,7 @@ local function onLink(_, data, _, button)
   elseif kind == "quest" then
     local q = entry.q and entry.q[tonumber(extra)]
     if q and selectQuest(q, true) then
-      display("sys", "\"" .. q.title .. "\" seçildi: takipte, haritada açık, yön oku görevin hedefinde.")
+      display("sys", "\"" .. q.title .. L"\" seçildi: takipte, haritada açık, yön oku görevin hedefinde.")
     end
   elseif kind == "say" then
     sendToGroup(entry, button)
@@ -2404,6 +2443,10 @@ local function onLink(_, data, _, button)
     end
   elseif kind == "bar" then
     Feat.placeBar(entry)
+  elseif kind == "star" then
+    Feat.star(entry, entrySession)
+  elseif kind == "tag" then
+    Feat.editTags(entry, entrySession)
   elseif kind == "copy" then
     Feat.copy(entry)
   end
@@ -2412,17 +2455,21 @@ end
 local function onLinkEnter(_, data)
   local kind = tostring(data or ""):match("^addon:claudechat:(%a+):")
   if kind == "say" and not sayArmed then
-    setStatus("Sol tık: gruba / raide yaz. Sağ tık: guild'e yaz.", 0.8, 0.8, 0.8)
+    setStatus(L"Sol tık: gruba / raide yaz. Sağ tık: guild'e yaz.", 0.8, 0.8, 0.8)
   elseif kind == "wp" then
-    setStatus("Haritada işaret koyar ve haritayı açar.", 0.8, 0.8, 0.8)
+    setStatus(L"Haritada işaret koyar ve haritayı açar.", 0.8, 0.8, 0.8)
   elseif kind == "macro" then
-    setStatus("Makroyu oluşturur ve imlece verir: eylem çubuğuna bırak.", 0.8, 0.8, 0.8)
+    setStatus(L"Makroyu oluşturur ve imlece verir: eylem çubuğuna bırak.", 0.8, 0.8, 0.8)
   elseif kind == "bar" then
-    setStatus("Ana eylem çubuğundaki tuşlara yerleştirir (dövüş dışında). Eski düzen yedeklenir, Geri al ile döner.", 0.8, 0.8, 0.8)
+    setStatus(L"Ana eylem çubuğundaki tuşlara yerleştirir (dövüş dışında). Eski düzen yedeklenir, Geri al ile döner.", 0.8, 0.8, 0.8)
   elseif kind == "barundo" then
-    setStatus("Son dizilimden önceki eylem çubuğunu geri koyar.", 0.8, 0.8, 0.8)
+    setStatus(L"Son dizilimden önceki eylem çubuğunu geri koyar.", 0.8, 0.8, 0.8)
+  elseif kind == "star" then
+    setStatus(L"Cevabı yıldızlar (bir daha tık: kaldırır). Hepsi soldaki Yıldızlılar penceresinde.", 0.8, 0.8, 0.8)
+  elseif kind == "tag" then
+    setStatus(L"Etiket ver (farm, makro, zindan...): Yıldızlılar'da etikete göre süzülür.", 0.8, 0.8, 0.8)
   elseif kind == "copy" then
-    setStatus("Cevabı seçili hâlde bir kutuda açar: Ctrl+C ile kopyala.", 0.8, 0.8, 0.8)
+    setStatus(L"Cevabı seçili hâlde bir kutuda açar: Ctrl+C ile kopyala.", 0.8, 0.8, 0.8)
   end
 end
 
@@ -2509,6 +2556,12 @@ end
 local GREY = { 0.6, 0.6, 0.6 }
 
 -- Kutunun başına "[Görev: ad]" ya da "[Çanta]" yazar; soru gidince içeriği bağlama eklenir.
+-- İngilizce arayüzün işaretleri ("[Quest: ad]", "[Bags]"...) bağlamda Türkçeleriyle aynı.
+function Feat.trTokens(raw)
+  return (tostring(raw or ""):gsub("%[Quest: ", "[Görev: "):gsub("%[Bags%]", "[Çanta]")
+    :gsub("%[Bank%]", "[Banka]"):gsub("%[My characters%]", "[Karakterlerim]"))
+end
+
 local function insertToken(token, note)
   if state == "copy" then
     input:SetText("")
@@ -2524,31 +2577,31 @@ local function insertToken(token, note)
 end
 
 local function insertQuest(q)
-  insertToken("[Görev: " .. q.title .. "] ", (q.track and "Takip ettiğin görev eklendi" or "Görev eklendi")
-    .. ": metni ve hedefleri soruyla gider. Sorunu yaz, Enter'a bas.")
+  insertToken(L"[Görev: " .. q.title .. "] ", (q.track and L"Takip ettiğin görev eklendi" or L"Görev eklendi")
+    .. L": metni ve hedefleri soruyla gider. Sorunu yaz, Enter'a bas.")
 end
 
 local function questMenu()
   local items = {
     {
-      text = "Çantanın tamamı",
+      text = L"Çantanın tamamı",
       onClick = function()
-        insertToken("[Çanta] ", "Çanta eklendi: çantadaki bütün eşyalar soruyla gider. Sorunu yaz, Enter'a bas.")
+        insertToken(L"[Çanta] ", L"Çanta eklendi: çantadaki bütün eşyalar soruyla gider. Sorunu yaz, Enter'a bas.")
       end,
     },
     {
-      text = "Banka",
+      text = L"Banka",
       onClick = function()
-        insertToken("[Banka] ", "Banka eklendi: bankadaki eşyalar (son açtığında gördüğü hâliyle) soruyla gider.")
+        insertToken(L"[Banka] ", L"Banka eklendi: bankadaki eşyalar (son açtığında gördüğü hâliyle) soruyla gider.")
       end,
     },
     {
-      text = "Karakterlerim",
+      text = L"Karakterlerim",
       onClick = function()
-        insertToken("[Karakterlerim] ", "Karakterlerin eklendi: her karakterin seviyesi, parası, çantası ve bankası soruyla gider.")
+        insertToken(L"[Karakterlerim] ", L"Karakterlerin eklendi: her karakterin seviyesi, parası, çantası ve bankası soruyla gider.")
       end,
     },
-    { text = "Görevler:", color = GREY },
+    { text = L"Görevler:", color = GREY },
   }
   -- Takip ettiğin görevler başta ve işaretli (yön oku olan en başta), sonra defterin sırası.
   local quests = safe(questLog) or {}
@@ -2566,17 +2619,17 @@ local function questMenu()
   for i = 1, math.min(#quests, MAX_QUESTS) do
     local q = quests[i]
     -- İşaret başta: uzun görev adı menüde kesilse de görünsün.
-    local mark = q.track == "focus" and "|cffffd200takip ediliyor (ok bunda):|r "
-      or q.track == "watch" and "|cff59e659takip ediliyor:|r " or ""
+    local mark = q.track == "focus" and L"|cffffd200takip ediliyor (ok bunda):|r "
+      or q.track == "watch" and L"|cff59e659takip ediliyor:|r " or ""
     items[#items + 1] = {
-      text = string.format("%s[%s] %s%s", mark, q.level or "?", q.title, q.done and "  (teslime hazır)" or ""),
+      text = string.format("%s[%s] %s%s", mark, q.level or "?", q.title, q.done and L"  (teslime hazır)" or ""),
       onClick = function()
         insertQuest(q)
       end,
     }
   end
   if #quests == 0 then
-    items[#items + 1] = { text = "  (görev defterin boş)", color = GREY }
+    items[#items + 1] = { text = L"  (görev defterin boş)", color = GREY }
   end
   openMenu(questButton, items)
 end
@@ -2599,7 +2652,7 @@ local function quickMenu()
       onClick = function(mouse)
         if mouse == "RightButton" then
           table.remove(DB.quick, i)
-          setStatus("Hazır soru silindi.")
+          setStatus(L"Hazır soru silindi.")
         else
           ask(text)
         end
@@ -2609,17 +2662,17 @@ local function quickMenu()
   local typed = state ~= "copy" and clean(input:GetText() or "") or ""
   if typed ~= "" then
     items[#items + 1] = {
-      text = "+ Kutudaki yazıyı hazır soru yap",
+      text = L"+ Kutudaki yazıyı hazır soru yap",
       color = { 0.45, 0.9, 0.45 },
       onClick = function()
         table.insert(DB.quick, typed)
-        setStatus("Hazır sorulara eklendi. Silmek için menüde üstüne sağ tıkla.", 0.45, 0.9, 0.45)
+        setStatus(L"Hazır sorulara eklendi. Silmek için menüde üstüne sağ tıkla.", 0.45, 0.9, 0.45)
       end,
     }
   elseif #DB.quick == 0 then
-    items[#items + 1] = { text = "(Kutuya bir soru yazıp buradan kendi hazır sorunu ekleyebilirsin)", color = GREY }
+    items[#items + 1] = { text = L"(Kutuya bir soru yazıp buradan kendi hazır sorunu ekleyebilirsin)", color = GREY }
   else
-    items[#items + 1] = { text = "(Kendi sorunu silmek için üstüne sağ tıkla)", color = GREY }
+    items[#items + 1] = { text = L"(Kendi sorunu silmek için üstüne sağ tıkla)", color = GREY }
   end
   openMenu(quickButton, items)
 end
@@ -2734,8 +2787,8 @@ local function snapshotQuests()
         journal("'" .. q.title .. "' görevinin hedeflerini bitirdi")
         offer(
           "done" .. q.id,
-          q.title .. " bitti: nereye teslim edeceğim?",
-          "[Görev: " .. q.title .. "] Bu görevin hedeflerini bitirdim. Kime, nereye teslim edeceğim? Yönü ve mesafeyi söyle."
+          q.title .. L" bitti: nereye teslim edeceğim?",
+          L"[Görev: " .. q.title .. L"] Bu görevin hedeflerini bitirdim. Kime, nereye teslim edeceğim? Yönü ve mesafeyi söyle."
         )
       end
     end
@@ -2769,7 +2822,7 @@ local function checkPlace(initial)
       -- Zindan kartı: bosslar, tuzaklar, ganimet; bir kez hazırlanır, sonra hemen açılır.
       offer(
         "instance" .. name,
-        name .. ": zindan kartını aç (bosslar, tuzaklar, ganimet)",
+        name .. L": zindan kartını aç (bosslar, tuzaklar, ganimet)",
         nil,
         nil,
         function()
@@ -2792,8 +2845,8 @@ local function checkPlace(initial)
   if not seenBefore then
     offer(
       "zone" .. zone,
-      "Yeni bölge: " .. zone .. ". Burada ne yapayım?",
-      zone .. " bölgesine ilk kez geldim. Seviyeme uygun burada hangi görevler, önemli NPC'ler, uçuş noktası ve tehlikeli yerler var?"
+      L"Yeni bölge: " .. zone .. L". Burada ne yapayım?",
+      string.format(L"%s bölgesine ilk kez geldim. Seviyeme uygun burada hangi görevler, önemli NPC'ler, uçuş noktası ve tehlikeli yerler var?", zone)
     )
   end
 end
@@ -2808,8 +2861,8 @@ local function onGameEvent(event, ...)
     end)
     offer(
       "level" .. level,
-      "Seviye " .. level .. " oldun: ne öğrenmeliyim, nerede kasmalıyım?",
-      level .. ". seviyeye geldim. Sınıfım için bu seviyede hangi yetenek ve büyüleri öğrenmeliyim, en yakın eğitmen nerede? Harcanmamış yetenek puanım varsa nereye vermeliyim? Bu seviyede nerede kasmalıyım?"
+      L"Seviye " .. level .. L" oldun: ne öğrenmeliyim, nerede kasmalıyım?",
+      string.format(L"%s. seviyeye geldim. Sınıfım için bu seviyede hangi yetenek ve büyüleri öğrenmeliyim, en yakın eğitmen nerede? Harcanmamış yetenek puanım varsa nereye vermeliyim? Bu seviyede nerede kasmalıyım?", level)
     )
   elseif event == "QUEST_ACCEPTED" then
     -- Classic: (defter sırası, görev id); yeni sürümler: (görev id)
@@ -2821,8 +2874,8 @@ local function onGameEvent(event, ...)
         journal("'" .. title .. "' görevini aldı")
         offer(
           "quest" .. questID,
-          "Yeni görev: " .. title .. ". Nasıl yapılır?",
-          "[Görev: " .. title .. "] Bu görevi yeni aldım. Nasıl yapılır, nereye gitmeliyim, nelere dikkat etmeliyim?"
+          L"Yeni görev: " .. title .. L". Nasıl yapılır?",
+          L"[Görev: " .. title .. L"] Bu görevi yeni aldım. Nasıl yapılır, nereye gitmeliyim, nelere dikkat etmeliyim?"
         )
       end
     end)
@@ -2849,8 +2902,8 @@ local function onGameEvent(event, ...)
       lastDeathOffer = GetTime()
       offer(
         "death",
-        "Öldün: neden olabilir, nasıl kaçınırım?",
-        "Az önce öldüm (son olaylara ve bağlama bak). Neden olmuş olabilir, bir dahaki sefere nelere dikkat etmeliyim? Cesedime dönmek ya da ruh şifacısı için ne yapmalıyım?"
+        L"Öldün: neden olabilir, nasıl kaçınırım?",
+        L"Az önce öldüm (son olaylara ve bağlama bak). Neden olmuş olabilir, bir dahaki sefere nelere dikkat etmeliyim? Cesedime dönmek ya da ruh şifacısı için ne yapmalıyım?"
       )
     end
   elseif event == "ZONE_CHANGED_NEW_AREA" then
@@ -2955,13 +3008,13 @@ function Tr.filter(_, event, msg, author, ...)
     end
   end
   Tr.last = id
-  return false, msg .. "  " .. Tr.link("tr", id, "Çevir"), author, ...
+  return false, msg .. "  " .. Tr.link("tr", id, L"Çevir"), author, ...
 end
 
 function Tr.translate(id)
   local line = Tr.lines[id]
   if not line then
-    Tr.print("bu mesaj artık hatırlanmıyor.")
+    Tr.print(L"bu mesaj artık hatırlanmıyor.")
     return
   end
   if line.busy then
@@ -2977,11 +3030,11 @@ function Tr.toEnglish(text)
     if Tr.last then
       Tr.translate(Tr.last) -- /cevir tek başına: son gelen mesajı çevir
     else
-      Tr.print("/cevir <Türkçe metin> İngilizcesini verir. Gelen mesajların yanındaki [Çevir] Türkçeye çevirir.")
+      Tr.print(L"/cevir <Türkçe metin> İngilizcesini verir. Gelen mesajların yanındaki [Çevir] Türkçeye çevirir.")
     end
     return
   end
-  Tr.print("|cff8a8a8açevriliyor: " .. text .. "|r")
+  Tr.print(L"|cff8a8a8açevriliyor: " .. text .. "|r")
   Side.ask("tren", text)
 end
 
@@ -2998,7 +3051,7 @@ function Tr.click(link)
   Tr.clicked, Tr.clickedAt = link, now
   n = tonumber(n)
   if kind == "tt" then
-    Feat.linkClicked("sohbet") -- /claude test
+    Feat.linkClicked("sohbet") -- /ai test
   elseif kind == "rl" then
     Feat.reload() -- posta kutuları bitti
   elseif kind == "tr" then
@@ -3018,7 +3071,7 @@ Side.handlers.tr = function(data, a, text)
     line.busy = nil
   end
   if a.ok == false then
-    Tr.print("çeviri olmadı: " .. Tr.oneLine(text))
+    Tr.print(L"çeviri olmadı: " .. Tr.oneLine(text))
     return
   end
   local who = tostring(data.author or ""):match("^[^%-]+") or "?"
@@ -3027,13 +3080,13 @@ end
 
 Side.handlers.tren = function(_, a, text)
   if a.ok == false then
-    Tr.print("çeviri olmadı: " .. Tr.oneLine(text))
+    Tr.print(L"çeviri olmadı: " .. Tr.oneLine(text))
     return
   end
   text = Tr.oneLine(text)
   Tr.counter = Tr.counter + 1
   Tr.results[Tr.counter] = (text:gsub("||", "|"))
-  Tr.print("İngilizcesi: " .. text .. "  " .. Tr.link("trw", Tr.counter, "Sohbete yaz"))
+  Tr.print(L"İngilizcesi: " .. text .. "  " .. Tr.link("trw", Tr.counter, L"Sohbete yaz"))
 end
 
 function Tr.install()
@@ -3100,7 +3153,7 @@ function Guide.load(steps)
   DB.guide = { steps = list, at = time(), c = charKey() }
   DB.guideHidden = nil
   Guide.refresh()
-  display("sys", "Rehber hazır: " .. #list .. " adım ekranın sağında. Adıma tıkla: haritada göster. Sağ tık: yapıldı / geri al.")
+  display("sys", L"Rehber hazır: " .. #list .. L" adım ekranın sağında. Adıma tıkla: haritada göster. Sağ tık: yapıldı / geri al.")
 end
 
 function Guide.build()
@@ -3134,7 +3187,7 @@ function Guide.build()
     f:Hide()
   end)
   close:SetPoint("TOPRIGHT", -6, -6)
-  local finish = makeButton(f, "Bitir", 48, function()
+  local finish = makeButton(f, L"Bitir", 48, function()
     DB.guide = nil
     f:Hide()
   end)
@@ -3184,14 +3237,14 @@ function Guide.refresh()
       nextIndex = i
     end
   end
-  f.title:SetText(string.format("Rehber  %d / %d", done, #g.steps))
+  f.title:SetText(string.format(L"Rehber  %d / %d", done, #g.steps))
   local y = -34
   for i, s in ipairs(g.steps) do
     local r = Guide.row(i)
     r.index = i
     local where = s.map and string.format("  |cff6fb6ff(%s %.0f, %.0f)|r", s.map, s.x, s.y) or ""
     if s.done then
-      r.text:SetText("|cff777777" .. i .. ". " .. s.t .. "  (yapıldı)|r")
+      r.text:SetText("|cff777777" .. i .. ". " .. s.t .. L"  (yapıldı)|r")
     elseif i == nextIndex then
       r.text:SetText("|cffffd200» " .. i .. ". " .. s.t .. "|r" .. where)
     else
@@ -3255,11 +3308,11 @@ end
 
 function Guide.command(arg)
   if arg ~= "" then
-    ask("Rehber: " .. arg)
+    ask(L"Rehber: " .. arg)
     return
   end
   if not DB.guide then
-    display("sys", "Henüz rehber yok. Örnek: /claude rehber 15. seviyeye kadar plan  (ya da kutuya \"Rehber: ...\" yaz)")
+    display("sys", L"Henüz rehber yok. Örnek: /ai rehber 15. seviyeye kadar plan  (ya da kutuya \"Rehber: ...\" yaz)")
     frame:Show()
     return
   end
@@ -3292,7 +3345,7 @@ function Remind.add(items)
         item.due = time() + (tonumber(r.v) or 0) * 60
       end
       list[#list + 1] = item
-      display("sys", "Hatırlatma kuruldu: " .. Remind.describe(item))
+      display("sys", L"Hatırlatma kuruldu: " .. Remind.describe(item))
     end
   end
   Remind.check()
@@ -3316,7 +3369,7 @@ function Remind.due(r)
 end
 
 function Remind.fire(r)
-  local text = "Hatırlatma: " .. r.t
+  local text = L"Hatırlatma: " .. r.t
   Tr.print("|cffffd200" .. text .. "|r")
   if UIErrorsFrame then
     pcall(UIErrorsFrame.AddMessage, UIErrorsFrame, text, 1, 0.82, 0)
@@ -3347,26 +3400,26 @@ end
 
 function Remind.command(arg)
   local list = Remind.list()
-  if arg == "sil" then
+  if arg == "sil" or arg == "delete" or arg == "clear" then
     for i = #list, 1, -1 do
       if list[i].c == charKey() then
         table.remove(list, i)
       end
     end
-    print("Claude Sohbet: hatırlatmalar silindi.")
+    print(TITLE .. L": hatırlatmalar silindi.")
     return
   end
   local n = 0
   for _, r in ipairs(list) do
     if r.c == charKey() then
       n = n + 1
-      print("Claude Sohbet hatırlatma " .. n .. ": " .. Remind.describe(r))
+      print(TITLE .. L" hatırlatma " .. n .. ": " .. Remind.describe(r))
     end
   end
   if n == 0 then
-    print("Claude Sohbet: hatırlatma yok. Claude'a \"20 olunca bana mount almayı hatırlat\" gibi yazabilirsin.")
+    print(TITLE .. L": hatırlatma yok. Sohbete \"20 olunca bana mount almayı hatırlat\" gibi yazabilirsin.")
   else
-    print("Hepsini silmek için: /claude hatirlat sil")
+    print(L"Hepsini silmek için: /ai hatirlat sil")
   end
 end
 
@@ -3426,7 +3479,7 @@ function Death.start()
   local f = CreateFrame("Frame")
   if pcall(f.RegisterEvent, f, "COMBAT_LOG_EVENT_UNFILTERED") then
     f:SetScript("OnEvent", function()
-      Death.events = (Death.events or 0) + 1 -- /claude test: dövüş kaydı gerçekten geliyor mu
+      Death.events = (Death.events or 0) + 1 -- /ai test: dövüş kaydı gerçekten geliyor mu
       pcall(Death.onCombatLog)
     end)
     Death.logging = true
@@ -3495,7 +3548,7 @@ function Death.use(question)
     return nil
   end
   local q = tostring(question or "")
-  if armed or q:find("öldüm") or q:find("Öldüm") or q:find("ölüm") or q:lower():find("died") then
+  if armed or q:find("öldüm") or q:find("Öldüm") or q:find("ölüm") or q:lower():find("died") or q:lower():find("death") then
     Death.last = nil
     return d.text
   end
@@ -3524,7 +3577,7 @@ end
 function Side.cancel()
   local id, p = Side.current()
   if not id then
-    display("sys", "Bu sohbette bekleyen soru yok.")
+    display("sys", L"Bu sohbette bekleyen soru yok.")
     return
   end
   if state == "copy" and copyId == id then
@@ -3533,7 +3586,7 @@ function Side.cancel()
   end
   p.canceled = true
   K:SendCommand("iptal", id)
-  record(currentSession(), "sys", "Soru iptal edildi.")
+  record(currentSession(), "sys", L"Soru iptal edildi.")
   if state == "waiting" and not Side.current() then
     state = "idle"
   end
@@ -3544,15 +3597,15 @@ end
 function Side.openOnPC()
   local session = currentSession()
   if not session.mem then
-    display("sys", "Bu sohbetin hafızası kapalı: bilgisayarda açılacak bir Claude oturumu yok.")
+    display("sys", L"Bu sohbetin hafızası kapalı: bilgisayarda açılacak bir Claude oturumu yok.")
     return
   end
   K:SendCommand("ac", session.cid)
-  display("sys", "Bu sohbetin bir kopyası bilgisayarda Claude Code'da açılıyor (oyundaki sohbet ayrı devam eder).")
+  display("sys", L"Bu sohbetin bir kopyası bilgisayarda Claude Code'da açılıyor (oyundaki sohbet ayrı devam eder).")
 end
 
 ---------------------------------------------------------------------------
--- 0.6: sınama (/claude test), kaldığın yer, makro, banka ve karakter kaydı,
+-- 0.6: sınama (/ai test), kaldığın yer, makro, banka ve karakter kaydı,
 -- zindan kartı, pencere kapalıyken bildirim, cevabı kopyala, takipteki görev.
 -- (Banka ve karakter dökümü oyun bağlamı bloğunda: Feat.bankText, Feat.altsText.)
 ---------------------------------------------------------------------------
@@ -3616,80 +3669,80 @@ function Feat.selfTest()
     list[#list + 1] = { ok = ok, name = name, detail = tostring(detail or "") }
   end
   local build, _, _, iface = GetBuildInfo()
-  add("info", "Sürüm", string.format("addon %s, oyun %s (arayüz %s), dil %s", VERSION, tostring(build), tostring(iface),
+  add("info", L"Sürüm", string.format(L"addon %s, oyun %s (arayüz %s), dil %s", VERSION, tostring(build), tostring(iface),
     tostring(GetLocale and GetLocale())))
   local voice = K:FindVoice() ~= nil
-  add(voice and not K.voiceBroken, "Görünmez ses", not voice and "kurulu değil: uygulamada \"Görünmez gönderim\"i kur (yedek: Ctrl+C)"
-    or K.voiceBroken and "kurulu ama bu oturumda gönderemedi (/reload sıfırlar)" or "kurulu")
-  add(K.soundOK and true or false, "Oyun sesi (zil)", K.soundOK and "açık" or "kapalı: cevaplar zilsiz, geç gelir")
+  add(voice and not K.voiceBroken, L"Görünmez ses", not voice and L"kurulu değil: uygulamada \"Görünmez gönderim\"i kur (yedek: Ctrl+C)"
+    or K.voiceBroken and L"kurulu ama bu oturumda gönderemedi (/reload sıfırlar)" or L"kurulu")
+  add(K.soundOK and true or false, L"Oyun sesi (zil)", K.soundOK and L"açık" or L"kapalı: cevaplar zilsiz, geç gelir")
   local appState = K:AppState()
-  add(appState == "ready", "Uygulama", appState)
+  add(appState == "ready", L"Uygulama", appState)
   local slots = addonPresent("ClaudeChat_S01")
   local all = addonPresent(string.format("ClaudeChat_S%02d", K.SLOTS))
-  add(slots and all and true or false, "Posta kutuları", string.format("%s, bu oturumda kullanılan %d/%d",
-    not slots and "yok: uygulamada Addon'u kur, oyunu yeniden başlat"
-      or not all and "eksik (eski kurulum): uygulamada Addon'u kur ya da oyunu tamamen kapatıp aç" or "kurulu",
+  add(slots and all and true or false, L"Posta kutuları", string.format(L"%s, bu oturumda kullanılan %d/%d",
+    not slots and L"yok: uygulamada Addon'u kur, oyunu yeniden başlat"
+      or not all and L"eksik (eski kurulum): uygulamada Addon'u kur ya da oyunu tamamen kapatıp aç" or L"kurulu",
     K.usedSlots or 0, K.SLOTS))
   local ctx = safe(buildContext, "")
-  add(ctx ~= nil and #ctx > 0, "Oyun bağlamı", ctx and (#ctx .. " karakter") or "okunamadı")
+  add(ctx ~= nil and #ctx > 0, L"Oyun bağlamı", ctx and (#ctx .. L" karakter") or L"okunamadı")
   local quests = safe(questLog)
-  add(quests ~= nil, "Görev defteri", quests and (#quests .. " görev") or "okunamadı")
+  add(quests ~= nil, L"Görev defteri", quests and (#quests .. L" görev") or L"okunamadı")
   local _, kinds = safe(Feat.containers, Feat.bagIDs(), true)
-  add(kinds ~= nil, "Çanta", kinds and (kinds .. " çeşit eşya") or "okunamadı")
+  add(kinds ~= nil, L"Çanta", kinds and (kinds .. L" çeşit eşya") or L"okunamadı")
   local own, shared = Feat.bankIDs()
   local inv = (DB.inv or {})[charKey()]
-  add("info", "Banka", string.format("%d kap%s; %s", #own, #shared > 0 and (", hesap bankası " .. #shared .. " sekme") or "",
-    Feat.bankOpen and "şu an açık" or (inv and inv.bankAt) and ("son görülme " .. date("%d.%m %H:%M", inv.bankAt))
-    or "henüz görülmedi (bankayı bir kez aç)"))
+  add("info", L"Banka", string.format(L"%d kap%s; %s", #own, #shared > 0 and (L", hesap bankası " .. #shared .. L" sekme") or "",
+    Feat.bankOpen and L"şu an açık" or (inv and inv.bankAt) and (L"son görülme " .. date("%d.%m %H:%M", inv.bankAt))
+    or L"henüz görülmedi (bankayı bir kez aç)"))
   local chars = 0
   for _ in pairs(DB.inv or {}) do
     chars = chars + 1
   end
-  add("info", "Kayıtlı karakter", chars)
-  add(type(Screenshot) == "function", "Ekran görüntüsü", type(Screenshot) == "function" and "var (\"Ekran ekle\" ile dene)" or "yok")
-  add(C_Map and C_Map.SetUserWaypoint and true or false, "Harita işareti", C_Map and C_Map.SetUserWaypoint and "var" or "yok")
-  add(type(CreateMacro) == "function", "Makro oluşturma", type(CreateMacro) == "function" and "var" or "yok")
+  add("info", L"Kayıtlı karakter", chars)
+  add(type(Screenshot) == "function", L"Ekran görüntüsü", type(Screenshot) == "function" and L"var (\"Ekran ekle\" ile dene)" or L"yok")
+  add(C_Map and C_Map.SetUserWaypoint and true or false, L"Harita işareti", C_Map and C_Map.SetUserWaypoint and L"var" or L"yok")
+  add(type(CreateMacro) == "function", L"Makro oluşturma", type(CreateMacro) == "function" and L"var" or L"yok")
   local canPlace = type(PlaceAction) == "function" and type(GetActionInfo) == "function"
   local barSlot = safe(Feat.barSlot, 1)
-  add(canPlace, "Eylem çubuğuna dizme", canPlace and ("var (1. tuşun yuvası " .. tostring(barSlot) .. ")") or "yok")
+  add(canPlace, L"Eylem çubuğuna dizme", canPlace and (L"var (1. tuşun yuvası " .. tostring(barSlot) .. ")") or L"yok")
   local filter = ChatFrame_AddMessageEventFilter or (ChatFrameUtil and ChatFrameUtil.AddMessageEventFilter)
-  add(filter and Tr.installed and true or false, "Sohbet filtresi ([Çevir])", filter and "var" or "yok")
+  add(filter and Tr.installed and true or false, L"Sohbet filtresi ([Çevir])", filter and L"var" or L"yok")
   if not Death.logging then
-    add(false, "Dövüş kaydı", "addon'lara kapalı: ölüm analizinde hasar ayrıntısı olmaz")
+    add(false, L"Dövüş kaydı", L"addon'lara kapalı: ölüm analizinde hasar ayrıntısı olmaz")
   elseif (Death.events or 0) == 0 then
-    add("info", "Dövüş kaydı", "açık, bu oturumda henüz olay yok (bir dövüşten sonra yeniden dene)")
+    add("info", L"Dövüş kaydı", L"açık, bu oturumda henüz olay yok (bir dövüşten sonra yeniden dene)")
   else
-    add(true, "Dövüş kaydı", "açık, bu oturumda " .. Death.events .. " olay")
+    add(true, L"Dövüş kaydı", L"açık, bu oturumda " .. Death.events .. L" olay")
   end
-  add("info", "Rehber / hatırlatma", string.format("rehber %s, %d hatırlatma", DB.guide and (#DB.guide.steps .. " adım") or "yok",
+  add("info", L"Rehber / hatırlatma", string.format(L"rehber %s, %d hatırlatma", DB.guide and (#DB.guide.steps .. L" adım") or L"yok",
     #(safe(Remind.list) or {})))
 
-  display("sys", "Claude Sohbet sınaması:")
+  display("sys", TITLE .. L" sınaması:")
   local report = {}
   for _, l in ipairs(list) do
-    local tag = l.ok == true and "|cff59e659tamam|r" or l.ok == "info" and "|cffbbbbbbbilgi|r" or "|cffff6666sorun|r"
+    local tag = l.ok == true and L"|cff59e659tamam|r" or l.ok == "info" and L"|cffbbbbbbbilgi|r" or L"|cffff6666sorun|r"
     display("sys", "  " .. tag .. "  " .. l.name .. ": " .. l.detail)
-    report[#report + 1] = (l.ok == true and "[tamam] " or l.ok == "info" and "[bilgi] " or "[sorun] ") .. l.name .. ": " .. l.detail
+    report[#report + 1] = (l.ok == true and L"[tamam] " or l.ok == "info" and L"[bilgi] " or L"[sorun] ") .. l.name .. ": " .. l.detail
   end
-  display("sys", "Bağlantıları da dene: aşağıdakine ve oyunun sohbet penceresindekine tıkla.")
-  messages:AddMessage("    " .. actionLink("test", 0, 1, "Sınama: bu bağlantıya tıkla"))
-  Tr.print("sınama: " .. Tr.link("tt", 1, "bu bağlantıya tıkla") .. " (sohbet penceresi bağlantıları)")
+  display("sys", L"Bağlantıları da dene: aşağıdakine ve oyunun sohbet penceresindekine tıkla.")
+  messages:AddMessage("    " .. actionLink("test", 0, 1, L"Sınama: bu bağlantıya tıkla"))
+  Tr.print(L"sınama: " .. Tr.link("tt", 1, L"bu bağlantıya tıkla") .. L" (sohbet penceresi bağlantıları)")
   if K:SendCommand("rapor", table.concat(report, "\n")) then
-    display("sys", "Sonuç uygulamaya da gitti (uygulamanın günlüğünde; dosya: %APPDATA%\\ClaudeChat\\oyun-sinama.txt).")
+    display("sys", L"Sonuç uygulamaya da gitti (uygulamanın günlüğünde; dosya: %APPDATA%\\ClaudeChat\\oyun-sinama.txt).")
   else
-    display("sys", "Sonuç uygulamaya gidemedi (görünmez ses kurulu değil); yukarıdaki satırlar yeterli.")
+    display("sys", L"Sonuç uygulamaya gidemedi (görünmez ses kurulu değil); yukarıdaki satırlar yeterli.")
   end
 end
 
 function Feat.linkClicked(where)
-  local text = where == "pencere" and "Claude penceresindeki bağlantılar çalışıyor."
-    or "Oyunun sohbet penceresindeki bağlantılar ([Çevir], [Sohbete yaz]) çalışıyor."
+  local text = where == "pencere" and L"Claude penceresindeki bağlantılar çalışıyor."
+    or L"Oyunun sohbet penceresindeki bağlantılar ([Çevir], [Sohbete yaz]) çalışıyor."
   if where == "pencere" then
-    display("sys", "  |cff59e659tamam|r  " .. text)
+    display("sys", L"  |cff59e659tamam|r  " .. text)
   else
     Tr.print(text)
   end
-  K:SendCommand("rapor", "[tamam] " .. text)
+  K:SendCommand("rapor", L"[tamam] " .. text)
 end
 
 -- Mesaj alanının kaydırması --------------------------------------------------
@@ -3717,7 +3770,7 @@ function Feat.updateDown()
     Feat.unseen = nil
     b:Hide()
   else
-    b:SetText(Feat.unseen and "Yeni mesaj" or "En alta in")
+    b:SetText(Feat.unseen and L"Yeni mesaj" or L"En alta in")
     b:Show()
   end
 end
@@ -3759,8 +3812,8 @@ function Feat.reloadOffer(text, low)
     return
   end
   Feat.reloadShown[key] = true
-  display("sys", text .. "  " .. actionLink("reload", 0, 0, "Yeniden yükle"))
-  Tr.print(text .. "  " .. Tr.link("rl", 0, "Yeniden yükle"))
+  display("sys", text .. "  " .. actionLink("reload", 0, 0, L"Yeniden yükle"))
+  Tr.print(text .. "  " .. Tr.link("rl", 0, L"Yeniden yükle"))
 end
 
 function Feat.reload()
@@ -3768,7 +3821,7 @@ function Feat.reload()
   if reload then
     reload()
   else
-    print("Claude Sohbet: sohbete /reload yaz.")
+    print(TITLE .. L": sohbete /reload yaz.")
   end
 end
 
@@ -3807,8 +3860,8 @@ function Feat.recap()
   local lastText = #entries > 0 and entries[#entries]:gsub("^%S+ %S+ ", "") or nextStep
   local extra = "ÖNCEKİ OTURUMDAN SON OLAYLAR (eskiden yeniye): " .. (#entries > 0 and table.concat(entries, "; ") or "yok")
     .. (nextStep and ("\nRehberde sıradaki adım: " .. nextStep) or "")
-  offer("recap", "Kaldığın yer: " .. utf8sub(lastText, 44) .. ". Özet ister misin?",
-    "Oyuna yeniden girdim. Kaldığım yeri kısaca özetle: en son ne yapıyordum, yarım kalan işlerim ve şimdi sıradaki adımım ne?", extra)
+  offer("recap", L"Kaldığın yer: " .. utf8sub(lastText, 44) .. L". Özet ister misin?",
+    L"Oyuna yeniden girdim. Kaldığım yeri kısaca özetle: en son ne yapıyordum, yarım kalan işlerim ve şimdi sıradaki adımım ne?", extra)
 end
 
 -- Makro ----------------------------------------------------------------------
@@ -3816,16 +3869,16 @@ end
 -- quiet: eylem çubuğu dizilirken; makro imlece verilmez, numarası döner.
 function Feat.makeMacro(m, quiet)
   if InCombatLockdown() then
-    display("sys", "Dövüşteyken makro oluşturulamaz: dövüş bitince bağlantıya yeniden tıkla.")
+    display("sys", L"Dövüşteyken makro oluşturulamaz: dövüş bitince bağlantıya yeniden tıkla.")
     return
   end
   if type(CreateMacro) ~= "function" then
-    display("sys", "Bu oyun sürümünde addon'lar makro oluşturamıyor: satırları /macro penceresine elle yaz.")
+    display("sys", L"Bu oyun sürümünde addon'lar makro oluşturamıyor: satırları /macro penceresine elle yaz.")
     return
   end
   local body = strtrim((tostring(m.body or ""):gsub("\r", "")))
   if #body > 255 then
-    display("sys", "Makro 255 karakterden uzun (" .. #body .. "): oyun kabul etmez. Claude'dan kısaltmasını iste.")
+    display("sys", L"Makro 255 karakterden uzun (" .. #body .. L"): oyun kabul etmez. Claude'dan kısaltmasını iste.")
     return
   end
   local name = utf8sub(strtrim(tostring(m.name or "Claude")), 16)
@@ -3837,30 +3890,30 @@ function Feat.makeMacro(m, quiet)
     if ok then
       result = index
     end
-    done = "güncellendi"
+    done = L"güncellendi"
   else
     local global, perChar = GetNumMacros()
     local perCharacter = (perChar or 0) < (MAX_CHARACTER_MACROS or 18)
     if not perCharacter and (global or 0) >= (MAX_ACCOUNT_MACROS or 120) then
-      display("sys", "Makro yeri dolu: /macro ile birini sil, sonra bağlantıya yeniden tıkla.")
+      display("sys", L"Makro yeri dolu: /macro ile birini sil, sonra bağlantıya yeniden tıkla.")
       return
     end
     ok, result = pcall(CreateMacro, name, icon, body, perCharacter)
-    done = perCharacter and "oluşturuldu (bu karaktere özel)" or "oluşturuldu (bütün karakterler)"
+    done = perCharacter and L"oluşturuldu (bu karaktere özel)" or L"oluşturuldu (bütün karakterler)"
   end
   if not ok then
-    display("sys", "Makro oluşturulamadı: " .. tostring(result))
+    display("sys", L"Makro oluşturulamadı: " .. tostring(result))
     return
   end
   if quiet then
-    display("sys", "\"" .. name .. "\" makrosu " .. done .. ".")
+    display("sys", "\"" .. name .. L"\" makrosu " .. done .. ".")
     return type(result) == "number" and result or nil
   end
   if type(result) == "number" and result > 0 and PickupMacro and not GetCursorInfo() then
     pcall(PickupMacro, result)
-    display("sys", "\"" .. name .. "\" makrosu " .. done .. " ve imlecinde: eylem çubuğunda bir yuvaya bırak. (/macro penceresinde de var.)")
+    display("sys", "\"" .. name .. L"\" makrosu " .. done .. L" ve imlecinde: eylem çubuğunda bir yuvaya bırak. (/macro penceresinde de var.)")
   else
-    display("sys", "\"" .. name .. "\" makrosu " .. done .. ": /macro penceresinden eylem çubuğuna sürükle.")
+    display("sys", "\"" .. name .. L"\" makrosu " .. done .. L": /macro penceresinden eylem çubuğuna sürükle.")
   end
 end
 
@@ -3971,7 +4024,7 @@ function Feat.barPick(name, entry)
     id = safe(spellbookFind, want)
   end
   if id and pickSpell(id) then
-    return "büyü"
+    return L"büyü"
   end
   local index = GetMacroIndexByName and safe(GetMacroIndexByName, bare) or 0
   if (not index or index == 0) and entry then
@@ -3984,18 +4037,18 @@ function Feat.barPick(name, entry)
   if index and index > 0 and PickupMacro then
     pcall(PickupMacro, index)
     if cursorType() then
-      return "makro"
+      return L"makro"
     end
   end
   local count = (C_Item and C_Item.GetItemCount and safe(C_Item.GetItemCount, bare)) or (GetItemCount and safe(GetItemCount, bare)) or 0
   if count > 0 then
     pcall((C_Item and C_Item.PickupItem) or PickupItem, bare)
     if cursorType() then
-      return "eşya"
+      return L"eşya"
     end
   end
   ClearCursor()
-  return nil, id and "imlece alınamadı" or "yetenek kitabında, makrolarda ve çantada yok"
+  return nil, id and L"imlece alınamadı" or L"yetenek kitabında, makrolarda ve çantada yok"
 end
 
 -- Yuvanın şimdiki hâli: geri almak için. Makro adıyla saklanır (yeni makro eklenince
@@ -4015,11 +4068,11 @@ function Feat.placeBar(entry)
     return
   end
   if InCombatLockdown() then
-    display("sys", "Dövüşteyken eylem çubuğu değiştirilemez: dövüş bitince bağlantıya yeniden tıkla.")
+    display("sys", L"Dövüşteyken eylem çubuğu değiştirilemez: dövüş bitince bağlantıya yeniden tıkla.")
     return
   end
   if not (PlaceAction and GetActionInfo and PickupAction and ClearCursor) then
-    display("sys", "Bu oyun sürümünde addon'lar eylem çubuğuna yetenek koyamıyor: yetenek kitabından elle sürükle.")
+    display("sys", L"Bu oyun sürümünde addon'lar eylem çubuğuna yetenek koyamıyor: yetenek kitabından elle sürükle.")
     return
   end
   local backup, placed, missing = {}, {}, {}
@@ -4039,12 +4092,12 @@ function Feat.placeBar(entry)
     DB.barUndo = DB.barUndo or {}
     DB.barUndo[charKey()] = { at = time(), slots = backup }
   end
-  local text = #placed > 0 and ("Eylem çubuğuna dizildi: " .. table.concat(placed, ", ") .. ".") or "Eylem çubuğuna hiçbir şey konamadı."
+  local text = #placed > 0 and (L"Eylem çubuğuna dizildi: " .. table.concat(placed, ", ") .. ".") or L"Eylem çubuğuna hiçbir şey konamadı."
   if #missing > 0 then
-    text = text .. " Bulunamadı: " .. table.concat(missing, ", ") .. "."
+    text = text .. L" Bulunamadı: " .. table.concat(missing, ", ") .. "."
   end
   if #backup > 0 then
-    text = text .. "  " .. actionLink("barundo", 0, 0, "Geri al")
+    text = text .. "  " .. actionLink("barundo", 0, 0, L"Geri al")
   end
   display("sys", text)
 end
@@ -4054,11 +4107,11 @@ end
 function Feat.undoBar()
   local undo = DB.barUndo and DB.barUndo[charKey()]
   if not undo then
-    display("sys", "Geri alınacak bir eylem çubuğu dizilimi yok.")
+    display("sys", L"Geri alınacak bir eylem çubuğu dizilimi yok.")
     return
   end
   if InCombatLockdown() then
-    display("sys", "Dövüşteyken eylem çubuğu değiştirilemez: dövüş bitince yeniden dene.")
+    display("sys", L"Dövüşteyken eylem çubuğu değiştirilemez: dövüş bitince yeniden dene.")
     return
   end
   local failed = {}
@@ -4085,8 +4138,8 @@ function Feat.undoBar()
     ClearCursor()
   end
   DB.barUndo[charKey()] = nil
-  display("sys", #failed == 0 and "Eylem çubuğu eski hâline döndü."
-    or ("Eylem çubuğu eski hâline döndü; şu yuvalardaki eylem geri konamadı: " .. table.concat(failed, ", ") .. "."))
+  display("sys", #failed == 0 and L"Eylem çubuğu eski hâline döndü."
+    or (L"Eylem çubuğu eski hâline döndü; şu yuvalardaki eylem geri konamadı: " .. table.concat(failed, ", ") .. "."))
 end
 
 -- Takipteki görev: "focus" = yön oku bu görevde, "watch" = görev takip listesinde.
@@ -4112,10 +4165,11 @@ end
 
 -- Zindan kartı -----------------------------------------------------------------
 
-Feat.CARD_COLORS = {}
+Feat.CARD_COLORS, Feat.CARD_LABELS = {}, {}
 for label, color in pairs({ ["Özet"] = "|cffd0d0d0", Boss = "|cffffd200", Dikkat = "|cffff7a6b", Ganimet = "|cff59e659",
   ["Görev"] = "|cff6fb6ff", ["İpucu"] = "|cffd9a0ff" }) do
   Feat.CARD_COLORS[label:lower()] = color
+  Feat.CARD_LABELS[label:lower()] = label
 end
 
 function Feat.cardText(text)
@@ -4123,7 +4177,7 @@ function Feat.cardText(text)
   for line in (tostring(text or "") .. "\n"):gmatch("(.-)\r?\n") do
     local label, rest = line:match("^%s*%-?%s*([^:]+):%s*(.*)$")
     local color = label and #label <= 12 and Feat.CARD_COLORS[label:lower()]
-    out[#out + 1] = color and (color .. label .. ":|r " .. rest) or line
+    out[#out + 1] = color and (color .. L(Feat.CARD_LABELS[label:lower()]) .. ":|r " .. rest) or line
   end
   return table.concat(out, "\n")
 end
@@ -4132,7 +4186,7 @@ function Feat.buildCard()
   local f = Feat.panel("ClaudeChatCard", 330, 120, "cardPos", { "LEFT", "LEFT", 40, 80 })
   Feat.cardFrame = f
   f.title:SetPoint("RIGHT", f, "RIGHT", -90, 0)
-  local again = makeButton(f, "Yenile", 58, function()
+  local again = makeButton(f, L"Yenile", 58, function()
     Feat.card(f.name, true)
   end)
   again:SetPoint("RIGHT", f.close, "LEFT", -2, 0)
@@ -4146,8 +4200,8 @@ function Feat.buildCard()
   f.status:SetFontObject(smallFont)
   f.status:SetPoint("BOTTOMLEFT", 12, 12)
   f.status:SetTextColor(0.6, 0.6, 0.6)
-  local chat = makeButton(f, "Sohbette sor", 96, function()
-    ask(f.name .. " zindanındayım. Kısa rehber ver: burada bitirebileceğim görevler (görev defterime bak), dikkat edilecek bosslar ve tuzaklar, sınıfım ve grubum için ipuçları, değerli ganimetler.")
+  local chat = makeButton(f, L"Sohbette sor", 96, function()
+    ask(string.format(L"%s zindanındayım. Kısa rehber ver: burada bitirebileceğim görevler (görev defterime bak), dikkat edilecek bosslar ve tuzaklar, sınıfım ve grubum için ipuçları, değerli ganimetler.", f.name))
   end)
   chat:SetPoint("BOTTOMRIGHT", -8, 8)
   return f
@@ -4158,7 +4212,7 @@ function Feat.showCard(name, text, note)
   if text then
     f.body:SetText(Feat.cardText(text))
   elseif f.name ~= name then
-    f.body:SetText("|cff999999Bosslar, tuzaklar ve ganimetler birazdan burada.|r")
+    f.body:SetText(L"|cff999999Bosslar, tuzaklar ve ganimetler birazdan burada.|r")
   end
   f.name = name
   f.title:SetText(name)
@@ -4175,16 +4229,16 @@ function Feat.card(name, refresh)
     name = inInstance and ((GetInstanceInfo and plain(GetInstanceInfo())) or plain(GetRealZoneText())) or ""
   end
   if name == "" then
-    print("Claude Sohbet: zindanda değilsin. Bir zindanın kartı için: /claude zindan <zindan adı>")
+    print(TITLE .. L": zindanda değilsin. Bir zindanın kartı için: /ai zindan <zindan adı>")
     return
   end
   DB.cards = DB.cards or {}
   local c = DB.cards[name]
   if c and not refresh then
-    Feat.showCard(name, c.t, "Hazırlandı: " .. date("%d.%m.%Y", c.at) .. "  (Yenile: yeniden sor)")
+    Feat.showCard(name, c.t, L"Hazırlandı: " .. date("%d.%m.%Y", c.at) .. L"  (Yenile: yeniden sor)")
     return
   end
-  Feat.showCard(name, c and c.t, "Claude hazırlıyor...")
+  Feat.showCard(name, c and c.t, L"Claude hazırlıyor...")
   if Feat.cardBusy == name and GetTime() - (Feat.cardBusyAt or 0) < ANSWER_TIMEOUT then
     return -- zaten soruldu (cevap gelmezse süre dolunca yeniden sorulabilir)
   end
@@ -4199,7 +4253,7 @@ Side.handlers.zindan = function(data, a, text)
   local name = data.name or "?"
   if a.ok == false then
     local old = DB.cards and DB.cards[name]
-    Feat.showCard(name, old and old.t, "Olmadı: " .. utf8sub(clean(text), 80))
+    Feat.showCard(name, old and old.t, L"Olmadı: " .. utf8sub(clean(text), 80))
     return
   end
   DB.cards = DB.cards or {}
@@ -4214,7 +4268,7 @@ Side.handlers.zindan = function(data, a, text)
   if count > 30 then
     DB.cards[oldest] = nil
   end
-  Feat.showCard(name, text, "Hazır. (Yenile: yeniden sor)")
+  Feat.showCard(name, text, L"Hazır. (Yenile: yeniden sor)")
 end
 
 -- Bildirim: cevap geldi ama pencere kapalı (dövüşte ya da kendiliğinden açılma kapalı).
@@ -4252,7 +4306,7 @@ function Feat.toast(session, text)
     t:SetPoint("TOPRIGHT", UIParent, "TOPRIGHT", -20, -220)
   end
   t.session = session.id
-  t.text:SetText("|cffd97757Claude cevap verdi|r  |cff8a8a8a" .. utf8sub(session.name or "", 22) .. "  (tıkla: aç, sağ tık: kapat)|r\n"
+  t.text:SetText(L"|cffd97757Claude cevap verdi|r  |cff8a8a8a" .. utf8sub(session.name or "", 22) .. L"  (tıkla: aç, sağ tık: kapat)|r\n"
     .. utf8sub(plainAnswer(text), 90))
   t:Show()
   local token = {}
@@ -4265,12 +4319,12 @@ function Feat.toast(session, text)
 end
 
 -- Kopyala: cevap seçili hâlde çok satırlı bir kutuda (Ctrl+C, Esc kapatır).
-function Feat.copy(entry)
+function Feat.copy(entry, title)
   local f = Feat.copyFrame
   if not f then
     f = Feat.panel("ClaudeChatCopy", 440, 280, "copyPos", { "CENTER", "CENTER", 0, 60 })
     Feat.copyFrame = f
-    f.title:SetText("Cevap seçili: Ctrl+C ile kopyala, Esc kapatır")
+    f.title:SetText(L"Cevap seçili: Ctrl+C ile kopyala, Esc kapatır")
     local scroll = CreateFrame("ScrollFrame", nil, f)
     scroll:SetPoint("TOPLEFT", 12, -36)
     scroll:SetPoint("BOTTOMRIGHT", -12, 12)
@@ -4296,6 +4350,7 @@ function Feat.copy(entry)
     end)
     f.scroll, f.edit = scroll, edit
   end
+  f.title:SetText(title or L"Cevap seçili: Ctrl+C ile kopyala, Esc kapatır")
   f.text = (tostring(entry.t or ""):gsub("||", "|"))
   f.edit:SetText(f.text)
   f.scroll:SetVerticalScroll(0)
@@ -4432,10 +4487,40 @@ end
 -- kind: "check" (açık/kapalı), "cycle" (tık: sıradaki seçenek, sağ tık: önceki),
 -- "step" (- değer +). get: kutu için true/false, diğerleri için yazı.
 -- help: satırın üstüne gelince pencerenin altında görünür.
+Feat.LANGS = { "auto", "tr", "en" }
+Feat.LANG_NAMES = { tr = "Türkçe", en = "English" }
+
 Feat.SETTINGS = {
   {
     title = "Görünüm",
     rows = {
+      {
+        -- Değişince arayüz yeniden yüklenir: yazılar oyun açılırken kurulur.
+        kind = "cycle",
+        label = "Dil / Language",
+        help = "Arayüzün ve cevapların dili. Otomatik: oyun Türkçeyse ya da WoWTR yüklüyse Türkçe, değilse İngilizce. Değişince arayüz yeniden yüklenir.",
+        get = function()
+          if Feat.LANG_NAMES[DB.lang or ""] then
+            return Feat.LANG_NAMES[DB.lang]
+          end
+          return L"Otomatik" .. " (" .. Feat.LANG_NAMES[Feat.autoLang()] .. ")"
+        end,
+        set = function(step)
+          local current = 1
+          for i, lang in ipairs(Feat.LANGS) do
+            if lang == (DB.lang or "auto") then
+              current = i
+            end
+          end
+          local want = Feat.LANGS[(current - 1 + step) % #Feat.LANGS + 1]
+          local before = Feat.lang()
+          DB.lang = want ~= "auto" and want or nil
+          Feat.resetLang()
+          if Feat.lang() ~= before then
+            ReloadUI()
+          end
+        end,
+      },
       {
         kind = "step",
         label = "Yazı boyutu",
@@ -4459,8 +4544,7 @@ Feat.SETTINGS = {
       {
         kind = "check",
         label = "Dar pencerede sohbet listesini gizle",
-        help = "Pencere daraltılınca soldaki sohbet listesi kendiliğinden kapanır, genişletince geri gelir. "
-          .. "Dar pencerede de Sohbetler düğmesiyle açılabilir.",
+        help = "Pencere daraltılınca soldaki sohbet listesi kendiliğinden kapanır, genişletince geri gelir. Dar pencerede de Sohbetler düğmesiyle açılabilir.",
         get = function()
           return DB.autoSidebar ~= false
         end,
@@ -4473,8 +4557,7 @@ Feat.SETTINGS = {
       {
         kind = "check",
         label = "Kapatınca ekranda kısa yol kalsın",
-        help = "Açıkken kapat (x) ve Esc pencereyi küçültür: ekranda tıklayınca geri açılan küçük bir şerit kalır. "
-          .. "Kapalıyken yalnız küçült (-) düğmesi şerit bırakır.",
+        help = "Açıkken kapat (x) ve Esc pencereyi küçültür: ekranda tıklayınca geri açılan küçük bir şerit kalır. Kapalıyken yalnız küçült (-) düğmesi şerit bırakır.",
         get = function()
           return DB.closeToMini == true
         end,
@@ -4485,7 +4568,7 @@ Feat.SETTINGS = {
       {
         kind = "check",
         label = "Minimap simgesi",
-        help = "Minimap'in kenarındaki Claude simgesi. Gizliyken /claude, tuş ataması ya da küçültme şeridi kullanılır.",
+        help = "Minimap'in kenarındaki Claude simgesi. Gizliyken /ai, tuş ataması ya da küçültme şeridi kullanılır.",
         get = function()
           return not DB.hideButton
         end,
@@ -4525,10 +4608,9 @@ Feat.SETTINGS = {
       {
         kind = "cycle",
         label = "Pencere",
-        help = "Pencere kapalıyken cevap gelirse: kendiliğinden açılır (dövüşteyken yalnız bildirim çıkar), "
-          .. "açılmaz ama ekranın sağında bildirim çıkar, ya da hiçbiri. Küçültülmüş pencere açılmaz, şeritte \"Yeni cevap\" yazar.",
+        help = "Pencere kapalıyken cevap gelirse: kendiliğinden açılır (dövüşteyken yalnız bildirim çıkar), açılmaz ama ekranın sağında bildirim çıkar, ya da hiçbiri. Küçültülmüş pencere açılmaz, şeritte \"Yeni cevap\" yazar.",
         get = function()
-          return WINDOW_TEXT[windowMode()]
+          return L(WINDOW_TEXT[windowMode()])
         end,
         set = function(step)
           local current = 1
@@ -4548,8 +4630,7 @@ Feat.SETTINGS = {
       {
         kind = "check",
         label = "Ayrıntılı karakter bilgisi",
-        help = "Deneyim, para, çanta özeti, yetenekler, beceriler, ekipman ve grup her soruyla gider. "
-          .. "Kapalıyken yalnız yer, seviye, sınıf, hedef ve görev defteri gider.",
+        help = "Deneyim, para, çanta özeti, yetenekler, beceriler, ekipman ve grup her soruyla gider. Kapalıyken yalnız yer, seviye, sınıf, hedef ve görev defteri gider.",
         get = function()
           return DB.richContext ~= false
         end,
@@ -4560,8 +4641,7 @@ Feat.SETTINGS = {
       {
         kind = "check",
         label = "Akıllı öneriler",
-        help = "Seviye atlayınca, görev alınca, yeni bölgeye ya da zindana girince sohbetin altında soru önerisi. "
-          .. "Kendiliğinden hiçbir şey sorulmaz.",
+        help = "Seviye atlayınca, görev alınca, yeni bölgeye ya da zindana girince sohbetin altında soru önerisi. Kendiliğinden hiçbir şey sorulmaz.",
         get = function()
           return DB.offers ~= false
         end,
@@ -4576,8 +4656,7 @@ Feat.SETTINGS = {
       {
         kind = "check",
         label = "Yeni sohbette hafıza",
-        help = "Hafızası açık sohbet bilgisayarda gerçek bir Claude oturumudur, bütün konuşmayı hatırlar. "
-          .. "Her sohbetin başlığındaki Hafıza düğmesiyle ayrıca açılıp kapanır; bu ayar yalnız yeni sohbetler için.",
+        help = "Hafızası açık sohbet bilgisayarda gerçek bir Claude oturumudur, bütün konuşmayı hatırlar. Her sohbetin başlığındaki Hafıza düğmesiyle ayrıca açılıp kapanır; bu ayar yalnız yeni sohbetler için.",
         get = function()
           return DB.memDefault ~= false
         end,
@@ -4606,9 +4685,9 @@ Feat.SETTINGS = {
 
 local function defaultHelp()
   local model = DB.app and DB.app.model or "?"
-  return "Model, web araması, cevap uzunluğu, sesli okuma ve sistem istemi bilgisayardaki "
-    .. "Claude WoW Köprüsü uygulamasında. Uygulamanın son bildirdiği model: " .. model
-    .. ". Ayrıntılı durum: /claude durum"
+  return L"Model, web araması, cevap uzunluğu, sesli okuma ve sistem istemi bilgisayardaki "
+    .. L"WoW AI Bridge uygulamasında. Uygulamanın son bildirdiği model: " .. model
+    .. L". Ayrıntılı durum: /ai durum"
 end
 
 local function setHelp(text)
@@ -4652,7 +4731,7 @@ end
 
 local function hoverHelp(widget, r)
   widget:HookScript("OnEnter", function()
-    setHelp(r.help)
+    setHelp(L(r.help))
   end)
   widget:HookScript("OnLeave", function()
     setHelp(nil)
@@ -4671,7 +4750,7 @@ local function buildRow(parent, r)
   row.label:SetFontObject(buttonFontHighlight)
   row.label:SetJustifyH("LEFT")
   row.label:SetWordWrap(false)
-  row.label:SetText(r.label)
+  row.label:SetText(L(r.label))
   local function changeSetting(value)
     r.set(value)
     Feat.settingsRefresh()
@@ -4786,7 +4865,7 @@ end
 
 local function createSettingsWindow()
   local f = Feat.panel("ClaudeChatSettings", 600, 390, "settingsPos", { "CENTER", "CENTER", 0, 40 })
-  f.title:SetText("Ayarlar  |cff8a8a8aClaude Sohbet " .. VERSION .. "|r")
+  f.title:SetText(L"Ayarlar  |cff8a8a8a" .. TITLE .. " " .. VERSION .. "|r")
   f:SetToplevel(true)
   f:SetResizable(true)
   if f.SetResizeBounds then
@@ -4805,20 +4884,19 @@ local function createSettingsWindow()
   band:SetColorTexture(1, 1, 1, 0.035)
 
   -- Altta: düğmeler ve üstüne gelinen ayarın açıklaması
-  local test = makeButton(f, "Kendini sına", 104, function()
+  local test = makeButton(f, L"Kendini sına", 104, function()
     Feat.selfTest()
   end)
   test:SetPoint("BOTTOMLEFT", 12, 12)
-  local help = makeButton(f, "Yardım", 70, function()
-    frame:Show()
-    showHelp()
+  local help = makeButton(f, L"Yardım", 70, function()
+    Feat.openHelp(true)
   end)
   help:SetPoint("LEFT", test, "RIGHT", 6, 0)
-  local reset = makeButton(f, "Pencereyi sıfırla", 128, resetWindow)
+  local reset = makeButton(f, L"Pencereyi sıfırla", 128, resetWindow)
   reset:SetPoint("LEFT", help, "RIGHT", 6, 0)
-  hoverHelp(test, { help = "Oyunda denenebilen her şeyi dener (ses, posta kutuları, font, harita, makro...) ve raporu uygulamaya gönderir. Aynısı: /claude test" })
-  hoverHelp(help, { help = "Komutlar ve kullanım: sohbet penceresine yazılır. Aynısı: /claude yardim" })
-  hoverHelp(reset, { help = "Sohbet penceresini varsayılan boyutuna ve ekranın ortasına getirir; küçültme şeridinin yeri de sıfırlanır." })
+  hoverHelp(test, { help = L"Oyunda denenebilen her şeyi dener (ses, posta kutuları, font, harita, makro...) ve raporu uygulamaya gönderir. Aynısı: /ai test" })
+  hoverHelp(help, { help = L"Neler yapılabildiği ve komutlar, ayrı pencerede. Aynısı: /ai yardim ya da üst çubuktaki ?" })
+  hoverHelp(reset, { help = L"Sohbet penceresini varsayılan boyutuna ve ekranın ortasına getirir; küçültme şeridinin yeri de sıfırlanır." })
 
   f.help = f:CreateFontString(nil, "OVERLAY")
   f.help:SetFontObject(buttonFontHighlight)
@@ -4854,7 +4932,7 @@ local function createSettingsWindow()
     local sec = { rows = {} }
     sec.header = content:CreateFontString(nil, "OVERLAY")
     sec.header:SetFontObject(buttonFont)
-    sec.header:SetText(def.title)
+    sec.header:SetText(L(def.title))
     sec.line = content:CreateTexture(nil, "BORDER")
     sec.line:SetHeight(1)
     sec.line:SetColorTexture(ACCENT[1], ACCENT[2], ACCENT[3], 0.35)
@@ -4908,6 +4986,188 @@ function Feat.openSettings(show)
   if not f then
     f = createSettingsWindow()
     Feat.settingsFrame = f
+    f:Hide()
+  end
+  if f:IsShown() and not show then
+    f:Hide()
+  else
+    f:Show()
+    f:Raise()
+  end
+end
+
+-- Yardım penceresi -------------------------------------------------------
+-- Yardım sohbete yazılmaz: kendi penceresinde, bölüm bölüm, kaydırılabilir.
+
+Feat.AUTHOR = (GetMetadata and GetMetadata(ADDON_NAME, "Author")) or "berkegulec"
+Feat.SITE = (GetMetadata and GetMetadata(ADDON_NAME, "X-Website")) or "https://github.com/berkegulec/wow-ai-bridge"
+
+function Feat.helpSections()
+  return {
+    { L"Başlarken", {
+      L"Bilgisayarda WoW AI Bridge uygulaması açık olsun (pencerenin üstünde durumu görünür).",
+      L"Sorunu alttaki kutuya yaz, Enter'a bas. Oyunun sohbetinden de olur: /sor Hogger nerede?",
+      L"Cevap birkaç saniye içinde sohbette belirir. Bekleyen soruyu Vazgeç düğmesi ya da /ai vazgec iptal eder.",
+    } },
+    { L"Sohbetler", {
+      L"Soldaki listede sohbetler: tıkla geç, + Yeni sohbet ile yenisini aç, üstüne gelince x ile sil (iki tık).",
+      L"Başlığa tıklayınca sohbetin adı değişir. Hafıza düğmesi açıkken sohbet bütün konuşmayı hatırlar; sağ tık bilgisayarda açar.",
+    } },
+    { L"Soruya eklemek", {
+      L"Ekle: çantanın ya da bankanın tamamı, bütün karakterlerin ya da bir görevin tam metni (takip ettiğin görevler en üstte).",
+      L"Çantadaki bir eşyaya Shift+tık: eşya kutuya düşer (\"bu bana iyi mi?\").",
+      L"Ekran ekle: o an ekranda açık olanın (yetenek ağacı, eşya, harita) görüntüsü soruyla gider; sağ tık kaldırır.",
+      L"Hazır sorular: tek tıkla sorulur; kutudaki soruyu oradan kendi hazır sorun yapabilirsin.",
+    } },
+    { L"Cevabın altındaki bağlantılar", {
+      L"Haritada göster: işaret ve yön oku koyar. Görevi seç: görevi takibe alır, haritada açar.",
+      L"Makroyu oluştur: \"bana makro yaz\" de; makro oluşur ve imlecine gelir.",
+      L"Çubuğa diz: \"farm için yetenekleri 1-2-3-4 diye diz\" gibi sorularda yetenekleri ana çubuğa yerleştirir. Geri al ya da /ai cubuk geri eski düzeni getirir.",
+      L"Yıldızla / Etiketle: cevabı sakla, etiket ver (farm, makro...). Hepsi soldaki Yıldızlılar penceresinde: ara, etikete göre süz, sohbetine dön (/ai yildiz).",
+      L"Gruba yaz (sağ tık: guild), Sesli oku, Kopyala.",
+    } },
+    { L"Kendiliğinden gelenler", {
+      L"Akıllı öneriler: seviye atlayınca, görev alınca, yeni bölgeye ya da zindana girince sohbetin altında soru önerisi; hiçbir şey kendiliğinden sorulmaz.",
+      L"Zindan kartı: zindana girince önerilir (bosslar, tuzaklar, ganimet); /ai zindan <ad> ile de açılır.",
+      L"Rehber: \"Rehber: ...\" diye sorarsan adımlar ekranın sağında liste olur (/ai rehber <hedef>).",
+      L"Hatırlatıcı: \"20 olunca bana mount almayı hatırlat\" dersen zamanı gelince hatırlatır (/ai hatirlat).",
+      L"Çeviri: gelen mesajların yanındaki [Çevir] Türkçeye çevirir; /cevir <Türkçe> İngilizcesini verir.",
+    } },
+    { L"Pencere", {
+      L"Sağ üstteki - pencereyi ekranda küçük bir şeride çevirir; şeride tıklayınca geri gelir. Esc ya da x kapatır.",
+      L"Ayarlar kendi penceresinde açılır. Pencereyi sağ alt köşeden büyütüp küçültebilirsin; darken sohbet listesi kendiliğinden gizlenir.",
+      L"Tuş atamak için: Oyun menüsü > Ayarlar > Tuş Atamaları > AddOns > " .. TITLE .. ".",
+    } },
+    { L"Komutlar", {
+      L"/ai: aç / kapat. /ai yardim, ayarlar, yeni, temizle, durum, test (sınama), ekran, oku, dur.",
+      L"/ai rehber <hedef>, hatirlat, zindan [ad], cubuk geri, yildiz, vazgec, bilgisayarda, buton (minimap simgesi).",
+      L"/ai başka bir addon'la çakışırsa aynısı: /aisohbet ya da /claude.",
+      L"/sor <soru>: oyunun sohbetinden sor. /cevir <metin>: İngilizceye çevir.",
+    } },
+    { L"Bilgisayardaki uygulamada", {
+      L"Model, web araması, cevap uzunluğu, sesli okuma ve sistem istemi uygulamanın penceresinde.",
+      L"Bir şey çalışmıyorsa: /ai test. Rapor uygulamaya gider.",
+    } },
+    -- Künye: yazar ve adres addon bilgisinden (ClaudeChat.toc: ## Author, ## X-Website).
+    { L"Hakkında", {
+      TITLE .. " " .. VERSION .. L" - MIT lisansı",
+      L"Geliştiren: " .. Feat.AUTHOR .. "  (github.com/" .. Feat.AUTHOR .. ")",
+      L"GitHub: " .. Feat.SITE:gsub("^https?://", ""),
+    } },
+  }
+end
+
+local function helpText()
+  local out = {}
+  for _, section in ipairs(Feat.helpSections()) do
+    out[#out + 1] = "|cffffd200" .. section[1] .. "|r"
+    for _, line in ipairs(section[2]) do
+      out[#out + 1] = "  - " .. line
+    end
+    out[#out + 1] = " "
+  end
+  return table.concat(out, "\n")
+end
+
+local function createHelpWindow()
+  local f = Feat.panel("ClaudeChatHelp", 540, 460, "helpPos", { "CENTER", "CENTER", 0, 20 })
+  f.title:SetText(L"Yardım  |cff8a8a8a" .. TITLE .. " " .. VERSION .. "|r")
+  f:SetToplevel(true)
+  f:SetResizable(true)
+  if f.SetResizeBounds then
+    f:SetResizeBounds(340, 260, 1000, 900)
+  elseif f.SetMinResize then
+    f:SetMinResize(340, 260)
+  end
+  local size = DB.helpSize
+  if size then
+    f:SetSize(size[1], size[2])
+  end
+  local band = f:CreateTexture(nil, "BORDER")
+  band:SetPoint("TOPLEFT", 1, -1)
+  band:SetPoint("TOPRIGHT", -1, -1)
+  band:SetHeight(31)
+  band:SetColorTexture(1, 1, 1, 0.035)
+
+  local scroll = CreateFrame("ScrollFrame", nil, f)
+  scroll:SetPoint("TOPLEFT", 14, -42)
+  scroll:SetPoint("BOTTOMRIGHT", -14, 22)
+  local content = CreateFrame("Frame", nil, scroll)
+  content:SetSize(10, 10)
+  scroll:SetScrollChild(content)
+  local text = content:CreateFontString(nil, "OVERLAY")
+  text:SetFontObject(buttonFontHighlight)
+  text:SetTextColor(0.88, 0.88, 0.88)
+  text:SetJustifyH("LEFT")
+  text:SetJustifyV("TOP")
+  text:SetPoint("TOPLEFT")
+  if text.SetSpacing then
+    text:SetSpacing(3)
+  end
+  f.text, f.scroll, f.content = text, scroll, content
+  local function layout()
+    local width = scroll:GetWidth() or 0
+    if width < 50 then
+      return
+    end
+    text:SetWidth(width - 6)
+    text:SetText(helpText())
+    content:SetSize(width, (text:GetStringHeight() or 0) + 8)
+  end
+  scroll:SetScript("OnSizeChanged", layout)
+  scroll:EnableMouseWheel(true)
+  scroll:SetScript("OnMouseWheel", function(self, delta)
+    local range = self:GetVerticalScrollRange() or 0
+    local y = (self:GetVerticalScroll() or 0) - delta * 40
+    self:SetVerticalScroll(math.max(0, math.min(range, y)))
+  end)
+  local hint = f:CreateFontString(nil, "OVERLAY")
+  hint:SetFontObject(buttonFontHighlight)
+  hint:SetTextColor(0.55, 0.55, 0.55)
+  hint:SetPoint("BOTTOMLEFT", 14, 7)
+  hint:SetText(L"Fare tekeriyle kaydır. Esc kapatır.")
+  local github = makeButton(f, L"GitHub'ı kopyala", 120, function()
+    Feat.copy({ t = Feat.SITE }, L"GitHub adresi seçili: Ctrl+C ile kopyala, Esc kapatır")
+  end)
+  github:SetPoint("BOTTOMRIGHT", -22, 6)
+
+  local grip = CreateFrame("Button", nil, f)
+  grip:SetSize(16, 16)
+  grip:SetPoint("BOTTOMRIGHT", -3, 3)
+  grip:SetNormalTexture("Interface\\ChatFrame\\UI-ChatIM-SizeGrabber-Up")
+  grip:SetHighlightTexture("Interface\\ChatFrame\\UI-ChatIM-SizeGrabber-Highlight")
+  grip:SetPushedTexture("Interface\\ChatFrame\\UI-ChatIM-SizeGrabber-Down")
+  grip:SetScript("OnMouseDown", function()
+    f:StartSizing("BOTTOMRIGHT")
+  end)
+  grip:SetScript("OnMouseUp", function()
+    f:StopMovingOrSizing()
+    f:SetUserPlaced(false)
+    local p, _, rel, x, y = f:GetPoint(1)
+    DB.helpPos = { p, rel, x, y }
+    DB.helpSize = { math.floor(f:GetWidth() + 0.5), math.floor(f:GetHeight() + 0.5) }
+  end)
+  f:SetScript("OnShow", function()
+    layout()
+    scroll:SetVerticalScroll(0)
+    if Feat.helpButton then
+      Feat.helpButton:LockHighlight()
+    end
+  end)
+  f:SetScript("OnHide", function()
+    if Feat.helpButton then
+      Feat.helpButton:UnlockHighlight()
+    end
+  end)
+  return f
+end
+
+-- show: true her zaman açar; yoksa açıkken kapatır.
+function Feat.openHelp(show)
+  local f = Feat.helpFrame
+  if not f then
+    f = createHelpWindow()
+    Feat.helpFrame = f
     f:Hide()
   end
   if f:IsShown() and not show then
@@ -5052,11 +5312,11 @@ local function miniHint(m)
   end
   local appText = APP_TEXT[K:AppState()]
   hint.text:SetText(
-    "|cffffb88cClaude Sohbet|r\n"
-      .. "Tık: pencereyi aç\n"
-      .. "Sağ tık: aç ve yazmaya başla\n"
-      .. "Sürükle: şeridi taşı\n"
-      .. (offers[1] and DB.offers ~= false and ("|cffffd100Öneri: " .. offers[1].text .. "|r\n") or "")
+    "|cffffb88c" .. TITLE .. "|r\n"
+      .. L"Tık: pencereyi aç\n"
+      .. L"Sağ tık: aç ve yazmaya başla\n"
+      .. L"Sürükle: şeridi taşı\n"
+      .. (offers[1] and DB.offers ~= false and (L"|cffffd100Öneri: " .. offers[1].text .. "|r\n") or "")
       .. ((appText and appText[1] ~= "") and (appText[1] .. "\n") or "")
       .. "|cffaaaaaa" .. (status:GetText() or "") .. "|r"
   )
@@ -5139,13 +5399,13 @@ function Feat.updateMini()
     Feat.mini = m
   end
   local appState = K:AppState()
-  local text, r, g, b = "Claude", 0.45, 0.9, 0.45
+  local text, r, g, b = TITLE, 0.45, 0.9, 0.45
   if Feat.miniNew then
-    text, r, g, b = "Claude  |cffffd200Yeni cevap|r", 1, 0.82, 0
+    text, r, g, b = TITLE .. L"  |cffffd200Yeni cevap|r", 1, 0.82, 0
   elseif hasPending() then
-    text, r, g, b = "Claude  |cff8cc8ffdüşünüyor...|r", 0.55, 0.8, 1
+    text, r, g, b = TITLE .. L"  |cff8cc8ffdüşünüyor...|r", 0.55, 0.8, 1
   elseif offers[1] and DB.offers ~= false then
-    text, r, g, b = "Claude  |cffffd200Öneri var|r", 1, 0.82, 0
+    text, r, g, b = TITLE .. L"  |cffffd200Öneri var|r", 1, 0.82, 0
   elseif appState ~= "ready" and appState ~= "checking" and APP_TEXT[appState] then
     local t = APP_TEXT[appState]
     r, g, b = t[2], t[3], t[4]
@@ -5160,6 +5420,502 @@ function Feat.updateMini()
 end
 
 end -- ayarlar penceresi ve küçültme şeridi
+
+---------------------------------------------------------------------------
+-- Yıldızlılar: cevabı yıldızla, etiketle, sonra geri dönüp bak
+--
+-- Yıldızlanan cevap sorusuyla birlikte DB.starred'a kopyalanır: sohbet geçmişi
+-- 200 satırda budanır, sohbet silinebilir; yıldızlılar kalır. entry.n ile bağlı.
+---------------------------------------------------------------------------
+
+do
+
+local MAX_STARRED = 300
+local ROW = 36 -- listede bir yıldızlı
+local GOLD = "|cffffd200"
+
+function Feat.starIndex(n)
+  for i, s in ipairs(DB.starred or {}) do
+    if s.n == n then
+      return i
+    end
+  end
+end
+
+-- Cevabın sorusu: geçmişte cevaptan önceki ilk oyuncu satırı.
+local function questionOf(session, entry)
+  local h = session and session.history or {}
+  for i = #h, 1, -1 do
+    if h[i] == entry then
+      for j = i - 1, 1, -1 do
+        if h[j].k == "you" then
+          return h[j].t
+        elseif h[j].k == "claude" then
+          return nil
+        end
+      end
+    end
+  end
+end
+
+function Feat.tagText(tags)
+  return (tags and #tags > 0) and table.concat(tags, ", ") or ""
+end
+
+-- "farm, makro; #zindan" -> { "farm", "makro", "zindan" } (en fazla 6, tekrar yok)
+function Feat.parseTags(text)
+  local tags, seen = {}, {}
+  for part in tostring(text or ""):gmatch("[^,;#]+") do
+    local tag = strtrim(part)
+    if #tag > 24 then
+      tag = utf8sub(tag, 20):gsub("%.%.%.$", "")
+    end
+    if tag ~= "" and not seen[tag:lower()] and #tags < 6 then
+      seen[tag:lower()] = true
+      tags[#tags + 1] = tag
+    end
+  end
+  return tags
+end
+
+-- on: true yıldızlar, false kaldırır, nil değiştirir.
+function Feat.star(entry, session, on)
+  DB.starred = DB.starred or {}
+  local i = Feat.starIndex(entry.n)
+  if on == nil then
+    on = not i
+  end
+  if on and not i then
+    table.insert(DB.starred, 1, {
+      n = entry.n, sid = session and session.id, sname = session and session.name or "?",
+      q = questionOf(session, entry), t = entry.t, at = time(), tags = {},
+    })
+    while #DB.starred > MAX_STARRED do
+      table.remove(DB.starred)
+    end
+    display("sys", GOLD .. L"Yıldızlandı.|r Hepsi Yıldızlılar penceresinde (soldaki düğme ya da /ai yildiz). "
+      .. actionLink("tag", entry.n, 0, L"Etiketle"))
+  elseif not on and i then
+    table.remove(DB.starred, i)
+    display("sys", L"Yıldız kaldırıldı.")
+  end
+  Feat.starredRefresh()
+end
+
+-- Etiket kutusu: Enter kaydeder (yıldızlı değilse yıldızlar), Esc vazgeçer.
+function Feat.editTags(entry, session)
+  local f = Feat.tagFrame
+  if not f then
+    f = Feat.panel("ClaudeChatTags", 380, 104, "tagPos", { "CENTER", "CENTER", 0, 140 })
+    Feat.tagFrame = f
+    f.title:SetText(L"Etiketler")
+    local edit = CreateFrame("EditBox", "ClaudeChatTagEdit", f, "InputBoxTemplate")
+    edit:SetPoint("TOPLEFT", 20, -40)
+    edit:SetPoint("TOPRIGHT", -16, -40)
+    edit:SetHeight(20)
+    edit:SetAutoFocus(false)
+    edit:SetFontObject(chatFont)
+    edit:SetScript("OnEnterPressed", function(self)
+      local i = Feat.starIndex(f.entry.n)
+      if not i then
+        Feat.star(f.entry, f.session, true)
+        i = Feat.starIndex(f.entry.n)
+      end
+      if i then
+        DB.starred[i].tags = Feat.parseTags(self:GetText())
+        local text = Feat.tagText(DB.starred[i].tags)
+        display("sys", text ~= "" and (GOLD .. L"Etiketler:|r " .. text) or L"Etiketler kaldırıldı.")
+      end
+      self:ClearFocus()
+      f:Hide()
+      Feat.starredRefresh()
+    end)
+    edit:SetScript("OnEscapePressed", function(self)
+      self:ClearFocus()
+      f:Hide()
+    end)
+    Feat.flatInput(edit)
+    local hint = f:CreateFontString(nil, "OVERLAY")
+    hint:SetFontObject(buttonFontHighlight)
+    hint:SetTextColor(0.55, 0.55, 0.55)
+    hint:SetPoint("TOPLEFT", edit, "BOTTOMLEFT", -4, -8)
+    hint:SetText(L"Virgülle ayır: farm, makro, zindan. Enter kaydeder, Esc vazgeçer.")
+    f.edit = edit
+  end
+  f.entry, f.session = entry, session
+  local i = Feat.starIndex(entry.n)
+  f.edit:SetText(i and Feat.tagText(DB.starred[i].tags) or "")
+  f:Show()
+  f:Raise()
+  f.edit:SetFocus()
+  f.edit:HighlightText()
+end
+
+-- Pencere ----------------------------------------------------------------
+
+local function matches(s, filter, tag)
+  if tag then
+    local found = false
+    for _, t in ipairs(s.tags or {}) do
+      if t:lower() == tag:lower() then
+        found = true
+      end
+    end
+    if not found then
+      return false
+    end
+  end
+  if filter == "" then
+    return true
+  end
+  local hay = ((s.q or "") .. " " .. (s.t or "") .. " " .. (s.sname or "") .. " " .. Feat.tagText(s.tags)):lower()
+  return hay:find(filter, 1, true) ~= nil
+end
+
+local function firstLine(text, max)
+  local line = tostring(text or ""):match("[^\r\n]+") or ""
+  return utf8sub(line, max)
+end
+
+local function showDetail(f)
+  local s = f.selected
+  local has = s ~= nil
+  for _, b in ipairs(f.actions) do
+    b:SetShown(has)
+  end
+  if not s then
+    f.detail:SetText(#(DB.starred or {}) == 0
+      and L"Henüz yıldızlı yok. Bir cevabın altındaki Yıldızla bağlantısına tıkla; Etiketle ile etiket ver."
+      or L"Listeden birini seç.")
+  else
+    local tags = Feat.tagText(s.tags)
+    f.detail:SetText(GOLD .. date("%d.%m.%Y %H:%M", s.at or 0) .. "|r  |cff8a8a8a" .. (s.sname or "")
+      .. (tags ~= "" and ("  -  " .. tags) or "") .. "|r\n\n"
+      .. (s.q and (L"|cff8cc8ffSoru:|r " .. s.q .. "\n\n") or "")
+      .. L"|cffffb88cCevap:|r " .. tostring(s.t or ""))
+  end
+  local width = f.detailScroll:GetWidth() or 0
+  if width > 20 then
+    f.detail:SetWidth(width - 6)
+  end
+  f.detailChild:SetSize(math.max(1, width), (f.detail:GetStringHeight() or 0) + 8)
+  f.detailScroll:SetVerticalScroll(0)
+end
+
+local function getRow(f, i)
+  local row = f.rows[i]
+  if row then
+    return row
+  end
+  row = CreateFrame("Button", nil, f.list)
+  row:SetHeight(ROW)
+  local sel = row:CreateTexture(nil, "BACKGROUND")
+  sel:SetAllPoints()
+  sel:SetColorTexture(0.85, 0.47, 0.34, 0.2)
+  row.sel = sel
+  local hl = row:CreateTexture(nil, "HIGHLIGHT")
+  hl:SetAllPoints()
+  hl:SetColorTexture(1, 1, 1, 0.06)
+  row.top = row:CreateFontString(nil, "OVERLAY")
+  row.top:SetFontObject(buttonFont)
+  row.top:SetPoint("TOPLEFT", 6, -4)
+  row.top:SetPoint("RIGHT", -6, 0)
+  row.top:SetJustifyH("LEFT")
+  row.top:SetWordWrap(false)
+  row.sub = row:CreateFontString(nil, "OVERLAY")
+  row.sub:SetFontObject(buttonFontHighlight)
+  row.sub:SetTextColor(0.75, 0.75, 0.75)
+  row.sub:SetPoint("TOPLEFT", row.top, "BOTTOMLEFT", 0, -3)
+  row.sub:SetPoint("RIGHT", -6, 0)
+  row.sub:SetJustifyH("LEFT")
+  row.sub:SetWordWrap(false)
+  row:SetScript("OnClick", function(self)
+    f.selected = self.item
+    Feat.starredRefresh()
+  end)
+  f.rows[i] = row
+  return row
+end
+
+function Feat.starredRefresh()
+  local f = Feat.starredFrame
+  if not f or not f:IsShown() then
+    return
+  end
+  local filter = strtrim(f.search:GetText() or ""):lower()
+  local shown = {}
+  for _, s in ipairs(DB.starred or {}) do
+    if matches(s, filter, f.tag) then
+      shown[#shown + 1] = s
+    end
+  end
+  local stillThere = false
+  for _, s in ipairs(shown) do
+    if s == f.selected then
+      stillThere = true
+    end
+  end
+  if not stillThere then
+    f.selected = shown[1]
+  end
+  local width = f.listScroll:GetWidth() or 0
+  for i, s in ipairs(shown) do
+    local row = getRow(f, i)
+    row.item = s
+    row:ClearAllPoints()
+    row:SetPoint("TOPLEFT", 0, -(i - 1) * ROW)
+    row:SetWidth(math.max(50, width))
+    local tags = Feat.tagText(s.tags)
+    row.top:SetText(date("%d.%m %H:%M", s.at or 0) .. "  |cffbbbbbb" .. (s.sname or "") .. "|r"
+      .. (tags ~= "" and ("  |cff8cc8ff" .. tags .. "|r") or ""))
+    row.sub:SetText(firstLine(s.q or s.t, 90))
+    row.sel:SetShown(s == f.selected)
+    row:Show()
+  end
+  for i = #shown + 1, #f.rows do
+    f.rows[i]:Hide()
+  end
+  f.list:SetSize(math.max(50, width), math.max(1, #shown * ROW))
+  f.count:SetText(#shown .. " / " .. #(DB.starred or {}))
+  f.tagButton:SetText(f.tag and (L"Etiket: " .. utf8sub(f.tag, 12)) or L"Etiket: hepsi")
+  showDetail(f)
+end
+
+local function tagMenu(f)
+  local counts, order = {}, {}
+  for _, s in ipairs(DB.starred or {}) do
+    for _, t in ipairs(s.tags or {}) do
+      local key = t:lower()
+      if not counts[key] then
+        counts[key] = { name = t, n = 0 }
+        order[#order + 1] = key
+      end
+      counts[key].n = counts[key].n + 1
+    end
+  end
+  table.sort(order)
+  local items = { { text = L"Hepsi", onClick = function()
+    f.tag = nil
+    Feat.starredRefresh()
+  end } }
+  for _, key in ipairs(order) do
+    local c = counts[key]
+    items[#items + 1] = { text = c.name .. "  |cff8a8a8a(" .. c.n .. ")|r", onClick = function()
+      f.tag = c.name
+      Feat.starredRefresh()
+    end }
+  end
+  if #order == 0 then
+    items[#items + 1] = { text = L"  (henüz etiket yok)", color = { 0.6, 0.6, 0.6 } }
+  end
+  openMenu(f.tagButton, items)
+end
+
+local function scrollable(parent)
+  local scroll = CreateFrame("ScrollFrame", nil, parent)
+  local child = CreateFrame("Frame", nil, scroll)
+  child:SetSize(10, 10)
+  scroll:SetScrollChild(child)
+  scroll:EnableMouseWheel(true)
+  scroll:SetScript("OnMouseWheel", function(self, delta)
+    local range = self:GetVerticalScrollRange() or 0
+    self:SetVerticalScroll(math.max(0, math.min(range, (self:GetVerticalScroll() or 0) - delta * ROW)))
+  end)
+  return scroll, child
+end
+
+local function createStarredWindow()
+  local f = Feat.panel("ClaudeChatStarred", 600, 480, "starredPos", { "CENTER", "CENTER", 40, 10 })
+  f.title:SetText(L"Yıldızlılar")
+  f:SetToplevel(true)
+  f:SetResizable(true)
+  if f.SetResizeBounds then
+    f:SetResizeBounds(380, 320, 1100, 900)
+  elseif f.SetMinResize then
+    f:SetMinResize(380, 320)
+  end
+  if DB.starredSize then
+    f:SetSize(DB.starredSize[1], DB.starredSize[2])
+  end
+  local band = f:CreateTexture(nil, "BORDER")
+  band:SetPoint("TOPLEFT", 1, -1)
+  band:SetPoint("TOPRIGHT", -1, -1)
+  band:SetHeight(31)
+  band:SetColorTexture(1, 1, 1, 0.035)
+  f.rows, f.actions = {}, {}
+
+  -- Üstte: arama ve etiket süzgeci
+  local search = CreateFrame("EditBox", "ClaudeChatStarSearch", f, "InputBoxTemplate")
+  search:SetPoint("TOPLEFT", 20, -42)
+  search:SetHeight(20)
+  search:SetAutoFocus(false)
+  search:SetFontObject(chatFont)
+  search:SetScript("OnTextChanged", function()
+    Feat.starredRefresh()
+  end)
+  search:SetScript("OnEscapePressed", function(self)
+    self:ClearFocus()
+  end)
+  search:SetScript("OnEnterPressed", function(self)
+    self:ClearFocus()
+  end)
+  Feat.flatInput(search)
+  f.search = search
+  local searchHint = f:CreateFontString(nil, "OVERLAY")
+  searchHint:SetFontObject(buttonFontHighlight)
+  searchHint:SetTextColor(0.45, 0.45, 0.45)
+  searchHint:SetPoint("LEFT", search, "LEFT", 2, 0)
+  searchHint:SetText(L"Ara: kelime, sohbet ya da etiket")
+  search:HookScript("OnTextChanged", function(self)
+    searchHint:SetShown((self:GetText() or "") == "")
+  end)
+  f.tagButton = makeButton(f, L"Etiket: hepsi", 130, function()
+    tagMenu(f)
+  end)
+  f.tagButton:SetPoint("TOPRIGHT", -14, -42)
+  f.count = f:CreateFontString(nil, "OVERLAY")
+  f.count:SetFontObject(buttonFontHighlight)
+  f.count:SetTextColor(0.55, 0.55, 0.55)
+  f.count:SetPoint("RIGHT", f.tagButton, "LEFT", -8, 0)
+  search:SetPoint("RIGHT", f.count, "LEFT", -12, 0)
+
+  -- Orta: liste; altında seçilenin tamamı
+  f.listScroll, f.list = scrollable(f)
+  f.listScroll:SetPoint("TOPLEFT", 14, -70)
+  f.listScroll:SetPoint("RIGHT", -14, 0)
+  local sep = f:CreateTexture(nil, "BORDER")
+  sep:SetHeight(1)
+  sep:SetColorTexture(0.85, 0.47, 0.34, 0.35)
+  sep:SetPoint("TOPLEFT", f.listScroll, "BOTTOMLEFT", 0, -4)
+  sep:SetPoint("RIGHT", -14, 0)
+  f.detailScroll, f.detailChild = scrollable(f)
+  f.detailScroll:SetPoint("TOPLEFT", sep, "BOTTOMLEFT", 0, -6)
+  f.detailScroll:SetPoint("BOTTOMRIGHT", -14, 36)
+  f.detail = f.detailChild:CreateFontString(nil, "OVERLAY")
+  f.detail:SetFontObject(chatFont)
+  f.detail:SetJustifyH("LEFT")
+  f.detail:SetJustifyV("TOP")
+  f.detail:SetPoint("TOPLEFT")
+  f.detail:SetTextColor(0.9, 0.9, 0.9)
+
+  -- Altta: seçilen için işler
+  local function selectedEntry()
+    local s = f.selected
+    local entry, session = findEntry(s and s.n or -1)
+    return s, entry, session
+  end
+  local go = makeButton(f, L"Sohbete git", 96, function()
+    local s, _, session = selectedEntry()
+    local target = session and session.id or s.sid
+    local exists = false
+    for _, x in ipairs(DB.sessions) do
+      if x.id == target then
+        exists = true
+      end
+    end
+    if exists then
+      frame:Show()
+      selectSession(target)
+    else
+      display("sys", L"Bu yıldızlının sohbeti silinmiş; cevap Yıldızlılar'da saklı.")
+    end
+  end)
+  go:SetPoint("BOTTOMLEFT", 14, 10)
+  local tag = makeButton(f, L"Etiketle", 74, function()
+    local s, entry, session = selectedEntry()
+    Feat.editTags(entry or { n = s.n, t = s.t }, session)
+  end)
+  tag:SetPoint("LEFT", go, "RIGHT", 6, 0)
+  local copy = makeButton(f, L"Kopyala", 70, function()
+    local s = f.selected
+    Feat.copy({ t = (s.q and (L"Soru: " .. s.q .. "\n\n") or "") .. L"Cevap: " .. tostring(s.t or "") })
+  end)
+  copy:SetPoint("LEFT", tag, "RIGHT", 6, 0)
+  local unstar = makeButton(f, L"Yıldızı kaldır", 104, function()
+    local i = Feat.starIndex(f.selected.n)
+    if i then
+      table.remove(DB.starred, i)
+    end
+    f.selected = nil
+    Feat.starredRefresh()
+  end)
+  unstar:SetPoint("LEFT", copy, "RIGHT", 6, 0)
+  f.actions = { go, tag, copy, unstar }
+
+  -- Liste üst yarı, ayrıntı alt yarı; pencereyle büyür.
+  local function layout()
+    local h = f:GetHeight() or 0
+    f.listScroll:SetHeight(math.max(ROW * 2, math.floor((h - 120) * 0.45)))
+    Feat.starredRefresh()
+  end
+  f:SetScript("OnSizeChanged", layout)
+
+  local grip = CreateFrame("Button", nil, f)
+  grip:SetSize(16, 16)
+  grip:SetPoint("BOTTOMRIGHT", -3, 3)
+  grip:SetNormalTexture("Interface\\ChatFrame\\UI-ChatIM-SizeGrabber-Up")
+  grip:SetHighlightTexture("Interface\\ChatFrame\\UI-ChatIM-SizeGrabber-Highlight")
+  grip:SetPushedTexture("Interface\\ChatFrame\\UI-ChatIM-SizeGrabber-Down")
+  grip:SetScript("OnMouseDown", function()
+    f:StartSizing("BOTTOMRIGHT")
+  end)
+  grip:SetScript("OnMouseUp", function()
+    f:StopMovingOrSizing()
+    f:SetUserPlaced(false)
+    local p, _, rel, x, y = f:GetPoint(1)
+    DB.starredPos = { p, rel, x, y }
+    DB.starredSize = { math.floor(f:GetWidth() + 0.5), math.floor(f:GetHeight() + 0.5) }
+  end)
+  f:SetScript("OnShow", function()
+    layout()
+    if Feat.starButton then
+      Feat.starButton:LockHighlight()
+    end
+  end)
+  f:SetScript("OnHide", function()
+    if Feat.starButton then
+      Feat.starButton:UnlockHighlight()
+    end
+  end)
+  return f
+end
+
+-- /ai kısa ve genel: başka bir addon da tanımlamışsa oyun ikisinden birini seçer,
+-- hangisi olduğu belli olmaz. Oyuna girişte bakılır, çakışma varsa bir kez söylenir.
+function Feat.slashConflict()
+  for name in pairs(SlashCmdList) do
+    if name ~= "CLAUDECHAT" then
+      for i = 1, 20 do
+        local cmd = _G["SLASH_" .. name .. i]
+        if type(cmd) ~= "string" then
+          break
+        end
+        if cmd:lower() == "/ai" then
+          return name
+        end
+      end
+    end
+  end
+end
+
+-- show: true her zaman açar; yoksa açıkken kapatır.
+function Feat.openStarred(show)
+  local f = Feat.starredFrame
+  if not f then
+    f = createStarredWindow()
+    Feat.starredFrame = f
+    f:Hide()
+  end
+  if f:IsShown() and not show then
+    f:Hide()
+  else
+    f:Show()
+    f:Raise()
+  end
+end
+
+end -- yıldızlılar bloğu
+
 
 ---------------------------------------------------------------------------
 -- Pencere
@@ -5246,7 +6002,7 @@ local function createTopBar()
   icon:SetTexCoord(0.08, 0.92, 0.08, 0.92)
   local title = frame:CreateFontString(nil, "OVERLAY", "GameFontNormal")
   title:SetPoint("LEFT", icon, "RIGHT", 6, 0)
-  title:SetText("Claude")
+  title:SetText(TITLE)
 
   local close = makeButton(frame, "x", 22, function()
     frame:Hide()
@@ -5262,12 +6018,18 @@ local function createTopBar()
   bar:SetPoint("CENTER", 0, -3)
   bar:SetColorTexture(1, 0.82, 0, 1)
 
-  settingsButton = makeButton(frame, "Ayarlar", 72, function()
+  -- Yardım: ayrı pencerede, sohbete yazılmaz.
+  Feat.helpButton = makeButton(frame, "?", 22, function()
+    Feat.openHelp()
+  end)
+  Feat.helpButton:SetPoint("RIGHT", mini, "LEFT", -3, 0)
+
+  settingsButton = makeButton(frame, L"Ayarlar", 72, function()
     Feat.openSettings()
   end)
-  settingsButton:SetPoint("RIGHT", mini, "LEFT", -6, 0)
+  settingsButton:SetPoint("RIGHT", Feat.helpButton, "LEFT", -6, 0)
 
-  chatsButton = makeButton(frame, "Sohbetler", 82, function()
+  chatsButton = makeButton(frame, L"Sohbetler", 82, function()
     Feat.toggleSidebar()
   end)
   chatsButton:SetPoint("RIGHT", settingsButton, "LEFT", -4, 0)
@@ -5291,15 +6053,20 @@ local function createSidebar()
     side:SetBackdropBorderColor(0.45, 0.45, 0.45, 0.8)
   end
 
-  local newButton = makeButton(side, "+ Yeni sohbet", SIDEBAR_W - 16, function()
+  local newButton = makeButton(side, L"+ Yeni sohbet", SIDEBAR_W - 16, function()
     openNewSession()
     input:SetFocus()
   end)
   newButton:SetPoint("TOP", 0, -8)
+  -- Yıldızlanan cevaplar: aranır, etikete göre süzülür.
+  Feat.starButton = makeButton(side, L"Yıldızlılar", SIDEBAR_W - 16, function()
+    Feat.openStarred()
+  end)
+  Feat.starButton:SetPoint("TOP", newButton, "BOTTOM", 0, -4)
 
   -- Şablonsuz kaydırma: fare tekeriyle. (Hazır kaydırma şablonları sürümler arasında değişiyor.)
   local scroll = CreateFrame("ScrollFrame", nil, side)
-  scroll:SetPoint("TOPLEFT", 6, -34)
+  scroll:SetPoint("TOPLEFT", 6, -58)
   scroll:SetPoint("BOTTOMRIGHT", -6, 8)
   list = CreateFrame("Frame", nil, scroll)
   list:SetSize(SIDEBAR_W - 12, 10)
@@ -5389,11 +6156,11 @@ local function createBottomBars()
   toolbar:SetHeight(20)
   toolbar:SetPoint("BOTTOMLEFT", status, "TOPLEFT", -4, 4)
   toolbar:SetPoint("BOTTOMRIGHT", status, "TOPRIGHT", 4, 4)
-  questButton = makeButton(toolbar, "Ekle", 92, questMenu) -- çanta ya da görev
+  questButton = makeButton(toolbar, L"Ekle", 92, questMenu) -- çanta ya da görev
   questButton:SetPoint("LEFT", 0, 0)
-  quickButton = makeButton(toolbar, "Hazır sorular", 108, quickMenu)
+  quickButton = makeButton(toolbar, L"Hazır sorular", 108, quickMenu)
   quickButton:SetPoint("LEFT", questButton, "RIGHT", 4, 0)
-  Shot.button = makeButton(toolbar, "Ekran ekle", 100, function(_, mouse)
+  Shot.button = makeButton(toolbar, L"Ekran ekle", 100, function(_, mouse)
     if mouse == "RightButton" then
       Shot.clear()
     else
@@ -5402,14 +6169,14 @@ local function createBottomBars()
   end)
   Shot.button:RegisterForClicks("LeftButtonUp", "RightButtonUp")
   Shot.button:SetPoint("LEFT", quickButton, "RIGHT", 4, 0)
-  local stopButton = makeButton(toolbar, "Sesi durdur", 92, stopSpeech)
+  local stopButton = makeButton(toolbar, L"Sesi durdur", 92, stopSpeech)
   stopButton:SetPoint("RIGHT", 0, 0)
   -- Durum satırının sağında: bu sohbette bekleyen soru varken "Vazgeç"
-  Side.cancelButton = makeButton(main, "Vazgeç", 70, Side.cancel)
+  Side.cancelButton = makeButton(main, L"Vazgeç", 70, Side.cancel)
   Side.cancelButton:SetPoint("RIGHT", status, "RIGHT", 0, 0)
   Side.cancelButton:Hide()
   -- Dar pencerede düğmeler üst üste binmesin: önce Sesi durdur, sonra Ekran ekle, en son
-  -- Hazır sorular gizlenir (tuş atamaları ve /claude dur, /claude ekran kalır).
+  -- Hazır sorular gizlenir (tuş atamaları ve /ai dur, /ai ekran kalır).
   toolbar:SetScript("OnSizeChanged", function(self, width)
     width = width or self:GetWidth()
     stopButton:SetShown(width >= 410)
@@ -5439,7 +6206,7 @@ local function createBottomBars()
   offerBar:EnableMouse(true)
   offerBar:SetScript("OnEnter", function()
     if offers[1] then
-      setStatus("Sorulacak: " .. offers[1].question, 1, 0.82, 0)
+      setStatus(L"Sorulacak: " .. offers[1].question, 1, 0.82, 0)
     end
   end)
   offerBar:SetScript("OnLeave", function()
@@ -5492,7 +6259,7 @@ local function createChatArea()
     Feat.follow(Feat.atBottom())
   end)
   -- Yukarı kaydırılmışken: tek tıkla en alta in (yeni satır geldiyse "Yeni mesaj").
-  Feat.downButton = makeButton(messages, "En alta in", 84, function() -- ayarlar açılınca mesajlarla gizlenir
+  Feat.downButton = makeButton(messages, L"En alta in", 84, function() -- ayarlar açılınca mesajlarla gizlenir
     Feat.stick()
   end)
   Feat.downButton:SetPoint("BOTTOMRIGHT", messages, "BOTTOMRIGHT", -4, 4)
@@ -5589,7 +6356,7 @@ function ClaudeChat_Shot()
 end
 
 -- Tuş atamaları ekranındaki adlar (oyunun varsayılan fontunda ğ, ş, ı yok).
-BINDING_HEADER_CLAUDECHAT = "Claude Sohbet"
+BINDING_HEADER_CLAUDECHAT = TITLE
 BINDING_NAME_CLAUDECHAT_TOGGLE = "Pencereyi aç / kapat"
 BINDING_NAME_CLAUDECHAT_FOCUS = "Aç ve soru yaz"
 BINDING_NAME_CLAUDECHAT_STOP = "Sesi durdur"
@@ -5690,11 +6457,11 @@ local function createMinimapButton()
   end)
   b:SetScript("OnEnter", function(self)
     hint.text:SetText(
-      "|cffffb88cClaude Sohbet|r\n"
-        .. "Sol tık: pencereyi aç / kapat\n"
-        .. "Sağ tık: aç ve yazmaya başla\n"
-        .. "Sürükle: simgeyi taşı\n"
-        .. (offers[1] and ("|cffffd100Öneri: " .. offers[1].text .. "|r\n") or "")
+      "|cffffb88c" .. TITLE .. "|r\n"
+        .. L"Sol tık: pencereyi aç / kapat\n"
+        .. L"Sağ tık: aç ve yazmaya başla\n"
+        .. L"Sürükle: simgeyi taşı\n"
+        .. (offers[1] and (L"|cffffd100Öneri: " .. offers[1].text .. "|r\n") or "")
         .. "|cffaaaaaa" .. (status:GetText() or "") .. "|r"
     )
     hint:SetSize(250, hint.text:GetStringHeight() + 20)
@@ -5715,25 +6482,30 @@ end
 
 local function printStatus()
   local p = function(msg)
-    print("|cffd97757Claude Sohbet:|r " .. msg)
+    print("|cffd97757" .. TITLE .. ":|r " .. msg)
   end
-  p("sürüm " .. VERSION .. ", uygulama: " .. K:AppState())
-  local voice = K:FindVoice() and "kurulu" or "kurulu değil (Ctrl+C yedeği kullanılır)"
+  p(L"sürüm " .. VERSION .. L", uygulama: " .. K:AppState())
+  local voice = K:FindVoice() and L"kurulu" or L"kurulu değil (Ctrl+C yedeği kullanılır)"
   if K.voiceBroken then
-    voice = voice .. ", ama bu oturumda soru ulaştırmadı (Ctrl+C kullanılıyor; /reload sıfırlar)"
+    voice = voice .. L", ama bu oturumda soru ulaştırmadı (Ctrl+C kullanılıyor; /reload sıfırlar)"
   end
-  p("görünmez ses: " .. voice)
-  p("oyun sesi: " .. (K.soundOK and "açık" or "kapalı") .. ", sıradaki zil: " .. tostring(DB.nextSig) .. "/" .. K.SIGNALS)
-  p("kullanılan posta kutusu: " .. tostring(K.usedSlots or 0) .. "/" .. K.SLOTS)
+  p(L"görünmez ses: " .. voice)
+  p(L"oyun sesi: " .. (K.soundOK and L"açık" or L"kapalı") .. L", sıradaki zil: " .. tostring(DB.nextSig) .. "/" .. K.SIGNALS)
+  p(L"kullanılan posta kutusu: " .. tostring(K.usedSlots or 0) .. "/" .. K.SLOTS)
   local count = 0
   for _ in pairs(DB.pending) do
     count = count + 1
   end
-  p("cevap bekleyen soru: " .. count)
+  p(L"cevap bekleyen soru: " .. count)
 end
 
-SLASH_CLAUDECHAT1 = "/claude"
-SLASH_CLAUDECHAT2 = "/sor"
+-- /ai sağlayıcıdan bağımsız ana komut; /claude eski alışkanlık için, /sor doğrudan soru için.
+-- Alt komutların Türkçesi ve İngilizcesi ikisi de çalışır (arayüz dili ne olursa olsun).
+SLASH_CLAUDECHAT1 = "/ai"
+SLASH_CLAUDECHAT2 = "/claude"
+SLASH_CLAUDECHAT3 = "/sor"
+SLASH_CLAUDECHAT4 = "/aisohbet" -- /ai başka bir addon'la çakışırsa yedek
+SLASH_CLAUDECHAT5 = "/aichat" -- aynı yedek, İngilizce
 SlashCmdList.CLAUDECHAT = function(msg)
   msg = strtrim(msg or "")
   local lower = msg:lower()
@@ -5742,25 +6514,28 @@ SlashCmdList.CLAUDECHAT = function(msg)
     return
   end
   if lower == "yardim" or lower == "yardım" or lower == "help" then
-    frame:Show()
-    showChat()
-    showHelp()
+    Feat.openHelp(true)
     return
   end
   if lower == "durum" or lower == "status" then
     printStatus()
     return
   end
+  if lower == "yildiz" or lower == "yıldız" or lower == "yildizlilar" or lower == "yıldızlılar" or lower == "yildizli"
+    or lower == "star" or lower == "stars" or lower == "starred" then
+    Feat.openStarred(true)
+    return
+  end
   if lower == "ayarlar" or lower == "settings" then
     Feat.openSettings(true)
     return
   end
-  if lower == "yeni" then
+  if lower == "yeni" or lower == "new" then
     frame:Show()
     openNewSession()
     return
   end
-  if lower == "temizle" then
+  if lower == "temizle" or lower == "clear" then
     local session = currentSession()
     wipe(session.history)
     session.updated = time()
@@ -5770,11 +6545,11 @@ SlashCmdList.CLAUDECHAT = function(msg)
     renderSession()
     return
   end
-  if lower == "sus" or lower == "dur" then
+  if lower == "sus" or lower == "dur" or lower == "stop" then
     stopSpeech()
     return
   end
-  if lower == "ekran" then
+  if lower == "ekran" or lower == "screen" or lower == "screenshot" then
     Shot.start()
     return
   end
@@ -5784,34 +6559,36 @@ SlashCmdList.CLAUDECHAT = function(msg)
   end
   local word, rest = msg:match("^%s*(%S+)%s*(.-)%s*$")
   word = (word or ""):lower()
-  if word == "rehber" then
+  if word == "rehber" or word == "guide" then
     frame:Show()
     showChat()
     Guide.command(rest or "")
     return
   end
-  if word == "hatirlat" or word == "hatırlat" then
+  if word == "hatirlat" or word == "hatırlat" or (word == "remind" and (rest == "" or rest == "delete" or rest == "clear")) then
     Remind.command(rest or "")
     return
   end
-  if word == "cevir" or word == "çevir" then
+  if word == "cevir" or word == "çevir" or word == "translate" then
     Tr.toEnglish(rest or "")
     return
   end
-  if (word == "cubuk" or word == "çubuk") and (rest or ""):lower():find("^geri") then
-    Feat.undoBar() -- /claude cubuk geri: son yetenek dizilimini geri al
+  if (word == "cubuk" or word == "çubuk" or word == "bar") and ((rest or ""):lower():find("^geri") or (rest or ""):lower():find("^undo")) then
+    Feat.undoBar() -- /ai cubuk geri: son yetenek dizilimini geri al
     return
   end
-  if word == "zindan" or word == "kart" then
-    -- /claude zindan: bulunduğun zindan; /claude zindan <ad>; sona "yenile" eklenirse yeniden sorar
+  if word == "zindan" or word == "kart" or word == "dungeon" then
+    -- /ai zindan: bulunduğun zindan; /ai zindan <ad>; sona "yenile" eklenirse yeniden sorar
     local name, again = (rest or ""), false
     if name:lower():find("%s*yenile$") then
       name, again = name:gsub("%s*[Yy]enile$", ""), true
+    elseif name:lower():find("%s*refresh$") then
+      name, again = name:gsub("%s*[Rr]efresh$", ""), true
     end
     Feat.card(name, again)
     return
   end
-  if lower == "vazgec" or lower == "vazgeç" or lower == "iptal" then
+  if lower == "vazgec" or lower == "vazgeç" or lower == "iptal" or lower == "cancel" then
     Side.cancel()
     return
   end
@@ -5819,7 +6596,7 @@ SlashCmdList.CLAUDECHAT = function(msg)
     Side.openOnPC()
     return
   end
-  if lower == "oku" then
+  if lower == "oku" or lower == "read" then
     local history = currentSession().history
     for i = #history, 1, -1 do
       if history[i].k == "claude" then
@@ -5827,13 +6604,13 @@ SlashCmdList.CLAUDECHAT = function(msg)
         return
       end
     end
-    print("Claude Sohbet: bu sohbette okunacak cevap yok.")
+    print(TITLE .. L": bu sohbette okunacak cevap yok.")
     return
   end
-  if lower == "buton" or lower == "simge" then
+  if lower == "buton" or lower == "simge" or lower == "button" or lower == "icon" then
     DB.hideButton = not DB.hideButton
     placeMinimapButton()
-    print("Claude Sohbet: minimap simgesi " .. (DB.hideButton and "gizlendi (/claude buton ile geri gelir)." or "gösteriliyor."))
+    print(TITLE .. L": minimap simgesi " .. (DB.hideButton and L"gizlendi (/ai buton ile geri gelir)." or L"gösteriliyor."))
     return
   end
   -- Sohbet kutusu kapandıktan sonra odağı kendi kutumuza almak için bir kare bekle.
@@ -5842,9 +6619,39 @@ SlashCmdList.CLAUDECHAT = function(msg)
   end)
 end
 
+-- Dosya düzeyinde kurulan yazılar: dil belli olunca (ADDON_LOADED) bir kez çevrilir.
+function Feat.localize()
+  if Feat.lang() == "tr" then
+    return
+  end
+  TITLE = L(TITLE)
+  TEXT_READY, TEXT_SENT, TEXT_COPY = L(TEXT_READY), L(TEXT_SENT), L(TEXT_COPY)
+  for _, v in pairs(APP_TEXT) do
+    v[1] = L(v[1])
+  end
+  for k, v in pairs(PREFIX) do
+    PREFIX[k] = L(v)
+  end
+  for _, q in ipairs(QUICK_QUESTIONS) do
+    q[1], q[2] = L(q[1]), L(q[2])
+  end
+  for _, t in ipairs({ Tr.MODE_TEXT, Remind.WHEN, CHANNEL_NAMES }) do
+    for k, v in pairs(t) do
+      t[k] = L(v)
+    end
+  end
+  BINDING_HEADER_CLAUDECHAT = TITLE
+  BINDING_NAME_CLAUDECHAT_TOGGLE = L(BINDING_NAME_CLAUDECHAT_TOGGLE)
+  BINDING_NAME_CLAUDECHAT_FOCUS = L(BINDING_NAME_CLAUDECHAT_FOCUS)
+  BINDING_NAME_CLAUDECHAT_STOP = L(BINDING_NAME_CLAUDECHAT_STOP)
+  BINDING_NAME_CLAUDECHAT_SHOT = L(BINDING_NAME_CLAUDECHAT_SHOT)
+end
+
 local function loadDB()
   ClaudeChatDB = ClaudeChatDB or {}
   DB = ClaudeChatDB
+  Feat.resetLang() -- dil seçimi DB'de; oyun açılırken otomatiğe bakılmış olabilir
+  Feat.localize()
   DB.fontSize = DB.fontSize or 13
   DB.pending = DB.pending or {}
   DB.sessions = DB.sessions or {}
@@ -5907,6 +6714,7 @@ loader:SetScript("OnEvent", function(self, event, name)
     end
     self:UnregisterEvent("ADDON_LOADED")
     loadDB()
+    K.lang = Feat.lang -- uygulamaya giden komutlarda dil (sesli okuma)
     setupFont()
     createUI()
     createMinimapButton()
@@ -5941,6 +6749,10 @@ loader:SetScript("OnEvent", function(self, event, name)
   safe(Death.start)
   safe(Guide.refresh)
   safe(Feat.start) -- banka/karakter kaydı, kaldığın yer
+  local other = safe(Feat.slashConflict)
+  if other then
+    print("|cffd97757" .. TITLE .. L":|r /ai komutunu başka bir addon da kullanıyor (" .. other .. L"). Bu addon için /aisohbet ya da /claude yaz.")
+  end
   C_Timer.NewTicker(2, function()
     if frame:IsShown() or DB.minimized then
       K:CheckApp(updateAppLabel)
