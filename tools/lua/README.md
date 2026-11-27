@@ -17,6 +17,7 @@ They need Python 3 and a Lua 5.1 DLL. By default they use the one that ships wit
 | `bartest.py ClaudeChat.lua` | Action bar placement: spells found by name (case and "(Rank N)" ignored), the answer's own macro created and placed, bag items, unknown spells skipped, undo (macros found by name after their numbers shift), combat refusal, stance/form bars and page math, Classic spellbook with ranks. |
 | `loctest.py ClaudeChat.lua Locale_en.lua` | English interface: every translation key (`L"..."` and the file-level tables, slot and quality names) has an English text in `Locale_en.lua`, no unused keys, `%s`/`%d` and color codes match (a literal `%%` may move), no Turkish letters left in English. `--eksik` prints the missing keys as Lua lines to paste. |
 | `uitest.py ClaudeChat.lua` | Loads the whole addon against a mocked WoW UI (ADDON_LOADED, PLAYER_LOGIN) and drives the window: settings window (one/two columns, every row clicked), help window (not written to the chat), starring and tagging answers and the Starred window (search, tags), the `/ai` command, minimize strip, close-to-strip, an answer arriving while minimized, the chat list in a narrow window. |
+| `whisperstest.py Whispers.lua` | The separate Whispers (PM) addon: Turkish keys in `Locale_tr.lua` complete, then the whole addon against a mocked WoW UI and chat frame (Turkish and English runs): windows, WhatsApp style bubbles (left/right, colors, width, day pill), tabs, blinking, toast, sending, combat, /w, history, notices, GM and secret messages, Battle.net, /pm, AI Chat translation, /reload restore, every settings row. |
 
 Run them all after every Lua change:
 
@@ -30,4 +31,6 @@ python tools\lua\uitest.py ClaudeChat\ClaudeChat.lua
 python tools\lua\uitest.py ClaudeChat\ClaudeChat.lua --en
 python tools\lua\loctest.py ClaudeChat\ClaudeChat.lua ClaudeChat\Locale_en.lua
 python tools\lua\bartest.py ClaudeChat\ClaudeChat.lua
+foreach ($t in "luacompile","lualocals","luaupval","luacheck_lite","luaorder") { python tools\lua\$t.py Whispers\Whispers.lua }
+python tools\lua\whisperstest.py Whispers\Whispers.lua
 ```

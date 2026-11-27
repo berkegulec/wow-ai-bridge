@@ -17,6 +17,7 @@ Oyunun içindeki bir pencereden Claude'a soru sorarsın ("Hogger nerede?", "bu g
 |---|---|
 | `ClaudeChat/` | Oyun içi addon: sohbet penceresi, sohbetler, minimap simgesi, taşıma katmanı (`Kopru.lua`). |
 | `uygulama/` | Windows uygulaması (C#, .NET 10, WinForms): durum, Claude ayarları, kurulum düğmeleri, etkinlik kaydı, tepsi simgesi. |
+| `Whispers/` | Ayrı PM addon'u (oyunda **Fısıltılar**): Knight Online gibi fısıltı pencereleri ve sekmeler. Tek başına çalışır. |
 | `ses/` | Görünmez "ClaudeChat" konuşma sesi (SAPI motoru, .NET Framework 4 ile derlenir). |
 
 ## Nasıl çalışır
@@ -70,6 +71,20 @@ Oyuna tuş gönderilmez, oyunun belleği okunmaz, ekran okunmaz. Blizzard'ın bu
 - `/ai test`: oyunun içinden sınama: görünmez ses, zil, uygulama, posta kutuları, bağlam, görev defteri, çanta, banka, ekran görüntüsü, harita işareti, makro, sohbet filtresi, dövüş kaydı. Sonuç pencereye yazılır ve uygulamaya gider (uygulamanın günlüğü, `%APPDATA%\ClaudeChat\oyun-sinama.txt`); pencerede ve oyunun sohbet penceresinde birer sınama bağlantısı çıkar, tıklanınca onlar da rapora eklenir.
 - `/ai durum`: tanı bilgisi.
 - **Posta kutuları:** oyun her cevabı bir posta kutusu addon'u yükleyerek okur ve her kutu oturumda bir kez kullanılır: bir oturumda 300 cevap (çeviri ve zindan kartı dahil). 10 kutu kalınca pencerede ve oyunun sohbet penceresinde uyarı ve **Yeniden yükle** bağlantısı çıkar; bitince de çıkar. Yeniden yüklemek (`/reload`) hepsini sıfırlar, bekleyen cevaplar kaybolmaz. Kaç kutu kullanıldığını `/ai durum` gösterir. Zil çalışırken emniyet için açılan kutular seyrek (3. ve 7. dakika) ve uygulama web'de ararken hiç açılmaz; oyun sesi kapalıysa zil duyulmaz, bir soru birkaç kutu harcayabilir. Kutu sayısı değiştiyse (0.6'da 150'den 300'e) oyunu bir kez tamamen kapatıp açmak gerekir.
+
+## Fısıltılar (ayrı addon)
+
+`Whispers/` klasöründeki küçük addon (oyunda **Fısıltılar**, İngilizcede **Whispers**) Knight Online'daki gibi özel mesaj pencereleri verir. Yapay zekâyla ilgisi yok; AI Sohbet'e de uygulamaya da gerek duymaz.
+
+- **Kişi başına pencere.** Biri fısıldayınca o kişinin küçük penceresi açılır (savaştayken yalnız sekmesi çıkar, klavye elinden alınmaz). Alttaki kutuya yazıp Enter'a basınca ona fısıltı gider. Normal sohbete `/w isim ...` yazınca da pencere açılır. Battle.net fısıltıları da aynı yoldan geçer.
+- **WhatsApp gibi baloncuklar.** Karşının mesajları solda koyu gri, seninkiler sağda turuncu-kahve baloncukta, her birinin saati içinde; gün değişince ortada Bugün / Dün / tarih, AFK ve çevrimdışı bildirimleri ortada. Uzun mesaj genişliğin dörtte üçünde alt satıra geçer; az mesaj varken pencerenin altında durur.
+- **Sekmeler.** Küçült düğmesi pencereyi sohbet kutusunun üstündeki şeritte bir sekmeye çevirir (sekmeyi sürükleyince şerit taşınır). Yeni mesaj gelince sekme yanıp söner ve okunmamış sayısını gösterir, fısıltı sesi çalar, ekranın üstünde kısa bir bildirim çıkar. Sekmeye tık açar, sağ tık kapatır.
+- **Geçmiş ve yerler.** Kişi başına son 100 satır, pencerelerin yeri ve boyu, şerit ve hangi pencerenin açık ya da küçük olduğu karakter başına saklanır (`WhispersCharDB`), `/reload` ve yeniden girişten sonra geri gelir. Pencereyi kapatınca geçmiş kalır (ayardan kapatılabilir).
+- **Normal sohbet.** Fısıltılar varsayılan olarak sol alttaki sohbet kutusunda görünmez (GM fısıltıları kalır; R tuşu yine son yazana cevap verir). AFK/meşgul cevapları ve "oyuncu bulunamadı" o kişinin penceresine yazılır.
+- **İsteğe bağlı çeviri.** AI Sohbet yüklüyse gelen satırların yanında [Çevir] çıkar; çeviriyi AI Sohbet yapar, cevap pencereye de yazılır.
+- **Komutlar.** `/pm <isim> [mesaj]` pencere açar (mesaj yazarsan gönderir), `/fisilti` (ya da `/whispers`, `/pm`) ayarları açar: gelen fısıltı (pencere açılsın, savaşta sekme / hep açılsın / yalnız sekme), /w ile pencere, sohbette gizle, yanıp sönme, ses, bildirim, geçmiş kalsın, [Çevir], yazı boyutu, dil.
+
+Kurulum: `Whispers` klasörünü `_forever_\Interface\AddOns` içine kopyala, oyunu tamamen kapatıp aç (yeni addon'u oyun yalnız açılışta görür). AI Sohbet gibi iki dilli: kodda yazının anahtarı İngilizcesi, Türkçesi `Whispers/Locale_tr.lua`'da. Sınama: `python tools\lua\whisperstest.py Whispers\Whispers.lua`.
 
 ## Uygulama penceresi (WoW AI Bridge)
 
