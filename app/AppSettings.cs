@@ -17,6 +17,8 @@ class AppSettings
     public string SpeechVoice { get; set; } = ""; // ses belirteci kimliği; "" = otomatik (metnin diline göre)
     public int SpeechRate { get; set; } = 0; // -10 (yavaş) .. 10 (hızlı)
     public string Language { get; set; } = "auto"; // arayüz dili: auto | tr | en (cevap dili oyundan gelir)
+    // Hafızası açık sohbetin oturumu bu bağlama (token) ulaşınca arka planda özetlenir (/compact); 0 = kapalı.
+    public int CompactAt { get; set; } = 150000;
 
     static readonly JsonSerializerOptions Json = new() { WriteIndented = true };
 
@@ -55,6 +57,15 @@ class AppSettings
         ("kisa", Locale.T("Kısa (2-3 satır)", "Short (2-3 lines)")),
         ("normal", Locale.T("Normal (3-6 satır)", "Normal (3-6 lines)")),
         ("detayli", Locale.T("Detaylı (gerekirse 10-15 satır)", "Detailed (up to 10-15 lines)")),
+    };
+
+    // Bir soru oturuma ~4-5 bin token ekler (soru, oyun bağlamı, cevap); soru sayıları ona göre.
+    public static (int Key, string Label)[] CompactLevels => new[]
+    {
+        (75000, Locale.T("75 bin token'da özetle (~15 soru, az kullanım)", "At 75k tokens (~15 questions, light use)")),
+        (150000, Locale.T("150 bin token'da özetle (~30 soru, önerilen)", "At 150k tokens (~30 questions, recommended)")),
+        (300000, Locale.T("300 bin token'da özetle (~60 soru, uzun hafıza)", "At 300k tokens (~60 questions, long memory)")),
+        (0, Locale.T("Özetleme (sorular gittikçe yavaşlar)", "Never (questions get slower over time)")),
     };
 
     // Oyunun ayarlarında görünen model adı (posta kutusundaki app.model).

@@ -9,7 +9,12 @@ namespace WowAiBridge;
 // Claude aboneliğiyle çalışır; API anahtarı gerekmez.
 class ClaudeClient
 {
-    public record Answer(bool Ok, string Text, string Model, double Seconds, string SessionId = null);
+    // Context: oturumlu çağrıda son model çağrısının gördüğü bağlam (token; sistem istemi + konuşma + cevap),
+    // Window: modelin bağlam penceresi. Oturumsuz çağrıda ikisi de 0.
+    public record Answer(bool Ok, string Text, string Model, double Seconds, string SessionId = null, int Context = 0, int Window = 0);
+
+    // /compact sonucu: özetten önceki ve sonraki bağlam (token).
+    public record Compaction(int Before, int After, double Seconds, string SessionId);
 
     // --resume ile istenen oturum Claude Code'un klasöründe yok (silinmiş ya da süresi dolmuş).
     public class SessionMissingException : Exception
@@ -279,8 +284,165 @@ class ClaudeClient
             if (root.TryGetProperty("modelUsage", out var mu) && mu.ValueKind == JsonValueKind.Object)
                 model = mu.EnumerateObject().Select(p => p.Name).FirstOrDefault();
             string session = root.TryGetProperty("session_id", out var si) && si.ValueKind == JsonValueKind.String ? si.GetString() : null;
-            return new Answer(true, result ?? "", PrettyModel(model), seconds, session);
+            var (context, window) = sessionId != null ? ContextOf(root, r.Out) : (0, 0);
+            return new Answer(true, result ?? "", PrettyModel(model), seconds, session, context, window);
         }
+    }
+
+    // Oturumu Claude Code'un /compact komutuyla özetler: eski konuşmanın yerine kısa bir özet geçer,
+    // oturum kimliği aynı kalır, sonraki sorular --resume ile özetin üstünden devam eder.
+    // Ask'taki bayraklarla aynı, yalnız --disable-slash-commands yok (komut çalışsın) ve soru yerine "/compact".
+    // Sistem istemi de aynı ki "önce" boyu sorulardaki bağlamla aynı ölçülsün.
+    public static async Task<Compaction> Compact(AppSettings cfg, string systemPrompt, string sessionId, CancellationToken cancel = default)
+    {
+        string bin = Find(cfg.ClaudePath) ?? throw new InvalidOperationException(Locale.T("Claude Code bulunamadı.", "Claude Code was not found."));
+        Directory.CreateDirectory(Paths.SandboxDir);
+        string systemFile = Path.Combine(Paths.SandboxDir, $"system-{Environment.ProcessId}-{DateTime.UtcNow.Ticks}.txt");
+        File.WriteAllText(systemFile, systemPrompt, new UTF8Encoding(false));
+        var args = new List<string>
+        {
+            "-p", "/compact", "--output-format", "stream-json", "--verbose", "--system-prompt-file", systemFile,
+            "--resume", sessionId, "--tools", "", "--strict-mcp-config", "--setting-sources", "",
+        };
+        if (!string.IsNullOrEmpty(cfg.Model)) args.AddRange(new[] { "--model", cfg.Model });
+        var sw = Stopwatch.StartNew();
+        (int Code, string Out, string Err) r;
+        try
+        {
+            r = await Run(bin, args, "", Math.Max(cfg.TimeoutSeconds, 300), cancel: cancel);
+        }
+        finally
+        {
+            try { File.Delete(systemFile); } catch { }
+        }
+        if (Regex.IsMatch(r.Err + " " + r.Out, @"No conversation found", RegexOptions.IgnoreCase))
+            throw new SessionMissingException("Claude oturumu bulunamadı: " + sessionId);
+
+        int before = 0, after = -1;
+        string session = sessionId, failed = null;
+        foreach (var line in r.Out.Split('\n'))
+        {
+            string l = line.Trim();
+            if (!l.StartsWith('{') || !l.Contains("compact")) continue;
+            try
+            {
+                using var d = JsonDocument.Parse(l);
+                var o = d.RootElement;
+                string subtype = o.TryGetProperty("subtype", out var st) && st.ValueKind == JsonValueKind.String ? st.GetString() : null;
+                if (subtype == "compact_boundary" && o.TryGetProperty("compact_metadata", out var meta) && meta.ValueKind == JsonValueKind.Object)
+                {
+                    if (meta.TryGetProperty("pre_tokens", out var pre) && pre.TryGetInt32(out int b)) before = b;
+                    after = meta.TryGetProperty("post_tokens", out var post) && post.TryGetInt32(out int a) ? a : 0;
+                    if (o.TryGetProperty("session_id", out var si) && si.ValueKind == JsonValueKind.String) session = si.GetString();
+                }
+                else if (o.TryGetProperty("compact_result", out var cr) && cr.ValueKind == JsonValueKind.String && cr.GetString() != "success")
+                    failed = cr.GetString();
+            }
+            catch { }
+        }
+        if (after < 0)
+        {
+            string detail = failed;
+            try
+            {
+                using var doc = JsonDocument.Parse(ResultLine(r.Out));
+                if (doc.RootElement.TryGetProperty("result", out var res) && res.ValueKind == JsonValueKind.String && res.GetString().Length > 0)
+                    detail = res.GetString();
+            }
+            catch { detail ??= (r.Err + " " + r.Out).Trim(); }
+            detail ??= Locale.T($"kod {r.Code}", $"code {r.Code}");
+            if (detail.Length > 300) detail = detail[..300];
+            throw new InvalidOperationException(Locale.T("özet çıkmadı: ", "no summary came out: ") + detail);
+        }
+        return new Compaction(before, after, sw.Elapsed.TotalSeconds, session);
+    }
+
+    // Son model çağrısının bağlamı: result satırındaki usage.iterations her çağrıyı ayrı verir (web aramasında
+    // birden çok), toplam usage hepsini topladığı için sonuncusu alınır; yoksa son assistant satırının usage'ı.
+    // Pencere: modelUsage.<model>.contextWindow.
+    static (int Context, int Window) ContextOf(JsonElement root, string output)
+    {
+        int window = 0;
+        if (root.TryGetProperty("modelUsage", out var mu) && mu.ValueKind == JsonValueKind.Object)
+            foreach (var m in mu.EnumerateObject())
+                if (m.Value.ValueKind == JsonValueKind.Object && m.Value.TryGetProperty("contextWindow", out var cw) && cw.TryGetInt32(out int w))
+                    window = Math.Max(window, w);
+        int context = 0;
+        if (root.TryGetProperty("usage", out var u) && u.ValueKind == JsonValueKind.Object
+            && u.TryGetProperty("iterations", out var it) && it.ValueKind == JsonValueKind.Array && it.GetArrayLength() > 0)
+            context = Tokens(it[it.GetArrayLength() - 1]);
+        if (context == 0)
+            foreach (var line in (output ?? "").Split('\n').Reverse())
+            {
+                string l = line.Trim();
+                if (!l.StartsWith("{\"type\":\"assistant\"", StringComparison.Ordinal)) continue;
+                try
+                {
+                    using var d = JsonDocument.Parse(l);
+                    if (d.RootElement.TryGetProperty("message", out var msg) && msg.TryGetProperty("usage", out var mu2) && mu2.ValueKind == JsonValueKind.Object)
+                        context = Tokens(mu2);
+                }
+                catch { }
+                if (context > 0) break;
+            }
+        return (context, window);
+    }
+
+    // Claude Code'un kendi oturum dosyasından son bağlam: uygulama bağlamı ölçmeden önce açılmış oturumlar için.
+    // Dosya hangi proje klasöründeyse orada bulunur (--resume de öyle bulur); yalnız sonu okunur.
+    // Son olay bir özetse özetin boyu döner.
+    public static int StoredContext(string sessionId)
+    {
+        if (!Guid.TryParse(sessionId, out _)) return 0;
+        try
+        {
+            string projects = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".claude", "projects");
+            string file = Directory.Exists(projects)
+                ? Directory.EnumerateDirectories(projects).Select(d => Path.Combine(d, sessionId + ".jsonl")).FirstOrDefault(File.Exists)
+                : null;
+            if (file == null) return 0;
+            string tail;
+            using (var f = new FileStream(file, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete))
+            {
+                long start = Math.Max(0, f.Length - 1024 * 1024);
+                f.Seek(start, SeekOrigin.Begin);
+                using var reader = new StreamReader(f, Encoding.UTF8);
+                tail = reader.ReadToEnd();
+            }
+            foreach (var line in tail.Split('\n').Reverse())
+            {
+                string l = line.Trim();
+                if (!l.StartsWith('{')) continue;
+                bool assistant = l.Contains("\"assistant\"") && l.Contains("\"usage\"");
+                bool boundary = l.Contains("compact_boundary");
+                if (!assistant && !boundary) continue;
+                try
+                {
+                    using var d = JsonDocument.Parse(l);
+                    var o = d.RootElement;
+                    if (boundary && o.TryGetProperty("compactMetadata", out var meta) && meta.TryGetProperty("postTokens", out var post) && post.TryGetInt32(out int p))
+                        return p;
+                    if (o.TryGetProperty("type", out var t) && t.ValueKind == JsonValueKind.String && t.GetString() == "assistant"
+                        && o.TryGetProperty("message", out var msg) && msg.ValueKind == JsonValueKind.Object && msg.TryGetProperty("usage", out var u))
+                    {
+                        int n = Tokens(u);
+                        if (n > 0) return n;
+                    }
+                }
+                catch { /* yarım satır (okumanın başı) */ }
+            }
+        }
+        catch { }
+        return 0;
+    }
+
+    static int Tokens(JsonElement usage)
+    {
+        if (usage.ValueKind != JsonValueKind.Object) return 0;
+        long n = 0;
+        foreach (var name in new[] { "input_tokens", "cache_read_input_tokens", "cache_creation_input_tokens", "output_tokens" })
+            if (usage.TryGetProperty(name, out var v) && v.TryGetInt64(out long x)) n += x;
+        return (int)Math.Min(n, int.MaxValue);
     }
 
     // stream-json girdisi: resim + metin tek bir kullanıcı mesajında.

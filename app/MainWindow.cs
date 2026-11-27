@@ -31,7 +31,7 @@ class MainWindow : Form
     string lastAnswerInfo;
 
     Row rowWow, rowAddon, rowVoice, rowClaude, rowGame;
-    ComboBox modelBox, lengthBox, speechVoiceBox;
+    ComboBox modelBox, lengthBox, compactBox, speechVoiceBox;
     CheckBox webBox, asciiBox, autoStartBox, trayBox, readAloudBox;
     RichTextBox logBox;
     TextBox testBox;
@@ -90,7 +90,7 @@ class MainWindow : Form
         {
             lastAnswerInfo = a.Ok ? Locale.T($"son cevap {a.At:HH:mm} · {a.Seconds:0} sn", $"last answer {a.At:HH:mm} · {a.Seconds:0} s")
                 : Locale.T($"son soru {a.At:HH:mm} · hata", $"last question {a.At:HH:mm} · error");
-            if (a.Ok) AppendLog(a.Answer.Replace("||", "|"), Color.FromArgb(30, 30, 30), LogTag.Out, $"{a.Seconds:0} {Locale.T("sn", "s")} · {a.Model}");
+            if (a.Ok) AppendLog(a.Answer.Replace("||", "|"), Color.FromArgb(30, 30, 30), LogTag.Out, $"{a.Seconds:0} {Locale.T("sn", "s")} · {a.Model}" + ContextNote(a.Context));
             else AppendLog(a.Answer, Bad, LogTag.Error);
             RefreshStatus();
         });
@@ -107,7 +107,7 @@ class MainWindow : Form
         {
             AppendLog(Locale.T("Hogger nerede?", "Where is Hogger?"), Color.FromArgb(30, 30, 30), LogTag.In, Locale.T("ses", "voice"));
             AppendLog(Locale.T("Elwynn Forest'ın güneybatısında, Westbrook Garrison'un güneyinde (25.5, 77.8).",
-                "In southwest Elwynn Forest, south of Westbrook Garrison (25.5, 77.8)."), Color.FromArgb(30, 30, 30), LogTag.Out, Locale.T("9 sn", "9 s") + " · Claude Sonnet 5.5");
+                "In southwest Elwynn Forest, south of Westbrook Garrison (25.5, 77.8)."), Color.FromArgb(30, 30, 30), LogTag.Out, Locale.T("9 sn", "9 s") + " · Claude Sonnet 5.5" + ContextNote(24300));
             AppendLog(Locale.T("Farm için skilleri 1-2-3-4 diye diz", "Put my farming skills on 1-2-3-4"), Color.FromArgb(30, 30, 30), LogTag.Test, Locale.T("uygulamadan", "from the app"));
             AppendLog(Locale.T("Claude 6 dakikada cevap vermedi.", "Claude did not answer in 6 minutes."), Bad, LogTag.Error);
         }
@@ -123,6 +123,19 @@ class MainWindow : Form
     {
         if (settingsForm.Visible) { settingsForm.Activate(); return; }
         settingsForm.Show(this);
+    }
+
+    // --snapshot: Oturumlar penceresini ekrana getirmeden çizer (kayıtlı oturumlarla).
+    public void SnapshotSessions(string png)
+    {
+        using var w = new SessionWindow(appIcon, _ => { }, _ => false, () => cfg.CompactAt) { StartPosition = FormStartPosition.Manual, Location = new Point(-5000, -5000), ShowInTaskbar = false };
+        w.Show(this);
+        w.Activate();
+        for (int i = 0; i < 20; i++) { Application.DoEvents(); Thread.Sleep(20); }
+        using var bmp = new Bitmap(w.Width, w.Height);
+        w.DrawToBitmap(bmp, new Rectangle(Point.Empty, w.Size));
+        bmp.Save(png, System.Drawing.Imaging.ImageFormat.Png);
+        w.Close();
     }
 
     // --snapshot: ayarlar penceresini de ekrana getirmeden çizer.
@@ -221,6 +234,10 @@ class MainWindow : Form
         var promptButton = new Button { Text = Locale.T("Sistem istemini düzenle…", "Edit the system prompt…"), AutoSize = true };
         promptButton.Click += (_, _) => EditSystemPrompt();
         AddSetting(settings, Locale.T("Claude'un talimatı", "Claude's instructions"), promptButton);
+
+        compactBox = Combo(AppSettings.CompactLevels.Select(m => m.Label), Array.FindIndex(AppSettings.CompactLevels, m => m.Key == cfg.CompactAt));
+        compactBox.SelectedIndexChanged += (_, _) => { cfg.CompactAt = AppSettings.CompactLevels[compactBox.SelectedIndex].Key; SettingsChanged(); };
+        AddSetting(settings, Locale.T("Hafıza özeti", "Memory summary"), compactBox);
         settingsRoot.Controls.Add(Group(Locale.T("Claude ayarları", "Claude settings"), settings));
 
         // Uygulama
@@ -676,10 +693,26 @@ class MainWindow : Form
 
     SessionWindow sessionsWindow;
 
+    // Etkinlik'teki cevabın yanında: hafızalı sohbetin bağlamı ve özet sınırı ("bağlam 82 / 150 bin").
+    string ContextNote(int context)
+    {
+        if (context <= 0) return "";
+        string size = Compactor.Size(context);
+        if (cfg.CompactAt > 0)
+        {
+            string limit = Compactor.Size(cfg.CompactAt);
+            string unit = Locale.En ? "k" : " bin";
+            if (size.EndsWith(unit) && limit.EndsWith(unit)) size = size[..^unit.Length] + " / " + limit;
+            else size += " / " + limit;
+        }
+        return " · " + Locale.T("bağlam ", "context ") + size;
+    }
+
     void OpenSessions()
     {
         if (sessionsWindow == null || sessionsWindow.IsDisposed)
-            sessionsWindow = new SessionWindow(appIcon, chat => bridge.OpenOnPc(chat)) { StartPosition = FormStartPosition.CenterParent };
+            sessionsWindow = new SessionWindow(appIcon, chat => bridge.OpenOnPc(chat), chat => bridge.CompactNow(chat), () => cfg.CompactAt)
+                { StartPosition = FormStartPosition.CenterParent };
         sessionsWindow.Show(this);
         sessionsWindow.Activate();
     }

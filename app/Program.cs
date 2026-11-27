@@ -37,6 +37,7 @@ static class Program
         if (args.Length >= 1 && args[0] == "--points-test") return PointsTest();
         if (args.Length >= 2 && args[0] == "--speech-test") return SpeechTest(args[1]);
         if (args.Length >= 1 && args[0] == "--session-test") return SessionTest();
+        if (args.Length >= 1 && args[0] == "--compact-test") return CompactTest();
         if (args.Length >= 1 && args[0] == "--screenshot-test") return ScreenshotTest();
         if (args.Length >= 1 && args[0] == "--features-test") return FeaturesTest();
         if (args.Length >= 1 && args[0] == "--features06-test") return Features06Test(args.Length >= 2 && args[1] == "--offline");
@@ -113,6 +114,7 @@ static class Program
         form.DrawToBitmap(bmp, new Rectangle(Point.Empty, form.Size));
         bmp.Save(png, System.Drawing.Imaging.ImageFormat.Png);
         form.SnapshotSettings(Path.ChangeExtension(png, null) + "-settings.png");
+        form.SnapshotSessions(Path.ChangeExtension(png, null) + "-sessions.png");
         return 0;
     }
 
@@ -245,6 +247,83 @@ static class Program
                 }
             Console.WriteLine($"Temizlik: sınama eşleşmesi ve {removed} oturum dosyası silindi.");
         }
+    }
+
+    // --compact-test: hafızalı sohbetin özetlenmesini gerçek Claude çağrılarıyla dener (Haiku, oyuna dokunmaz).
+    // 1-2: iki soru, bağlam ölçülür. 3: "Şimdi özetle" yolu. 4: özetten sonra ilk sorudaki bilgi hatırlanır.
+    // 5: sınır aşılınca kendiliğinden özet. Sonunda sınama eşleşmesi ve oturum dosyası silinir.
+    static int CompactTest()
+    {
+        UseUtf8Console();
+        var cfg = AppSettings.Load();
+        cfg.Web = false;
+        cfg.Length = "kisa";
+        cfg.Model = "haiku";
+        cfg.CompactAt = 0;
+        string chat = "compact-test-" + DateTime.UtcNow.Ticks;
+        var ids = new HashSet<string>();
+        void Log(string s) => Console.WriteLine("  log: " + s);
+        void WaitCompaction() { Compactor.Enter(chat, Log, CancellationToken.None).GetAwaiter().GetResult(); Compactor.Leave(chat); }
+        ClaudeClient.Answer Ask(string q)
+        {
+            var req = new Bridge.Request { Id = "c" + ids.Count, Question = q, Chat = chat, ChatName = "Compact test", Memory = true, Context = "Test: the game is not running." };
+            var a = Bridge.AskClaude(cfg, req, Log).GetAwaiter().GetResult();
+            var k = Sessions.Get(chat);
+            if (k != null) ids.Add(k.Id);
+            Console.WriteLine($"  answer: {a.Text.Trim().Replace("\n", " / ")}");
+            Console.WriteLine($"  session {k?.Id} · question {k?.Turns} · context {k?.Tokens} / window {k?.Window} · {a.Seconds:0.0} s");
+            return a;
+        }
+        var results = new List<(string Name, bool Ok)>();
+        try
+        {
+            Console.WriteLine("1) First question");
+            var a1 = Ask("Test: my hunter's pet is an otter named Pamukotter. Remember it, for now only write 'ok'.");
+            results.Add(("context measured", a1.Context > 1000 && a1.Window >= 100000 && Sessions.Get(chat)?.Tokens == a1.Context));
+            Console.WriteLine("2) Second question");
+            var a2 = Ask("Test: name one starting zone for humans in one word.");
+            results.Add(("context grows", a2.Context > a1.Context));
+            string id = Sessions.Get(chat)?.Id;
+
+            Console.WriteLine("3) Summarize now");
+            bool started = Compactor.Start(cfg, chat, Log, auto: false);
+            WaitCompaction();
+            var k3 = Sessions.Get(chat);
+            results.Add(("summarized, same session", started && k3?.Compactions == 1 && k3.CompactedAt != null && k3.Id == id && k3.Tokens > 0));
+
+            Console.WriteLine("4) After the summary");
+            var a4 = Ask("Test: what is my hunter's pet called? Only write the name.");
+            var k4 = Sessions.Get(chat);
+            results.Add(("remembered from the summary", a4.Text.Contains("Pamukotter", StringComparison.OrdinalIgnoreCase) && k4?.Turns == 3 && k4.Id == id));
+
+            Console.WriteLine("5) Over the limit: summarized on its own");
+            cfg.CompactAt = 1000;
+            Ask("Test: only write 'ok'.");
+            WaitCompaction();
+            results.Add(("summarized at the limit", Sessions.Get(chat)?.Compactions == 2));
+        }
+        catch (Exception e)
+        {
+            Console.WriteLine("ERROR: " + e.Message);
+            results.Add(("no error", false));
+        }
+        finally
+        {
+            Sessions.Remove(chat);
+            int removed = 0;
+            string projects = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".claude", "projects");
+            foreach (var dir in Directory.Exists(projects) ? Directory.GetDirectories(projects, "*" + Path.GetFileName(Paths.SandboxDir) + "*") : Array.Empty<string>())
+                foreach (var sid in ids)
+                {
+                    string file = Path.Combine(dir, sid + ".jsonl");
+                    if (File.Exists(file)) { File.Delete(file); removed++; }
+                }
+            Console.WriteLine($"Cleanup: test mapping and {removed} session file(s) removed.");
+        }
+        foreach (var (name, ok) in results) Console.WriteLine((ok ? "OK    " : "FAIL  ") + name);
+        bool all = results.All(r => r.Ok);
+        Console.WriteLine(all ? "ALL PASSED" : "FAILED");
+        return all ? 0 : 1;
     }
 
     // --screenshot-test: geçici bir "oyun klasörüne" büyük bir sınama resmi koyar (üstünde bir

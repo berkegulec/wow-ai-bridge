@@ -106,7 +106,8 @@ class Bridge : IDisposable
         public string Label { get; set; }
     }
 
-    public record Activity(DateTime At, string Question, string Answer, bool Ok, string Model, double Seconds, string Source);
+    // Context: hafızası açık sohbette oturumun son sorudaki bağlamı (token), değilse 0.
+    public record Activity(DateTime At, string Question, string Answer, bool Ok, string Model, double Seconds, string Source, int Context = 0);
 
     const int KeepAnswers = 10;
     static readonly Regex Message = new(@"CLCH:([^:\s]+):(\d+)/(\d+):([A-Za-z0-9+/=\s]*)", RegexOptions.CultureInvariant);
@@ -346,7 +347,7 @@ class Bridge : IDisposable
                 log(Locale.T("Cevap oyuna yazılamadı: ", "Could not write the answer to the game: ") + e.Message);
             }
             Busy = false;
-            var activity = new Activity(DateTime.Now, req.Question, stored.Text, stored.Ok, stored.Model, answer?.Seconds ?? 0, req.Source);
+            var activity = new Activity(DateTime.Now, req.Question, stored.Text, stored.Ok, stored.Model, answer?.Seconds ?? 0, req.Source, answer?.Context ?? 0);
             try { History.Append(activity); }
             catch (Exception e) { log(Locale.T("Soru geçmişine yazılamadı: ", "Could not write to the question history: ") + e.Message); }
             Answered?.Invoke(activity);
@@ -445,14 +446,6 @@ class Bridge : IDisposable
 
     // ---- Sohbet hafızası ------------------------------------------------------
 
-    // Çok uzayan oturum her soruda yavaşlar ve kullanım hakkını hızlı yer: o noktada
-    // yenisi açılır, addon'un gönderdiği son konuşmalar yeni oturuma aktarılır.
-    const int MaxSessionTurns = 40;
-
-    // Hafızası açık sohbet (m = true, c = sohbet anahtarı) tek bir gerçek Claude Code
-    // oturumunda sürer: ilk soruda açılır, sonrakiler --resume ile devam eder ve
-    // geçmişi Claude'un kendisi tutar. Oturum kaybolmuşsa yenisi açılır.
-    // Hafıza kapalıysa (ya da eski addon) tek seferlik çağrı + son konuşmalar.
     // Soruyla ekran görüntüsü istendiyse resmi hazırlar. Bulunamazsa soru yine sorulur,
     // Claude'a da görüntünün alınamadığı söylenir.
     public static async Task<string> PrepareShot(AppSettings cfg, Request req, Action<string> log)
@@ -493,20 +486,36 @@ class Bridge : IDisposable
         if (chat == null)
             return await ClaudeClient.Ask(cfg, Prompts.System(lang), Prompts.Prompt(req, cfg), imagePath: image, progress: progress, cancel: cancel, lang: lang);
 
-        var known = Sessions.Get(chat);
-        if (known != null && known.Turns >= MaxSessionTurns)
+        await Compactor.Enter(chat, log, cancel);
+        ClaudeClient.Answer answer;
+        try
         {
-            log(Locale.T($"Sohbetin Claude oturumu {known.Turns} soruya ulaştı: yeni oturum açılıyor, son konuşmalar aktarılıyor.",
-                $"The chat's Claude session reached {known.Turns} questions: opening a new session with the recent conversation."));
-            known = null;
+            answer = await AskInSession(cfg, req, chat, lang, log, image, progress, cancel);
         }
+        finally
+        {
+            Compactor.Leave(chat);
+        }
+        Compactor.AfterAnswer(cfg, chat, log);
+        return answer;
+    }
+
+    // Hafızası açık sohbet (m = true, c = sohbet anahtarı) tek bir gerçek Claude Code
+    // oturumunda sürer: ilk soruda açılır, sonrakiler --resume ile devam eder ve
+    // geçmişi Claude'un kendisi tutar. Oturum kaybolmuşsa yenisi açılır, addon'un
+    // gönderdiği son konuşmalar ona aktarılır. Oturum büyüyünce Compactor özetler.
+    // Hafıza kapalıysa (ya da eski addon) tek seferlik çağrı + son konuşmalar.
+    static async Task<ClaudeClient.Answer> AskInSession(AppSettings cfg, Request req, string chat, string lang, Action<string> log,
+        string image, Action<string> progress, CancellationToken cancel)
+    {
+        var known = Sessions.Get(chat);
         if (known != null)
         {
             try
             {
                 var a = await ClaudeClient.Ask(cfg, Prompts.System(lang), Prompts.Prompt(req, cfg, withHistory: false), known.Id, resume: true,
                     imagePath: image, progress: progress, cancel: cancel, lang: lang);
-                Sessions.Set(chat, a.SessionId ?? known.Id, known.Turns + 1, req.ChatName);
+                Sessions.Set(chat, a.SessionId ?? known.Id, known.Turns + 1, req.ChatName, a.Context, a.Window, lang);
                 return a;
             }
             catch (ClaudeClient.SessionMissingException)
@@ -518,9 +527,16 @@ class Bridge : IDisposable
         string id = Guid.NewGuid().ToString();
         var b = await ClaudeClient.Ask(cfg, Prompts.System(lang), Prompts.Prompt(req, cfg), id, resume: false,
             imagePath: image, progress: progress, cancel: cancel, lang: lang);
-        Sessions.Set(chat, b.SessionId ?? id, 1, req.ChatName);
+        Sessions.Set(chat, b.SessionId ?? id, 1, req.ChatName, b.Context, b.Window, lang);
         log(Locale.T("Bu sohbet için yeni bir Claude oturumu açıldı (hafıza açık).", "Opened a new Claude session for this chat (memory on)."));
         return b;
+    }
+
+    // Oturumlar penceresindeki "Şimdi özetle".
+    public bool CompactNow(string chat)
+    {
+        if (string.IsNullOrWhiteSpace(chat) || Sessions.Get(chat.Trim()) == null) return false;
+        return Compactor.Start(config(), chat.Trim(), log, auto: false);
     }
 
     // ---- Harita noktaları -----------------------------------------------------

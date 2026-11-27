@@ -30,7 +30,7 @@ This is an unofficial fan project. It is not affiliated with or endorsed by Bliz
 - **Translation.** Incoming whisper, party, raid and guild messages get a [Translate] link; `/cevir <text>` translates your message to English for chat.
 - **Smart suggestions.** Level up, take a quest, finish objectives, enter a new zone or dungeon, die: a suggestion bar offers the obvious question. Nothing is ever asked on its own.
 - **Where you left off.** After a break, get a short recap of what you were doing.
-- **Separate chats with memory.** Each in-game chat can be one real, continuing assistant session that remembers the whole conversation. You can open a copy of it on the PC.
+- **Separate chats with memory.** Each in-game chat can be one real, continuing assistant session that remembers the whole conversation. When the session gets long (150k tokens by default, about 30 questions; set it in **Settings → Memory summary**) it is summarized in the background with Claude Code's `/compact` and the chat goes on from the summary. The app shows each chat's context size, and you can open a copy of the session on the PC.
 - **Read aloud, post to group, copy.** Links under every answer.
 - **Cancel, progress, notifications.** Cancel a pending question, see "searching the web..." while it happens, and get a small notification when an answer arrives while the window is closed.
 - **Self-test.** `/ai test` checks everything that can only be checked in game and sends the report to the app.
@@ -85,7 +85,7 @@ Then start `WowAiBridge.exe`:
 3. **Silent sending → Install.** Asks for Windows admin permission once; restart the game afterwards. Without it you press Ctrl+C for every question.
 4. In game: the minimap button or `/ai`. Ask from chat with `/sor <question>`. `/ai yardim` shows help, `/ai test` runs the self-test.
 
-Test modes (no window): `--install-addon <folder>`, `--bridge-test <folder>`, `--snapshot <png>`, `--session-test`, `--screenshot-test`, `--features-test`, `--features06-test [--offline]`. The old Turkish flags (`--addon-kur`, `--sinama`, ...) still work. See [README.tr.md](README.tr.md) for details.
+Test modes (no window): `--install-addon <folder>`, `--bridge-test <folder>`, `--snapshot <png>`, `--session-test`, `--compact-test`, `--screenshot-test`, `--features-test`, `--features06-test [--offline]`. The old Turkish flags (`--addon-kur`, `--sinama`, ...) still work. See [README.tr.md](README.tr.md) for details.
 
 App data lives in `%APPDATA%\ClaudeChat` (`settings.json`, `system-prompt.txt`, `answers.json`, `history.jsonl`, `sessions.json`, `game-test.txt`, `log.txt`). Upgrading from 0.6.0 or older (`ClaudeWowKoprusu.exe`, Turkish file names): the first start moves the old files to the new names and the Windows startup entry to the new exe; the old `%LOCALAPPDATA%\Programs\ClaudeWowKoprusu` folder can then be deleted, and **Silent sending → Update** installs the renamed voice engine (the old one keeps working until then). The addon's bank/character records and dungeon cards are in the game's `ClaudeChatDB` saved variables.
 
