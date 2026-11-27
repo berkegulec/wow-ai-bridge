@@ -70,6 +70,8 @@ local DB = { journal = {}, pending = {} }
 local function charKey() return UnitName("player") .. "-" .. GetRealmName() end
 local Feat = {}
 local function L(text) return text end -- Türkçe arayüz: çevirisiz
+local testLang = "tr"
+function Feat.lang() return testLang end
 local Side = { handlers = {} }
 local Death = { logging = true, events = 0 }
 local Remind = { list = function() return {} end }
@@ -180,6 +182,10 @@ log("card=" .. tostring(DB.cards["The Deadmines"] and DB.cards["The Deadmines"].
 log(Feat.cardText("Özet: a\n- Boss: b\nGörev: c\nİpucu: d\nUzun etiket burada: x"))
 Feat.card("")
 log("sent after cache=" .. #sent)
+testLang = "en" -- dil değişti: Türkçe saklı kart yeniden sorulur
+Feat.card("")
+log("sent after lang change=" .. #sent, "lang=" .. tostring(DB.cards["The Deadmines"].lang))
+testLang = "tr"
 for i = 1, 31 do DB.cards["Z" .. i] = { t = "x", at = i } end
 Side.handlers.zindan({ name = "Y" }, { ok = true }, "Özet: y")
 local n = 0 for _ in pairs(DB.cards) do n = n + 1 end

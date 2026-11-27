@@ -167,6 +167,9 @@ check("pencere kuruldu ve açık", frame and frame:IsShown())
 SlashCmdList.CLAUDECHAT("ayarlar")
 local S = ClaudeChatSettings
 check("ayarlar penceresi açıldı", S and S:IsShown())
+local credit
+for _, f in ipairs(frames) do if type(f._text) == "string" and f._text:find("Geliştiren: ", 1, true) and f._parent and f._parent._parent == S then credit = f end end
+check("ayarlarda künye: geliştiren ve GitHub", credit and credit._text:find("berkegulec", 1, true) and credit._text:find("GitHub", 1, true))
 log("ayar satırı: " .. #S.rows .. ", bölüm: " .. #S.sections)
 S.scroll:SetSize(570, 240)
 local cols = {}
@@ -252,6 +255,16 @@ frame:SetSize(660, 420)
 check("geniş: sohbet listesi açık", side:IsShown())
 frame:SetSize(480, 420)
 check("dar: sohbet listesi kapandı", not side:IsShown())
+-- Durum satırı (ipuçları) yazıya göre büyüyüp küçülmez: dar pencerede iki, genişte bir satır
+local tb
+for _, f in ipairs(frames) do if f._kind == "Button" and f._text == "Hazır sorular" then tb = f._parent end end
+local st = tb._point[2]
+tb._scripts.OnSizeChanged(tb, 300)
+local narrowH = st._h
+st:SetText(string.rep("uzun bir ipucu ", 30))
+check("dar: durum satırı iki satır, uzun yazıda da aynı", narrowH > 0 and st._h == narrowH)
+tb._scripts.OnSizeChanged(tb, 700)
+check("geniş: durum satırı tek satır", st._h > 0 and st._h * 2 == narrowH)
 chatsB:Click()
 check("dar + Sohbetler: liste açıldı", side:IsShown())
 frame:SetSize(700, 420)

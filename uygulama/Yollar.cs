@@ -69,9 +69,37 @@ static class Yollar
         return null;
     }
 
-    public static bool IsWowRunning()
+    // Oyun açık mı. wowDir verilirse yalnız o klasördeki Wow.exe sayılır (açık bir retail ya da
+    // classic istemcisi Forever sayılmasın). window: penceresi de olmalı; oyun kapanırken pencere
+    // gider ama süreç bir süre kalabilir, durum satırı o an "kapalı" desin. Yolu okunamayan süreç
+    // (oyun yönetici olarak açılmış) klasöre bakılmadan sayılır.
+    public static bool IsWowRunning(string wowDir = null, bool window = false)
     {
-        try { return System.Diagnostics.Process.GetProcessesByName("Wow").Length > 0; }
-        catch { return false; }
+        string dir = null;
+        try
+        {
+            if (!string.IsNullOrWhiteSpace(wowDir))
+                dir = Path.GetFullPath(wowDir).TrimEnd('\\', '/') + Path.DirectorySeparatorChar;
+        }
+        catch { }
+        foreach (var p in System.Diagnostics.Process.GetProcessesByName("Wow"))
+        {
+            using (p)
+            {
+                try
+                {
+                    if (p.HasExited || (window && p.MainWindowHandle == IntPtr.Zero)) continue;
+                }
+                catch { if (window) continue; }
+                if (dir != null)
+                {
+                    string path = null;
+                    try { path = p.MainModule?.FileName; } catch { }
+                    if (path != null && !path.StartsWith(dir, StringComparison.OrdinalIgnoreCase)) continue;
+                }
+                return true;
+            }
+        }
+        return false;
     }
 }

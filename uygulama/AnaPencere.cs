@@ -157,21 +157,7 @@ class AnaPencere : Form
                 "The PC side of the in-game AI Chat addon: while it runs, it passes your questions to the AI and puts the answers into the game."),
             ForeColor = Muted, AutoSize = true, MaximumSize = new Size(760, 0), Margin = new Padding(2, 2, 0, 0),
         });
-        // Künye: sürüm, geliştiren (GitHub profili) ve projenin GitHub sayfası.
-        var credits = new LinkLabel
-        {
-            Text = Dil.T($"Sürüm {Kunye.Version} · Geliştiren: {Kunye.Author} · GitHub", $"Version {Kunye.Version} · Made by {Kunye.Author} · GitHub"),
-            ForeColor = Muted, LinkColor = Accent, ActiveLinkColor = Accent, AutoSize = true, Margin = new Padding(2, 2, 0, 0),
-        };
-        credits.Links.Clear();
-        credits.Links.Add(credits.Text.IndexOf(Kunye.Author), Kunye.Author.Length, Kunye.AuthorUrl);
-        credits.Links.Add(credits.Text.LastIndexOf("GitHub"), "GitHub".Length, Kunye.RepoUrl);
-        credits.LinkClicked += (_, e) =>
-        {
-            try { System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo((string)e.Link.LinkData) { UseShellExecute = true }); }
-            catch { }
-        };
-        header.Controls.Add(credits);
+        header.Controls.Add(CreditsLabel(new Padding(2, 2, 0, 0)));
         root.Controls.Add(header);
 
         // Durum
@@ -260,6 +246,7 @@ class AnaPencere : Form
         appFlow.Controls.Add(autoStartBox);
         appFlow.Controls.Add(trayBox);
         settingsRoot.Controls.Add(Group(Dil.T("Uygulama", "App"), appFlow));
+        settingsRoot.Controls.Add(CreditsLabel(new Padding(6, 2, 0, 4)));
         settingsForm = new Form
         {
             Text = Dil.T("Ayarlar · WoW AI Bridge", "Settings · WoW AI Bridge"), Icon = appIcon, Font = Font, ShowInTaskbar = false, StartPosition = FormStartPosition.CenterParent,
@@ -377,6 +364,26 @@ class AnaPencere : Form
         }
     }
 
+    // Künye: sürüm, geliştiren (GitHub profili) ve projenin GitHub sayfası. Başlıkta ve
+    // ayarlar penceresinin altında aynısı.
+    LinkLabel CreditsLabel(Padding margin)
+    {
+        var credits = new LinkLabel
+        {
+            Text = Dil.T($"Sürüm {Kunye.Version} · Geliştiren: {Kunye.Author} · GitHub", $"Version {Kunye.Version} · Made by {Kunye.Author} · GitHub"),
+            ForeColor = Muted, LinkColor = Accent, ActiveLinkColor = Accent, AutoSize = true, Margin = margin,
+        };
+        credits.Links.Clear();
+        credits.Links.Add(credits.Text.IndexOf(Kunye.Author), Kunye.Author.Length, Kunye.AuthorUrl);
+        credits.Links.Add(credits.Text.LastIndexOf("GitHub"), "GitHub".Length, Kunye.RepoUrl);
+        credits.LinkClicked += (_, e) =>
+        {
+            try { System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo((string)e.Link.LinkData) { UseShellExecute = true }); }
+            catch { }
+        };
+        return credits;
+    }
+
     // ---- Durum --------------------------------------------------------------
 
     void RefreshStatus()
@@ -426,7 +433,7 @@ class AnaPencere : Form
         else
             Set(rowClaude, Good, $"{claude.Version} · {Dil.T("giriş yapıldı", "logged in")} ({MethodLabel(claude.Method)})", refresh, !busyAction);
 
-        bool running = Yollar.IsWowRunning();
+        bool running = Yollar.IsWowRunning(hasWow ? wow : null, window: true); // kapanmakta olan oyun sayılmaz
         string game = running ? Dil.T("Oyun açık", "Game running") : Dil.T("Oyun kapalı", "Game closed");
         if (kopru != null && kopru.Busy) game += Dil.T(" · Claude düşünüyor…", " · Claude is thinking…");
         else if (lastAnswerInfo != null) game += " · " + lastAnswerInfo;

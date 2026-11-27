@@ -299,6 +299,7 @@ ns.EN = {
   ["Fare tekeriyle kaydır. Esc kapatır."] = "Scroll with the mouse wheel. Esc closes.",
   ["GitHub'ı kopyala"] = "Copy GitHub",
   ["GitHub adresi seçili: Ctrl+C ile kopyala, Esc kapatır"] = "GitHub address selected: copy with Ctrl+C, Esc closes",
+  ["tıkla: adresi kopyala"] = "click: copy the address",
   ["Tık: pencereyi aç\n"] = "Click: open the window\n",
   ["Sağ tık: aç ve yazmaya başla\n"] = "Right-click: open and start typing\n",
   ["Sürükle: şeridi taşı\n"] = "Drag: move the strip\n",

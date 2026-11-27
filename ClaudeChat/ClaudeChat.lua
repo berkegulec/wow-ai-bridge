@@ -239,6 +239,7 @@ local function applyFontLayout()
   titleButton:SetHeight(math.max(24, size + 10))
   renameBox:SetHeight(math.max(20, size + 8))
   input:SetHeight(math.max(20, size + 8))
+  Feat.statusHeight()
   messages:SetFontObject(messageFont(size))
   messages:SetJustifyH("LEFT")
   renderSession()
@@ -4234,7 +4235,9 @@ function Feat.card(name, refresh)
   end
   DB.cards = DB.cards or {}
   local c = DB.cards[name]
-  if c and not refresh then
+  -- Kart hangi dilde hazırlandıysa o dilde saklı (eskiler Türkçe); dil değiştiyse yeniden sorulur,
+  -- yenisi gelene kadar eskisi görünür.
+  if c and not refresh and (c.lang or "tr") == Feat.lang() then
     Feat.showCard(name, c.t, L"Hazırlandı: " .. date("%d.%m.%Y", c.at) .. L"  (Yenile: yeniden sor)")
     return
   end
@@ -4257,7 +4260,7 @@ Side.handlers.zindan = function(data, a, text)
     return
   end
   DB.cards = DB.cards or {}
-  DB.cards[name] = { t = text, at = time() }
+  DB.cards[name] = { t = text, at = time(), lang = Feat.lang() }
   local count, oldest = 0, nil
   for key, card in pairs(DB.cards) do
     count = count + 1
@@ -4894,6 +4897,21 @@ local function createSettingsWindow()
   help:SetPoint("LEFT", test, "RIGHT", 6, 0)
   local reset = makeButton(f, L"Pencereyi sıfırla", 128, resetWindow)
   reset:SetPoint("LEFT", help, "RIGHT", 6, 0)
+  -- Künye: geliştiren ve GitHub, sağ altta. Oyun bağlantı açamaz: tık adresi kopyalama kutusunda açar.
+  local credit = CreateFrame("Button", nil, f)
+  credit.text = credit:CreateFontString(nil, "OVERLAY")
+  credit.text:SetFontObject(buttonFontHighlight)
+  credit.text:SetPoint("RIGHT")
+  credit.text:SetText("|cff8a8a8a" .. L"Geliştiren: " .. "|r" .. Feat.AUTHOR .. "  |cff6fb6ffGitHub|r")
+  credit:SetSize((credit.text:GetStringWidth() or 120) + 4, 20)
+  credit:SetPoint("BOTTOMRIGHT", -24, 12)
+  credit:SetScript("OnClick", function()
+    Feat.copy({ t = Feat.SITE }, L"GitHub adresi seçili: Ctrl+C ile kopyala, Esc kapatır")
+  end)
+  hoverHelp(credit, { help = TITLE .. " " .. VERSION .. "  ·  " .. Feat.SITE:gsub("^https?://", "") .. "  ·  " .. L"tıkla: adresi kopyala" })
+  f:HookScript("OnSizeChanged", function(_, width)
+    credit:SetShown((width or f:GetWidth() or 0) >= 520) -- dar pencerede düğmelerin üstüne binmesin
+  end)
   hoverHelp(test, { help = L"Oyunda denenebilen her şeyi dener (ses, posta kutuları, font, harita, makro...) ve raporu uygulamaya gönderir. Aynısı: /ai test" })
   hoverHelp(help, { help = L"Neler yapılabildiği ve komutlar, ayrı pencerede. Aynısı: /ai yardim ya da üst çubuktaki ?" })
   hoverHelp(reset, { help = L"Sohbet penceresini varsayılan boyutuna ve ekranın ortasına getirir; küçültme şeridinin yeri de sıfırlanır." })
@@ -6146,10 +6164,28 @@ local function createChatHeader()
 end
 
 -- Alt çubuklar: durum satırı, araç çubuğu, akıllı öneri şeridi
+-- Durum satırı (ipuçları burada) sabit yükseklikte: dar pencerede iki, genişte bir satır;
+-- sığmayan yazı kesilir. Yazıya göre büyüyüp küçülseydi üstündeki düğmeler ve öneri
+-- şeridi kayar, fare üstünde durduğu bağlantıdan çıkıp yeniden girer, ipucu yanıp söner.
+function Feat.statusHeight(width)
+  if not status then
+    return
+  end
+  local _, size = status:GetFont()
+  size = tonumber(size) or DB.fontSize or 13
+  local lines = (tonumber(width) or status:GetWidth() or 0) < 600 and 2 or 1
+  status:SetHeight(math.ceil(size * 1.3) * lines)
+  if status.SetMaxLines then
+    status:SetMaxLines(lines)
+  end
+end
+
 local function createBottomBars()
   status = main:CreateFontString(nil, "OVERLAY")
   status:SetFontObject(chatFont)
   status:SetJustifyH("LEFT")
+  status:SetJustifyV("BOTTOM")
+  status:SetWordWrap(true)
 
   -- Durum satırının üstü: Görev ekle, Hazır sorular
   toolbar = CreateFrame("Frame", nil, main)
@@ -6179,6 +6215,7 @@ local function createBottomBars()
   -- Hazır sorular gizlenir (tuş atamaları ve /ai dur, /ai ekran kalır).
   toolbar:SetScript("OnSizeChanged", function(self, width)
     width = width or self:GetWidth()
+    Feat.statusHeight(width - 8) -- araç çubuğu durum satırından 8 piksel geniş
     stopButton:SetShown(width >= 410)
     Shot.button:SetShown(width >= 314)
     quickButton:SetShown(width >= 208)
