@@ -1,4 +1,4 @@
-"""Kopru.lua: K:LoadNextSlot (azaldı uyarısı, eksik kutu) ve web aranırken emniyet açılışının
+"""Bridge.lua: K:LoadNextSlot (azaldı uyarısı, eksik kutu) ve web aranırken emniyet açılışının
 atlanması, sahte oyun API'leriyle."""
 import ctypes
 import os
@@ -26,7 +26,7 @@ C_AddOns = {
 local ns = {}
 local chunk = loadstring(SRC)
 chunk("ClaudeChat", ns)
-local K = ns.Kopru
+local K = ns.Bridge
 K.failed = {}
 K.onInbox = function() end
 K.onTrouble = function(kind, n) log("trouble " .. kind .. " " .. tostring(n)) end

@@ -6,8 +6,8 @@
     <UseWindowsForms>true</UseWindowsForms>
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>disable</Nullable>
-    <AssemblyName>ClaudeWowKoprusu</AssemblyName>
-    <RootNamespace>ClaudeWowKoprusu</RootNamespace>
+    <AssemblyName>WowAiBridge</AssemblyName>
+    <RootNamespace>WowAiBridge</RootNamespace>
     <Version>0.6.0</Version>
     <Product>WoW AI Bridge</Product>
     <Authors>berkegulec</Authors>
@@ -17,18 +17,18 @@
     <GenerateDocumentationFile>false</GenerateDocumentationFile>
   </PropertyGroup>
 
-  <!-- Addon dosyaları ve ses motoru uygulamanın yanına kopyalanır; Kurulum.cs oradan oyuna kurar. -->
+  <!-- Addon dosyaları ve ses motoru uygulamanın yanına kopyalanır; Installer.cs oradan oyuna kurar. -->
   <ItemGroup>
     <None Include="..\ClaudeChat\ClaudeChat.toc" Link="addon\ClaudeChat\ClaudeChat.toc" CopyToOutputDirectory="PreserveNewest" />
     <None Include="..\ClaudeChat\ClaudeChat.lua" Link="addon\ClaudeChat\ClaudeChat.lua" CopyToOutputDirectory="PreserveNewest" />
-    <None Include="..\ClaudeChat\Kopru.lua" Link="addon\ClaudeChat\Kopru.lua" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="..\ClaudeChat\Bridge.lua" Link="addon\ClaudeChat\Bridge.lua" CopyToOutputDirectory="PreserveNewest" />
     <None Include="..\ClaudeChat\Locale_en.lua" Link="addon\ClaudeChat\Locale_en.lua" CopyToOutputDirectory="PreserveNewest" />
     <None Include="..\ClaudeChat\Bindings.xml" Link="addon\ClaudeChat\Bindings.xml" CopyToOutputDirectory="PreserveNewest" />
     <None Include="..\ClaudeChat\Fonts\NotoSans-Regular.ttf" Link="addon\ClaudeChat\Fonts\NotoSans-Regular.ttf" CopyToOutputDirectory="PreserveNewest" />
     <None Include="..\ClaudeChat\Fonts\OFL.txt" Link="addon\ClaudeChat\Fonts\OFL.txt" CopyToOutputDirectory="PreserveNewest" />
-    <None Include="..\ses\ClaudeChatSes.dll" Link="ses\ClaudeChatSes.dll" CopyToOutputDirectory="PreserveNewest" />
-    <None Include="..\ses\ClaudeChatSes.cs" Link="ses\ClaudeChatSes.cs" CopyToOutputDirectory="PreserveNewest" />
-    <None Include="UCUNCU-TARAF.txt" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="..\voice\ClaudeChatVoice.dll" Link="voice\ClaudeChatVoice.dll" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="..\voice\ClaudeChatVoice.cs" Link="voice\ClaudeChatVoice.cs" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="THIRD-PARTY-NOTICES.txt" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 
 </Project>

@@ -3,16 +3,16 @@ using System.Globalization;
 using System.Reflection;
 using System.Text.RegularExpressions;
 
-namespace ClaudeWowKoprusu;
+namespace WowAiBridge;
 
 // Cevapları Windows'un konuşma sesleriyle sesli okur (SAPI 5, COM geç bağlama).
 // SAPI5 seslerinin yanında OneCore sesleri de listelenir: Türkçe "Microsoft Tolga"
 // çoğu makinede yalnız OneCore'da vardır. Görünmez gönderim için kurulan sessiz
 // "ClaudeChat" sesi listeye hiç girmez, yani asla okumak için kullanılmaz.
 // Bütün COM işleri tek bir STA arka plan iş parçacığında, sırayla yapılır.
-static class Okuyucu
+static class Speech
 {
-    public record Ses(string Id, string Description, string Language, bool OneCore)
+    public record Voice(string Id, string Description, string Language, bool OneCore)
     {
         public bool Turkish => new[] { "Turkish", "Türkçe", "tr-TR", "Tolga" }.Any(k =>
             (Description ?? "").Contains(k, StringComparison.OrdinalIgnoreCase) ||
@@ -23,7 +23,7 @@ static class Okuyucu
     }
 
     // "Dene" düğmesinin cümlesi, arayüz dilinde.
-    public static string Sample => Dil.T("Merhaba, ben Claude. Oyundaki cevaplarını bu sesle okuyacağım.",
+    public static string Sample => Locale.T("Merhaba, ben Claude. Oyundaki cevaplarını bu sesle okuyacağım.",
         "Hi, I'm Claude. I'll read your in-game answers in this voice.");
 
     const int SVSFlagsAsync = 1, SVSFPurgeBeforeSpeak = 2, SVSFIsNotXML = 16;
@@ -39,22 +39,22 @@ static class Okuyucu
     // Bunlar yalnız okuyucu iş parçacığında kullanılır.
     static dynamic voice;
     static string voiceId;
-    static List<(Ses Info, object Token)> tokens;
+    static List<(Voice Info, object Token)> tokens;
 
     // ---- Dışarıya açık --------------------------------------------------------
 
     // Okumaya uygun sesler (SAPI5 önce, sonra OneCore). Her çağrıda yeniden okunur.
-    public static Task<IReadOnlyList<Ses>> VoicesAsync() => Run<IReadOnlyList<Ses>>(() =>
+    public static Task<IReadOnlyList<Voice>> VoicesAsync() => Run<IReadOnlyList<Voice>>(() =>
     {
         tokens = null;
         return Tokens().Select(t => t.Info).ToList();
     });
 
-    public static IReadOnlyList<Ses> Voices() => VoicesAsync().GetAwaiter().GetResult();
+    public static IReadOnlyList<Voice> Voices() => VoicesAsync().GetAwaiter().GetResult();
 
     // Okumayı başlatır ve hemen döner. Önceki okuma varsa önce susturulur.
     // lang: metnin dili ("tr"/"en", boşsa Türkçe); ses otomatikse buna uyan ses seçilir.
-    public static void Speak(string text, Ayarlar cfg, Action<string> onError = null, string lang = null)
+    public static void Speak(string text, AppSettings cfg, Action<string> onError = null, string lang = null)
     {
         string clean = Clean(text);
         if (clean == "")
@@ -92,7 +92,7 @@ static class Okuyucu
     });
 
     // Sınama için: metni hoparlöre değil bir WAV dosyasına okur, seçilen sesi döndürür.
-    public static Ses RenderToWav(string text, Ayarlar cfg, string path, string lang = null)
+    public static Voice RenderToWav(string text, AppSettings cfg, string path, string lang = null)
     {
         string clean = Clean(text);
         string wanted = cfg?.SpeechVoice ?? "";
@@ -138,7 +138,7 @@ static class Okuyucu
         return t;
     }
 
-    // ---- Okuyucu iş parçacığı -------------------------------------------------
+    // ---- Okuma iş parçacığı ---------------------------------------------------
 
     static void Post(Action action)
     {
@@ -146,7 +146,7 @@ static class Okuyucu
         {
             if (thread == null)
             {
-                thread = new Thread(Loop) { IsBackground = true, Name = "Okuyucu" };
+                thread = new Thread(Loop) { IsBackground = true, Name = "Speech" };
                 thread.SetApartmentState(ApartmentState.STA);
                 thread.Start();
             }
@@ -177,22 +177,22 @@ static class Okuyucu
 
     // İstenen ses; yoksa metnin dilinde (İngilizce metne İngilizce ses) görünen ilk ses;
     // o da yoksa eskisi gibi Türkçe görünen ilk ses; o da yoksa ilk ses.
-    static (Ses Info, object Token) Choose(string wanted, string lang)
+    static (Voice Info, object Token) Choose(string wanted, string lang)
     {
         var list = Tokens();
-        if (list.Count == 0) throw new InvalidOperationException(Dil.T("Windows'ta okumaya uygun bir konuşma sesi yok.", "Windows has no speech voice suitable for reading."));
+        if (list.Count == 0) throw new InvalidOperationException(Locale.T("Windows'ta okumaya uygun bir konuşma sesi yok.", "Windows has no speech voice suitable for reading."));
         int i = -1;
         if (!string.IsNullOrEmpty(wanted))
             i = list.FindIndex(t => t.Info.Id.Equals(wanted, StringComparison.OrdinalIgnoreCase) || t.Info.Description == wanted);
-        if (i < 0 && Dil.IsEn(lang)) i = list.FindIndex(t => t.Info.English);
+        if (i < 0 && Locale.IsEn(lang)) i = list.FindIndex(t => t.Info.English);
         if (i < 0) i = list.FindIndex(t => t.Info.Turkish);
         return list[Math.Max(i, 0)];
     }
 
-    static List<(Ses Info, object Token)> Tokens()
+    static List<(Voice Info, object Token)> Tokens()
     {
         if (tokens != null) return tokens;
-        var list = new List<(Ses Info, object Token)>();
+        var list = new List<(Voice Info, object Token)>();
         foreach (var (category, oneCore) in new[] { (Sapi5Voices, false), (OneCoreVoices, true) })
         {
             dynamic all;
@@ -216,7 +216,7 @@ static class Okuyucu
                 if (id == "" || list.Any(t => t.Info.Id.Equals(id, StringComparison.OrdinalIgnoreCase) ||
                                               t.Info.Description.Equals(desc, StringComparison.OrdinalIgnoreCase))) continue;
                 string lang = Language(Try(() => (string)token.GetAttribute("Language")));
-                list.Add((new Ses(id, desc, lang, oneCore), (object)token));
+                list.Add((new Voice(id, desc, lang, oneCore), (object)token));
             }
         }
         return tokens = list;

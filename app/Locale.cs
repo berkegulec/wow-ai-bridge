@@ -1,17 +1,17 @@
 using System.Globalization;
 
-namespace ClaudeWowKoprusu;
+namespace WowAiBridge;
 
 // İki dil: Türkçe ve İngilizce. Uygulamanın kendi yazıları (pencereler, tepsi, kayıt)
-// arayüz diline (Dil.En) göre seçilir; oyuna giden yazılar (hata cevapları gibi) o
-// isteğin diline (Kopru.Request.Lang) göre. Metinler çağrıldığı yerde yan yana durur:
-// Dil.T("Kaydet", "Save").
-static class Dil
+// arayüz diline (Locale.En) göre seçilir; oyuna giden yazılar (hata cevapları gibi) o
+// isteğin diline (Bridge.Request.Lang) göre. Metinler çağrıldığı yerde yan yana durur:
+// Locale.T("Kaydet", "Save").
+static class Locale
 {
     static bool? en;
 
     // Arayüz İngilizce mi? Açılışta bir kez belirlenir; değişmesi yeniden başlatma ister.
-    public static bool En => en ??= Resolve(Ayarlar.Load().Language);
+    public static bool En => en ??= Resolve(AppSettings.Load().Language);
 
     // Arayüz dilinin kodu: "tr" ya da "en" (uygulamadan sorulan deneme sorusu bunu kullanır).
     public static string Code => En ? "en" : "tr";
@@ -24,7 +24,7 @@ static class Dil
         _ => CultureInfo.CurrentUICulture.TwoLetterISOLanguageName != "tr",
     };
 
-    // Bu çalıştırma için dili ayarlar (açılış ya da --dil); ayar dosyasına yazmaz.
+    // Bu çalıştırma için dili ayarlar (açılış ya da --lang); ayar dosyasına yazmaz.
     public static void Use(string setting) => en = Resolve(setting);
 
     // Arayüz dilindeki metin.

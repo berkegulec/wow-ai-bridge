@@ -1,29 +1,30 @@
 using System.Text.RegularExpressions;
 
-namespace ClaudeWowKoprusu;
+namespace WowAiBridge;
 
 // Uygulamanın ve oyunun dosya yolları.
-static class Yollar
+static class Paths
 {
     public static string DataDir => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "ClaudeChat");
     public static string TtsInbox => Path.Combine(DataDir, "tts-inbox");
-    public static string ConfigFile => Path.Combine(DataDir, "ayarlar.json");
-    public static string SystemPromptFile => Path.Combine(DataDir, "sistem-istemi.txt");
-    public static string AnswersFile => Path.Combine(DataDir, "cevaplar.json");
-    public static string LogFile => Path.Combine(DataDir, "kayit.log");
-    public static string HistoryFile => Path.Combine(DataDir, "gecmis.jsonl"); // her satır bir soru-cevap
-    public static string SessionsFile => Path.Combine(DataDir, "oturumlar.json"); // oyun sohbeti -> Claude oturumu
-    public static string GameTestFile => Path.Combine(DataDir, "oyun-sinama.txt"); // /claude test sonuçları
-    public static string IconFile => Path.Combine(DataDir, "simge.ico");
+    public static string ConfigFile => Path.Combine(DataDir, "settings.json");
+    public static string SystemPromptFile => Path.Combine(DataDir, "system-prompt.txt");
+    public static string AnswersFile => Path.Combine(DataDir, "answers.json");
+    public static string LogFile => Path.Combine(DataDir, "log.txt");
+    public static string HistoryFile => Path.Combine(DataDir, "history.jsonl"); // her satır bir soru-cevap
+    public static string SessionsFile => Path.Combine(DataDir, "sessions.json"); // oyun sohbeti -> Claude oturumu
+    public static string GameTestFile => Path.Combine(DataDir, "game-test.txt"); // /claude test sonuçları
+    public static string IconFile => Path.Combine(DataDir, "icon.ico");
+    public static string VoiceLogFile => Path.Combine(DataDir, "voice-engine.log"); // ses motorunun tanı kaydı (voice\ClaudeChatVoice.cs yazar)
     // Claude Code'un okuyup değiştirebileceği hiçbir şey olmayan boş çalışma klasörü.
-    public static string SandboxDir => Path.Combine(Path.GetTempPath(), "claude-wow-koprusu");
+    public static string SandboxDir => Path.Combine(Path.GetTempPath(), "wow-ai-bridge-sandbox");
 
     public static string AppDir => AppContext.BaseDirectory;
     public static string BundledAddonDir => Path.Combine(AppDir, "addon", "ClaudeChat");
-    public static string BundledVoiceDll => Path.Combine(AppDir, "ses", "ClaudeChatSes.dll");
+    public static string BundledVoiceDll => Path.Combine(AppDir, "voice", "ClaudeChatVoice.dll");
     // Yalnız yöneticilerin yazabildiği yer: sistem genelindeki ses buradan yüklenir.
     public static string MachineVoiceDir => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), "ClaudeChat");
-    public static string MachineVoiceDll => Path.Combine(MachineVoiceDir, "ClaudeChatSes.dll");
+    public static string MachineVoiceDll => Path.Combine(MachineVoiceDir, "ClaudeChatVoice.dll");
 
     public const int Slots = 300; // addon'daki K.SLOTS ile aynı olmalı
     public const int Signals = 500;

@@ -1,4 +1,4 @@
--- Kopru.lua: ClaudeChat addon'u ile bilgisayardaki "WoW AI Bridge"
+-- Bridge.lua: ClaudeChat addon'u ile bilgisayardaki "WoW AI Bridge"
 -- uygulaması arasındaki taşıma katmanı:
 --
 -- Oyun -> uygulama
@@ -19,11 +19,11 @@
 local _, ns = ...
 
 local K = {}
-ns.Kopru = K
+ns.Bridge = K
 
 K.PREFIX = "CLCH"
 K.VOICE_NAME = "ClaudeChat"
-K.SLOTS = 300 -- uygulamadaki Yollar.Slots ile aynı olmalı
+K.SLOTS = 300 -- uygulamadaki Paths.Slots ile aynı olmalı
 K.SIGNALS = 500
 K.CHUNK = 24000 -- konuşulan mesaj başına base64 karakter (Forever ~30 000'de keser)
 

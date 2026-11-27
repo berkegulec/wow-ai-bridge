@@ -12,6 +12,6 @@
 ## IconTexture: Interface\Icons\INV_Misc_Note_01
 ## AddonCompartmentFunc: ClaudeChat_Toggle
 
-Kopru.lua
+Bridge.lua
 Locale_en.lua
 ClaudeChat.lua

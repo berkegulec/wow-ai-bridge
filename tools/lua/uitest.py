@@ -141,13 +141,13 @@ Settings = {
   RegisterAddOnCategory = function(c) addonCategories[#addonCategories + 1] = c end,
 }
 
--- Köprü (Kopru.lua) -------------------------------------------------------
+-- Köprü (Bridge.lua) ------------------------------------------------------
 local K = setmetatable({ SLOTS = 300, SIGNALS = 500 }, { __index = function() return noop end })
 function K:AppState() return "ready" end
 function K:CheckApp(cb) cb("ready") end
 function K:FindVoice() return "ClaudeChat" end
 function K:Init(db, hasPending, onInbox, onTrouble) K.onInbox = onInbox end
-local ns = { Kopru = K }
+local ns = { Bridge = K }
 -- Gönderilen istek: küçük bir "anahtar=değer;" dökümü (gerçek JSON burada gerekmez)
 function K.Json(t) local parts = {} for k, v in pairs(t) do parts[#parts + 1] = tostring(k) .. "=" .. tostring(v) end return table.concat(parts, ";") end
 function K:ClipText(id, payload) K.lastPayload = payload return "clip" end

@@ -1,10 +1,10 @@
 // ClaudeChat sessiz "sesi": ses çıkarmayan bir SAPI 5 metin okuma motoru.
-// Oyun bu sesle bir metni okutmak istediğinde metin hoparlöre değil, Claude
-// WoW Köprüsü uygulamasının klasörüne dosya olarak gider.
+// Oyun bu sesle bir metni okutmak istediğinde metin hoparlöre değil, WoW AI
+// Bridge uygulamasının klasörüne dosya olarak gider.
 //
 // Windows'la gelen C# derleyicisiyle derlenir (.NET Framework 4):
-//   csc /target:library /out:ClaudeChatSes.dll ClaudeChatSes.cs
-// ve bir COM sınıfı + SAPI ses kaydı olarak tanıtılır (uygulamadaki Kurulum.cs).
+//   csc /target:library /out:ClaudeChatVoice.dll ClaudeChatVoice.cs
+// ve bir COM sınıfı + SAPI ses kaydı olarak tanıtılır (uygulamadaki Installer.cs).
 //
 // Ses bütün sisteme görünür; her program bu sesle konuşturabilir. Bu yüzden:
 //  - yalnız ClaudeChat mesajları ("CLCH:...") dosyaya yazılır; başka her metin
@@ -19,7 +19,7 @@ using System.Threading;
 
 [assembly: System.Reflection.AssemblyVersion("1.0.0.0")]
 
-namespace ClaudeChat.Ses
+namespace ClaudeChat.Voice
 {
     [ComImport, Guid("5B559F40-E952-11D2-BB91-00C04F8EE6C0"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
     public interface ISpObjectWithToken
@@ -76,14 +76,14 @@ namespace ClaudeChat.Ses
             return dir;
         }
 
-        // Tanı kaydı: %APPDATA%\ClaudeChat\ses-motoru.log (küçük tutulur). Okunan metin asla yazılmaz.
+        // Tanı kaydı: %APPDATA%\ClaudeChat\voice-engine.log (küçük tutulur). Okunan metin asla yazılmaz.
         static void Log(string msg)
         {
             try
             {
                 string dir = SafeDir(DataDir());
                 if (dir == null) return;
-                string file = Path.Combine(dir, "ses-motoru.log");
+                string file = Path.Combine(dir, "voice-engine.log");
                 if (IsLink(file)) return;
                 if (File.Exists(file) && new FileInfo(file).Length > 200000) File.Delete(file);
                 string proc = "?";

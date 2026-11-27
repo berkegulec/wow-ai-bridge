@@ -15,9 +15,9 @@ Oyunun içindeki bir pencereden Claude'a soru sorarsın ("Hogger nerede?", "bu g
 
 | Klasör | Ne |
 |---|---|
-| `ClaudeChat/` | Oyun içi addon: sohbet penceresi, sohbetler, minimap simgesi, taşıma katmanı (`Kopru.lua`). |
-| `uygulama/` | Windows uygulaması (C#, .NET 10, WinForms): durum, Claude ayarları, kurulum düğmeleri, etkinlik kaydı, tepsi simgesi. |
-| `ses/` | Görünmez "ClaudeChat" konuşma sesi (SAPI motoru, .NET Framework 4 ile derlenir). |
+| `ClaudeChat/` | Oyun içi addon: sohbet penceresi, sohbetler, minimap simgesi, taşıma katmanı (`Bridge.lua`). |
+| `app/` | Windows uygulaması (C#, .NET 10, WinForms): durum, Claude ayarları, kurulum düğmeleri, etkinlik kaydı, tepsi simgesi. |
+| `voice/` | Görünmez "ClaudeChat" konuşma sesi (SAPI motoru `ClaudeChatVoice.dll`, .NET Framework 4 ile derlenir). |
 
 ## Nasıl çalışır
 
@@ -82,19 +82,19 @@ Ana pencerede durum (oyun klasörü, addon, görünmez gönderim, Claude Code, o
 ## Geliştirme
 
 ```powershell
-dotnet build uygulama\ClaudeWowKoprusu.csproj -c Release
-C:\Windows\Microsoft.NET\Framework64\v4.0.30319\csc.exe /nologo /target:library /optimize+ /codepage:65001 /out:ses\ClaudeChatSes.dll ses\ClaudeChatSes.cs
+dotnet build app\WowAiBridge.csproj -c Release
+C:\Windows\Microsoft.NET\Framework64\v4.0.30319\csc.exe /nologo /target:library /optimize+ /codepage:65001 /out:voice\ClaudeChatVoice.dll voice\ClaudeChatVoice.cs
 ```
 
-Sınama modları (pencere açmadan):
+Sınama modları (pencere açmadan; eski Türkçe adları da çalışır: `--addon-kur`, `--sinama`, `--resim`, `--oturum-sinama`, `--ekran-sinama`, `--yeni-sinama`, `--alti-sinama`, `--cevrimdisi`):
 
-- `ClaudeWowKoprusu.exe --addon-kur "<_forever_ klasörü>"`: addon'u kurar.
-- `ClaudeWowKoprusu.exe --sinama "<_forever_ klasörü>"`: `tts-inbox`a bırakılan tek bir soruyu cevaplar ve sonucu yazar.
-- `ClaudeWowKoprusu.exe --resim <dosya.png>`: pencereyi bir resme çizer.
-- `ClaudeWowKoprusu.exe --oturum-sinama`: sohbet hafızasını gerçek Claude çağrılarıyla dener (aynı sohbette iki soru, sonra kaybolmuş oturum), sonunda sınama oturumlarını siler.
-- `ClaudeWowKoprusu.exe --ekran-sinama`: geçici bir klasördeki büyük sınama resmini bulup küçültür ve Claude'a okutur; resim yokken sorunun yine sorulduğunu dener.
-- `ClaudeWowKoprusu.exe --yeni-sinama`: rehber/hatırlatma ayıklayıcıları, iki yönlü çeviri, rehber adımları, hatırlatma, web araması ilerlemesi ve iptal.
-- `ClaudeWowKoprusu.exe --alti-sinama [--cevrimdisi]`: makro ve eylem çubuğu ayıklayıcıları, posta kutusundaki makrolar ve çubuk yuvaları; `--cevrimdisi` yoksa gerçek çağrılarla makro isteyen soru, yetenek dizilimi isteyen soru (ve dizilim sorulmayınca `@cubuk` olmadığı) ve zindan kartı.
+- `WowAiBridge.exe --install-addon "<_forever_ klasörü>"`: addon'u kurar.
+- `WowAiBridge.exe --bridge-test "<_forever_ klasörü>"`: `tts-inbox`a bırakılan tek bir soruyu cevaplar ve sonucu yazar.
+- `WowAiBridge.exe --snapshot <dosya.png>`: pencereyi bir resme çizer.
+- `WowAiBridge.exe --session-test`: sohbet hafızasını gerçek Claude çağrılarıyla dener (aynı sohbette iki soru, sonra kaybolmuş oturum), sonunda sınama oturumlarını siler.
+- `WowAiBridge.exe --screenshot-test`: geçici bir klasördeki büyük sınama resmini bulup küçültür ve Claude'a okutur; resim yokken sorunun yine sorulduğunu dener.
+- `WowAiBridge.exe --features-test`: rehber/hatırlatma ayıklayıcıları, iki yönlü çeviri, rehber adımları, hatırlatma, web araması ilerlemesi ve iptal.
+- `WowAiBridge.exe --features06-test [--offline]`: makro ve eylem çubuğu ayıklayıcıları, posta kutusundaki makrolar ve çubuk yuvaları; `--offline` yoksa gerçek çağrılarla makro isteyen soru, yetenek dizilimi isteyen soru (ve dizilim sorulmayınca `@cubuk` olmadığı) ve zindan kartı.
 
 Addon'un Lua kontrolleri (Lua 5.1 derlemesi, 200 yerel / 60 upvalue sınırı, sahte oyun API'siyle sınamalar; pencere, ayarlar penceresi ve küçültme şeridi `uitest.py`'de, eylem çubuğu `bartest.py`'de): [tools/lua](tools/lua/README.md).
 
@@ -104,6 +104,6 @@ Claude çağrıları `claude -p --output-format stream-json` ile yapılır: sat�
 
 Geliştiren: [berkegulec](https://github.com/berkegulec) · [github.com/berkegulec/wow-ai-bridge](https://github.com/berkegulec/wow-ai-bridge) · MIT lisansı ([LICENSE](LICENSE))
 
-Oyunda yardım penceresinin "Hakkında" bölümünde (yanında "GitHub'ı kopyala" düğmesi), uygulamada başlığın altında görünür. Yazar ve adres addon'da `ClaudeChat.toc` (`## Author`, `## X-Website`), uygulamada `uygulama/Kunye.cs`.
+Oyunda yardım penceresinin "Hakkında" bölümünde (yanında "GitHub'ı kopyala" düğmesi), uygulamada başlığın altında görünür. Yazar ve adres addon'da `ClaudeChat.toc` (`## Author`, `## X-Website`), uygulamada `app/Credits.cs`.
 
-Uygulama verileri: `%APPDATA%\ClaudeChat` (ayarlar, sistem istemi, son cevaplar, sohbet oturumları, oyun sınaması, kayıt). Addon'un banka/karakter kayıtları ve zindan kartları oyunun `ClaudeChatDB` kayıt dosyasında.
+Uygulama verileri: `%APPDATA%\ClaudeChat` (`settings.json` ayarlar, `system-prompt.txt` sistem istemi, `answers.json` son cevaplar, `history.jsonl` geçmiş, `sessions.json` sohbet oturumları, `game-test.txt` oyun sınaması, `log.txt` kayıt). 0.6.0 ve öncesinden (`ClaudeWowKoprusu.exe`, Türkçe dosya adları) geçerken ilk açılış eski dosyaları yeni adlara, Windows açılışındaki kaydı yeni exe'ye taşır; eski `%LOCALAPPDATA%\Programs\ClaudeWowKoprusu` klasörü sonra silinebilir, **Görünmez gönderim → Güncelle** yeni adlı ses motorunu kurar (o zamana kadar eskisi çalışır). Addon'un banka/karakter kayıtları ve zindan kartları oyunun `ClaudeChatDB` kayıt dosyasında.

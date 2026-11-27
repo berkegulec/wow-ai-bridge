@@ -4,13 +4,13 @@ using System.Text.Json.Serialization;
 using System.Text.RegularExpressions;
 using System.Threading.Channels;
 
-namespace ClaudeWowKoprusu;
+namespace WowAiBridge;
 
 // Köprünün çekirdeği: oyundan gelen soruları toplar (görünmez ses ya da pano),
 // Claude'a sorar, cevabı posta kutularına yazar ve zili çalar. Ayrıca oyunun
 // "uygulama açık mı" sorusu için nabız dosyalarını günceller.
-// Oyun tarafı: ClaudeChat\Kopru.lua.
-class Kopru : IDisposable
+// Oyun tarafı: ClaudeChat\Bridge.lua.
+class Bridge : IDisposable
 {
     public class Request
     {
@@ -111,7 +111,7 @@ class Kopru : IDisposable
     const int KeepAnswers = 10;
     static readonly Regex Message = new(@"CLCH:([^:\s]+):(\d+)/(\d+):([A-Za-z0-9+/=\s]*)", RegexOptions.CultureInvariant);
 
-    readonly Func<Ayarlar> config;
+    readonly Func<AppSettings> config;
     readonly Action<string> log;
     readonly Channel<Request> queue = Channel.CreateUnbounded<Request>();
     readonly Dictionary<string, (string[] Parts, DateTime At)> partial = new();
@@ -128,7 +128,7 @@ class Kopru : IDisposable
     public DateTime? LastRequestAt { get; private set; }
     public bool Busy { get; private set; }
 
-    public Kopru(Func<Ayarlar> config, Action<string> log)
+    public Bridge(Func<AppSettings> config, Action<string> log)
     {
         this.config = config;
         this.log = log;
@@ -137,7 +137,7 @@ class Kopru : IDisposable
 
     public void Start()
     {
-        Directory.CreateDirectory(Yollar.TtsInbox);
+        Directory.CreateDirectory(Paths.TtsInbox);
         inboxTimer = new System.Threading.Timer(_ => PollVoiceInbox(), null, 0, 150);
         beatTimer = new System.Threading.Timer(_ => Beat(), null, 0, 3000);
         _ = Task.Run(Worker);
@@ -151,8 +151,8 @@ class Kopru : IDisposable
         polling = true;
         try
         {
-            Directory.CreateDirectory(Yollar.TtsInbox);
-            foreach (var file in Directory.GetFiles(Yollar.TtsInbox, "*.txt").OrderBy(f => f, StringComparer.Ordinal))
+            Directory.CreateDirectory(Paths.TtsInbox);
+            foreach (var file in Directory.GetFiles(Paths.TtsInbox, "*.txt").OrderBy(f => f, StringComparer.Ordinal))
             {
                 string text;
                 try { text = File.ReadAllText(file, Encoding.UTF8); } catch { continue; }
@@ -162,7 +162,7 @@ class Kopru : IDisposable
         }
         catch (Exception e)
         {
-            log(Dil.T("Ses gelen kutusu okunamadı: ", "Could not read the voice inbox: ") + e.Message);
+            log(Locale.T("Ses gelen kutusu okunamadı: ", "Could not read the voice inbox: ") + e.Message);
         }
         finally
         {
@@ -211,7 +211,7 @@ class Kopru : IDisposable
         }
         catch (Exception e)
         {
-            log(Dil.T("Bozuk soru mesajı atlandı: ", "Skipped a broken question message: ") + e.Message);
+            log(Locale.T("Bozuk soru mesajı atlandı: ", "Skipped a broken question message: ") + e.Message);
         }
         return true;
     }
@@ -222,14 +222,14 @@ class Kopru : IDisposable
         switch (req.Command)
         {
             case "oku": // ses, metnin diline (Lang) göre seçilir
-                string text = Okuyucu.Clean(req.Text);
-                Okuyucu.Speak(text, config(), e => log(Dil.T("Sesli okunamadı: ", "Could not read aloud: ") + e), req.Lang);
-                log(text == "" ? Dil.T("Sesli okuma: okunacak metin boş.", "Reading aloud: the text is empty.")
-                    : Dil.T($"Sesli okunuyor ({text.Length} karakter).", $"Reading aloud ({text.Length} characters)."));
+                string text = Speech.Clean(req.Text);
+                Speech.Speak(text, config(), e => log(Locale.T("Sesli okunamadı: ", "Could not read aloud: ") + e), req.Lang);
+                log(text == "" ? Locale.T("Sesli okuma: okunacak metin boş.", "Reading aloud: the text is empty.")
+                    : Locale.T($"Sesli okunuyor ({text.Length} karakter).", $"Reading aloud ({text.Length} characters)."));
                 break;
             case "sus":
-                Okuyucu.Stop();
-                log(Dil.T("Sesli okuma durduruldu.", "Reading aloud stopped."));
+                Speech.Stop();
+                log(Locale.T("Sesli okuma durduruldu.", "Reading aloud stopped."));
                 break;
             case "iptal": // t = iptal edilen sorunun kimliği
                 CancelRequest(req.Text);
@@ -241,7 +241,7 @@ class Kopru : IDisposable
                 SaveGameTest(req.Text);
                 break;
             default:
-                log(Dil.T("Bilinmeyen komut atlandı: ", "Skipped an unknown command: ") + req.Command);
+                log(Locale.T("Bilinmeyen komut atlandı: ", "Skipped an unknown command: ") + req.Command);
                 break;
         }
     }
@@ -260,7 +260,7 @@ class Kopru : IDisposable
             bytes = Convert.FromBase64String(Regex.Replace(joined, "End$", ""));
         }
         return JsonSerializer.Deserialize<Request>(Encoding.UTF8.GetString(bytes))
-            ?? throw new InvalidDataException(Dil.T("boş istek", "empty request"));
+            ?? throw new InvalidDataException(Locale.T("boş istek", "empty request"));
     }
 
     // ---- Cevaplama ----------------------------------------------------------
@@ -274,7 +274,7 @@ class Kopru : IDisposable
             Received?.Invoke(req);
             var cfg = config();
             StoredAnswer stored;
-            ClaudeIstemci.Answer answer = null;
+            ClaudeClient.Answer answer = null;
             string spoken = null;
             using var cancel = new CancellationTokenSource();
             lock (gate)
@@ -315,12 +315,12 @@ class Kopru : IDisposable
             catch (OperationCanceledException) when (cancel.IsCancellationRequested)
             {
                 // Oyun bu cevabı göstermez; zil yine çalar ki sıradaki cevaplar kaymasın.
-                stored = new StoredAnswer { Id = req.Id, Ok = false, Text = Dil.T(req.Lang, "İptal edildi.", "Canceled.") };
-                log(Dil.T("Soru oyundan iptal edildi.", "The question was canceled in the game."));
+                stored = new StoredAnswer { Id = req.Id, Ok = false, Text = Locale.T(req.Lang, "İptal edildi.", "Canceled.") };
+                log(Locale.T("Soru oyundan iptal edildi.", "The question was canceled in the game."));
             }
             catch (Exception e)
             {
-                // Hata metni oyunda görünür: AskClaude ve ClaudeIstemci onu isteğin dilinde yazar.
+                // Hata metni oyunda görünür: AskClaude ve ClaudeClient onu isteğin dilinde yazar.
                 stored = new StoredAnswer { Id = req.Id, Ok = false, Text = Format(e.Message, cfg.Ascii) };
             }
             finally
@@ -339,16 +339,16 @@ class Kopru : IDisposable
                 Publish(cfg);
                 Ring(cfg.WowDir, req.Signal);
                 if (stored.Ok && cfg.ReadAloud && spoken != null)
-                    Okuyucu.Speak(spoken, cfg, e => log(Dil.T("Sesli okunamadı: ", "Could not read aloud: ") + e), req.Lang);
+                    Speech.Speak(spoken, cfg, e => log(Locale.T("Sesli okunamadı: ", "Could not read aloud: ") + e), req.Lang);
             }
             catch (Exception e)
             {
-                log(Dil.T("Cevap oyuna yazılamadı: ", "Could not write the answer to the game: ") + e.Message);
+                log(Locale.T("Cevap oyuna yazılamadı: ", "Could not write the answer to the game: ") + e.Message);
             }
             Busy = false;
             var activity = new Activity(DateTime.Now, req.Question, stored.Text, stored.Ok, stored.Model, answer?.Seconds ?? 0, req.Source);
-            try { Gecmis.Append(activity); }
-            catch (Exception e) { log(Dil.T("Soru geçmişine yazılamadı: ", "Could not write to the question history: ") + e.Message); }
+            try { History.Append(activity); }
+            catch (Exception e) { log(Locale.T("Soru geçmişine yazılamadı: ", "Could not write to the question history: ") + e.Message); }
             Answered?.Invoke(activity);
         }
     }
@@ -382,14 +382,14 @@ class Kopru : IDisposable
         try
         {
             string wow = config().WowDir;
-            string file = Yollar.StatusFile(wow, "web");
-            if (Yollar.IsWowDir(wow) && File.Exists(file))
-                Dosya.WriteAtomic(file, web ? Dosya.SilentWav() : Dosya.Empty);
+            string file = Paths.StatusFile(wow, "web");
+            if (Paths.IsWowDir(wow) && File.Exists(file))
+                FileUtil.WriteAtomic(file, web ? FileUtil.SilentWav() : FileUtil.Empty);
         }
         catch { /* oyun klasörü o an erişilemez */ }
     }
 
-    // Oyundaki /claude test: sonuç %APPDATA%\ClaudeChat\oyun-sinama.txt dosyasına eklenir,
+    // Oyundaki /claude test: sonuç %APPDATA%\ClaudeChat\game-test.txt dosyasına eklenir,
     // sorunlar günlüğe yazılır. Dosya büyürse yalnız son kısmı kalır.
     public void SaveGameTest(string text)
     {
@@ -398,48 +398,48 @@ class Kopru : IDisposable
         var lines = text.Split('\n');
         try
         {
-            Directory.CreateDirectory(Yollar.DataDir);
-            string file = Yollar.GameTestFile;
+            Directory.CreateDirectory(Paths.DataDir);
+            string file = Paths.GameTestFile;
             string old = File.Exists(file) ? File.ReadAllText(file, Encoding.UTF8) : "";
             if (old.Length > 60000) old = old[^40000..];
-            Dosya.WriteAtomic(file, old + $"=== {DateTime.Now:dd.MM.yyyy HH:mm:ss} ===\n{text}\n\n");
+            FileUtil.WriteAtomic(file, old + $"=== {DateTime.Now:dd.MM.yyyy HH:mm:ss} ===\n{text}\n\n");
         }
         catch (Exception e)
         {
-            log(Dil.T("Oyun sınaması kaydedilemedi: ", "Could not save the game test: ") + e.Message);
+            log(Locale.T("Oyun sınaması kaydedilemedi: ", "Could not save the game test: ") + e.Message);
         }
         if (lines.Length == 1)
         {
-            log(Dil.T("Oyun sınaması: ", "Game test: ") + lines[0]);
+            log(Locale.T("Oyun sınaması: ", "Game test: ") + lines[0]);
             return;
         }
         // Addon İngilizce arayüzde "[problem]" de yazabilir.
         var problems = lines.Select(l => l.StartsWith("[sorun]") ? l["[sorun]".Length..] : l.StartsWith("[problem]") ? l["[problem]".Length..] : null)
             .Where(l => l != null).Select(l => l.Trim()).ToList();
         log(problems.Count == 0
-            ? Dil.T($"Oyun sınaması geldi: {lines.Length} madde, sorun yok (oyun-sinama.txt).", $"Game test received: {lines.Length} items, no problems (oyun-sinama.txt).")
-            : Dil.T($"Oyun sınaması geldi: {problems.Count} sorun: ", $"Game test received: {problems.Count} problems: ") + string.Join("; ", problems));
+            ? Locale.T($"Oyun sınaması geldi: {lines.Length} madde, sorun yok ({Path.GetFileName(Paths.GameTestFile)}).", $"Game test received: {lines.Length} items, no problems ({Path.GetFileName(Paths.GameTestFile)}).")
+            : Locale.T($"Oyun sınaması geldi: {problems.Count} sorun: ", $"Game test received: {problems.Count} problems: ") + string.Join("; ", problems));
     }
 
     // Hafızası açık sohbetin Claude oturumunu bilgisayarda Claude Code'da açar (kopya).
     public void OpenOnPc(string chat)
     {
-        var k = string.IsNullOrWhiteSpace(chat) ? null : Oturumlar.Get(chat.Trim());
+        var k = string.IsNullOrWhiteSpace(chat) ? null : Sessions.Get(chat.Trim());
         if (k == null)
         {
-            log(Dil.T("Bu sohbetin henüz Claude oturumu yok: hafızası açık sohbette önce bir soru sor.",
+            log(Locale.T("Bu sohbetin henüz Claude oturumu yok: hafızası açık sohbette önce bir soru sor.",
                 "This chat has no Claude session yet: ask a question in a chat with memory on first."));
             return;
         }
         try
         {
-            ClaudeIstemci.OpenSession(config(), k.Id);
-            log(Dil.T($"\"{k.Name ?? "Sohbet"}\" Claude Code'da açıldı (kopya; oyundaki sohbet ayrı devam eder).",
+            ClaudeClient.OpenSession(config(), k.Id);
+            log(Locale.T($"\"{k.Name ?? "Sohbet"}\" Claude Code'da açıldı (kopya; oyundaki sohbet ayrı devam eder).",
                 $"\"{k.Name ?? "Chat"}\" opened in Claude Code (a copy; the in-game chat goes on separately)."));
         }
         catch (Exception e)
         {
-            log(Dil.T("Oturum açılamadı: ", "Could not open the session: ") + e.Message);
+            log(Locale.T("Oturum açılamadı: ", "Could not open the session: ") + e.Message);
         }
     }
 
@@ -455,48 +455,48 @@ class Kopru : IDisposable
     // Hafıza kapalıysa (ya da eski addon) tek seferlik çağrı + son konuşmalar.
     // Soruyla ekran görüntüsü istendiyse resmi hazırlar. Bulunamazsa soru yine sorulur,
     // Claude'a da görüntünün alınamadığı söylenir.
-    public static async Task<string> PrepareShot(Ayarlar cfg, Request req, Action<string> log)
+    public static async Task<string> PrepareShot(AppSettings cfg, Request req, Action<string> log)
     {
         if (req.Shot <= 0) return null;
         try
         {
-            string image = await Ekran.Prepare(cfg.WowDir, req.Shot, req.Id);
+            string image = await ScreenCapture.Prepare(cfg.WowDir, req.Shot, req.Id);
             req.ShotState = "var";
             return image;
         }
         catch (Exception e)
         {
             req.ShotState = "yok"; // oyuncuya bunu Claude söyler, cevap dilinde
-            log(Dil.T("Ekran görüntüsü eklenemedi: ", "Could not attach the screenshot: ") + e.Message);
+            log(Locale.T("Ekran görüntüsü eklenemedi: ", "Could not attach the screenshot: ") + e.Message);
             return null;
         }
     }
 
-    public static async Task<ClaudeIstemci.Answer> AskClaude(Ayarlar cfg, Request req, Action<string> log, string image = null,
+    public static async Task<ClaudeClient.Answer> AskClaude(AppSettings cfg, Request req, Action<string> log, string image = null,
         Action<string> progress = null, CancellationToken cancel = default)
     {
         // Oyuna gidecek hata metinleri (bulunamadı, giriş, süre doldu) ve istemler isteğin dilinde.
-        string lang = Dil.Norm(req.Lang);
+        string lang = Locale.Norm(req.Lang);
         if (req.Kind == "tr" || req.Kind == "tren")
         {
             var quick = cfg.Copy();
             quick.Web = false; // çeviri için arama gerekmez, hızlı olsun
-            return await ClaudeIstemci.Ask(quick, Istem.TranslateSystemFor(lang), Istem.Translate(req), progress: progress, cancel: cancel, lang: lang);
+            return await ClaudeClient.Ask(quick, Prompts.TranslateSystemFor(lang), Prompts.Translate(req), progress: progress, cancel: cancel, lang: lang);
         }
         if (req.Kind == "zindan") // zindan kartı: oturumsuz, web araması ayara göre
-            return await ClaudeIstemci.Ask(cfg, Istem.System(lang), Istem.Dungeon(req), progress: progress, cancel: cancel, lang: lang);
+            return await ClaudeClient.Ask(cfg, Prompts.System(lang), Prompts.Dungeon(req), progress: progress, cancel: cancel, lang: lang);
         if (!string.IsNullOrEmpty(req.Kind))
-            throw new InvalidOperationException(Dil.T(lang, "Uygulama bu istek türünü tanımıyor (" + req.Kind + "): uygulamayı güncelle.",
+            throw new InvalidOperationException(Locale.T(lang, "Uygulama bu istek türünü tanımıyor (" + req.Kind + "): uygulamayı güncelle.",
                 "The app does not know this request type (" + req.Kind + "): update WoW AI Bridge."));
 
         string chat = req.Memory && !string.IsNullOrWhiteSpace(req.Chat) ? req.Chat.Trim() : null;
         if (chat == null)
-            return await ClaudeIstemci.Ask(cfg, Istem.System(lang), Istem.Prompt(req, cfg), imagePath: image, progress: progress, cancel: cancel, lang: lang);
+            return await ClaudeClient.Ask(cfg, Prompts.System(lang), Prompts.Prompt(req, cfg), imagePath: image, progress: progress, cancel: cancel, lang: lang);
 
-        var known = Oturumlar.Get(chat);
+        var known = Sessions.Get(chat);
         if (known != null && known.Turns >= MaxSessionTurns)
         {
-            log(Dil.T($"Sohbetin Claude oturumu {known.Turns} soruya ulaştı: yeni oturum açılıyor, son konuşmalar aktarılıyor.",
+            log(Locale.T($"Sohbetin Claude oturumu {known.Turns} soruya ulaştı: yeni oturum açılıyor, son konuşmalar aktarılıyor.",
                 $"The chat's Claude session reached {known.Turns} questions: opening a new session with the recent conversation."));
             known = null;
         }
@@ -504,22 +504,22 @@ class Kopru : IDisposable
         {
             try
             {
-                var a = await ClaudeIstemci.Ask(cfg, Istem.System(lang), Istem.Prompt(req, cfg, withHistory: false), known.Id, resume: true,
+                var a = await ClaudeClient.Ask(cfg, Prompts.System(lang), Prompts.Prompt(req, cfg, withHistory: false), known.Id, resume: true,
                     imagePath: image, progress: progress, cancel: cancel, lang: lang);
-                Oturumlar.Set(chat, a.SessionId ?? known.Id, known.Turns + 1, req.ChatName);
+                Sessions.Set(chat, a.SessionId ?? known.Id, known.Turns + 1, req.ChatName);
                 return a;
             }
-            catch (ClaudeIstemci.SessionMissingException)
+            catch (ClaudeClient.SessionMissingException)
             {
-                log(Dil.T("Sohbetin Claude oturumu bulunamadı: yeni oturum açılıyor, son konuşmalar aktarılıyor.",
+                log(Locale.T("Sohbetin Claude oturumu bulunamadı: yeni oturum açılıyor, son konuşmalar aktarılıyor.",
                     "The chat's Claude session was not found: opening a new session with the recent conversation."));
             }
         }
         string id = Guid.NewGuid().ToString();
-        var b = await ClaudeIstemci.Ask(cfg, Istem.System(lang), Istem.Prompt(req, cfg), id, resume: false,
+        var b = await ClaudeClient.Ask(cfg, Prompts.System(lang), Prompts.Prompt(req, cfg), id, resume: false,
             imagePath: image, progress: progress, cancel: cancel, lang: lang);
-        Oturumlar.Set(chat, b.SessionId ?? id, 1, req.ChatName);
-        log(Dil.T("Bu sohbet için yeni bir Claude oturumu açıldı (hafıza açık).", "Opened a new Claude session for this chat (memory on)."));
+        Sessions.Set(chat, b.SessionId ?? id, 1, req.ChatName);
+        log(Locale.T("Bu sohbet için yeni bir Claude oturumu açıldı (hafıza açık).", "Opened a new Claude session for this chat (memory on)."));
         return b;
     }
 
@@ -754,32 +754,32 @@ class Kopru : IDisposable
     }
 
     // Son cevapları bütün posta kutularına yazar.
-    public void Publish(Ayarlar cfg)
+    public void Publish(AppSettings cfg)
     {
         string wow = cfg.WowDir;
-        if (!Yollar.IsWowDir(wow)) throw new InvalidOperationException(Dil.T("oyun klasörü ayarlı değil", "the game folder is not set"));
+        if (!Paths.IsWowDir(wow)) throw new InvalidOperationException(Locale.T("oyun klasörü ayarlı değil", "the game folder is not set"));
         string source;
         lock (gate) source = InboxSource(answers, cfg);
         var bytes = new UTF8Encoding(false).GetBytes(source);
         int written = 0;
-        for (int i = 1; i <= Yollar.Slots; i++)
+        for (int i = 1; i <= Paths.Slots; i++)
         {
-            string dir = Yollar.SlotDir(wow, i);
+            string dir = Paths.SlotDir(wow, i);
             if (!Directory.Exists(dir)) continue;
-            Dosya.WriteAtomic(Path.Combine(dir, "Inbox.lua"), bytes);
+            FileUtil.WriteAtomic(Path.Combine(dir, "Inbox.lua"), bytes);
             written++;
         }
-        if (written == 0) throw new InvalidOperationException(Dil.T("posta kutuları yok: uygulamada Addon'u kur", "no mailboxes: press Install addon in the app"));
+        if (written == 0) throw new InvalidOperationException(Locale.T("posta kutuları yok: uygulamada Addon'u kur", "no mailboxes: press Install addon in the app"));
     }
 
-    public static string InboxSource(IEnumerable<StoredAnswer> list, Ayarlar cfg)
+    public static string InboxSource(IEnumerable<StoredAnswer> list, AppSettings cfg)
     {
         var sb = new StringBuilder();
         sb.Append("-- WoW AI Bridge tarafından yazıldı. Elle değiştirme.\n");
         sb.Append("ClaudeChat_Inbox = {\n");
         sb.Append("  v = 1,\n");
         sb.Append("  updated = ").Append(DateTimeOffset.UtcNow.ToUnixTimeSeconds()).Append(",\n");
-        sb.Append("  app = { model = ").Append(Lua(Ayarlar.ModelLabel(cfg.Model))).Append(", web = ").Append(cfg.Web ? "true" : "false").Append(" },\n");
+        sb.Append("  app = { model = ").Append(Lua(AppSettings.ModelLabel(cfg.Model))).Append(", web = ").Append(cfg.Web ? "true" : "false").Append(" },\n");
         sb.Append("  answers = {\n");
         foreach (var a in list)
         {
@@ -875,20 +875,20 @@ class Kopru : IDisposable
 
     void Ring(string wow, int index)
     {
-        if (index < 1 || index > Yollar.Signals) return;
-        string file = Yollar.Signal(wow, index);
-        if (File.Exists(file)) Dosya.WriteAtomic(file, Dosya.SilentWav());
+        if (index < 1 || index > Paths.Signals) return;
+        string file = Paths.Signal(wow, index);
+        if (File.Exists(file)) FileUtil.WriteAtomic(file, FileUtil.SilentWav());
     }
 
     void ResetSignals(string wow)
     {
-        if (!Yollar.IsWowDir(wow)) return;
-        for (int i = 1; i <= Yollar.Signals; i++)
+        if (!Paths.IsWowDir(wow)) return;
+        for (int i = 1; i <= Paths.Signals; i++)
         {
-            string file = Yollar.Signal(wow, i);
-            if (File.Exists(file)) Dosya.WriteAtomic(file, Dosya.Empty);
+            string file = Paths.Signal(wow, i);
+            if (File.Exists(file)) FileUtil.WriteAtomic(file, FileUtil.Empty);
         }
-        log(Dil.T("Zil dosyaları sıfırlandı (500 cevap doldu).", "Signal files reset (500 answers reached)."));
+        log(Locale.T("Zil dosyaları sıfırlandı (500 cevap doldu).", "Signal files reset (500 answers reached)."));
     }
 
     // Uygulama açıkken beat1/beat2 sırayla çalar; oyun buna bakıp "uygulama hazır" der.
@@ -900,21 +900,21 @@ class Kopru : IDisposable
         try
         {
             string wow = config().WowDir;
-            if (!Yollar.IsWowDir(wow) || !File.Exists(Yollar.StatusFile(wow, "st"))) return;
+            if (!Paths.IsWowDir(wow) || !File.Exists(Paths.StatusFile(wow, "st"))) return;
             if (++beatTicks % 20 == 0) reasonWritten.Clear(); // arada biri değiştirdiyse tazele
             foreach (var r in new[] { "need-login", "problem" })
             {
                 bool on = r == Reason;
                 if (!reasonWritten.TryGetValue(r, out var was) || was != on)
                 {
-                    Dosya.WriteAtomic(Yollar.StatusFile(wow, r), on ? Dosya.SilentWav() : Dosya.Empty);
+                    FileUtil.WriteAtomic(Paths.StatusFile(wow, r), on ? FileUtil.SilentWav() : FileUtil.Empty);
                     reasonWritten[r] = on;
                 }
             }
             int next = beat == 1 ? 2 : 1;
             // Eskisi önce susar, sonra yenisi çalar: hiçbir an ikisi birden çalmaz.
-            Dosya.WriteAtomic(Yollar.StatusFile(wow, $"beat{beat}"), Dosya.Empty);
-            Dosya.WriteAtomic(Yollar.StatusFile(wow, $"beat{next}"), Dosya.SilentWav());
+            FileUtil.WriteAtomic(Paths.StatusFile(wow, $"beat{beat}"), FileUtil.Empty);
+            FileUtil.WriteAtomic(Paths.StatusFile(wow, $"beat{next}"), FileUtil.SilentWav());
             beat = next;
         }
         catch { /* oyun klasörü o an erişilemez */ }
@@ -926,9 +926,9 @@ class Kopru : IDisposable
         try
         {
             string wow = config().WowDir;
-            if (!Yollar.IsWowDir(wow) || !File.Exists(Yollar.StatusFile(wow, "st"))) return;
+            if (!Paths.IsWowDir(wow) || !File.Exists(Paths.StatusFile(wow, "st"))) return;
             foreach (var name in new[] { "beat1", "beat2", "need-login", "problem" })
-                Dosya.WriteAtomic(Yollar.StatusFile(wow, name), Dosya.Empty);
+                FileUtil.WriteAtomic(Paths.StatusFile(wow, name), FileUtil.Empty);
         }
         catch { }
     }
@@ -941,8 +941,8 @@ class Kopru : IDisposable
     {
         try
         {
-            if (File.Exists(Yollar.AnswersFile))
-                return JsonSerializer.Deserialize<List<StoredAnswer>>(File.ReadAllText(Yollar.AnswersFile)) ?? new();
+            if (File.Exists(Paths.AnswersFile))
+                return JsonSerializer.Deserialize<List<StoredAnswer>>(File.ReadAllText(Paths.AnswersFile)) ?? new();
         }
         catch { }
         return new();
@@ -950,8 +950,8 @@ class Kopru : IDisposable
 
     void SaveAnswers()
     {
-        Directory.CreateDirectory(Yollar.DataDir);
-        Dosya.WriteAtomic(Yollar.AnswersFile, JsonSerializer.Serialize(answers));
+        Directory.CreateDirectory(Paths.DataDir);
+        FileUtil.WriteAtomic(Paths.AnswersFile, JsonSerializer.Serialize(answers));
     }
 
     public void Dispose()
@@ -963,13 +963,13 @@ class Kopru : IDisposable
     }
 }
 
-// Claude'a giden metinler, isteğin dilinde (Kopru.Request.Lang): Türkçe istekte Türkçe,
+// Claude'a giden metinler, isteğin dilinde (Bridge.Request.Lang): Türkçe istekte Türkçe,
 // İngilizce istekte baştan sona İngilizce (İngilizce oynayana giden isteme Türkçe karışmasın).
 // Her kuralın bir Türkçesi, bir İngilizcesi var. Cevabın dili ayrıca her soruda söylenir
 // (AnswerLanguage): kullanıcının kendi sistem istemi iki dilde de aynı gider.
 // Satır işaretleri (@nokta, @adim, @hatirlat seviye/bolge/dakika, @makro ... @makro-son,
-// @cubuk) iki dilde de aynı yazılır: ayrıştırıcılar (Kopru.Extract...) ve addon onları okur.
-static class Istem
+// @cubuk) iki dilde de aynı yazılır: ayrıştırıcılar (Bridge.Extract...) ve addon onları okur.
+static class Prompts
 {
     public const string DefaultSystem =
 @"Sen World of Warcraft: Forever oynayan bir oyuncuya oyunun içinden yardım eden bir asistansın. Cevabın oyundaki küçük bir sohbet penceresinde okunacak.
@@ -1000,13 +1000,13 @@ Writing rules:
 - Write quest, NPC, item and zone names as they appear in the game (usually English); if needed, add a short explanation in the answer language.
 - Do not help with bots, automation, cheats or anything else that breaks Blizzard's rules.";
 
-    public static string DefaultSystemFor(string lang) => Dil.IsEn(lang) ? DefaultSystemEn : DefaultSystem;
+    public static string DefaultSystemFor(string lang) => Locale.IsEn(lang) ? DefaultSystemEn : DefaultSystem;
 
     // Her soruda giden cevap dili satırı. Kullanıcının kendi sistem istemi "Türkçe yaz"
     // diyebilir; bu satır onu geçer. labels: zindan kartı, satır etiketleri olduğu gibi kalır.
     public static string AnswerLanguage(string lang, bool labels = false)
     {
-        if (Dil.IsEn(lang))
+        if (Locale.IsEn(lang))
             return labels
                 ? "ANSWER LANGUAGE: English. Write the whole card in English and keep the line labels exactly as given (even if the system prompt is in another language)."
                 : "ANSWER LANGUAGE: English. Write the whole answer in English (even if the system prompt or the earlier conversation is in another language).";
@@ -1022,9 +1022,9 @@ Writing rules:
     {
         try
         {
-            if (File.Exists(Yollar.SystemPromptFile))
+            if (File.Exists(Paths.SystemPromptFile))
             {
-                string text = File.ReadAllText(Yollar.SystemPromptFile, Encoding.UTF8);
+                string text = File.ReadAllText(Paths.SystemPromptFile, Encoding.UTF8);
                 if (!string.IsNullOrWhiteSpace(text) && !IsDefault(text)) return text;
             }
         }
@@ -1040,9 +1040,9 @@ Writing rules:
     }
 
     // withHistory = false: oturumdan devam ediliyor, önceki konuşma Claude'da zaten var.
-    public static string Prompt(Kopru.Request req, Ayarlar cfg, bool withHistory = true)
+    public static string Prompt(Bridge.Request req, AppSettings cfg, bool withHistory = true)
     {
-        string T(string tr, string en) => Dil.T(req.Lang, tr, en);
+        string T(string tr, string en) => Locale.T(req.Lang, tr, en);
         var sb = new StringBuilder();
         if (withHistory && req.History is { Count: > 0 })
         {
@@ -1133,9 +1133,9 @@ Example:
 - In your answer briefly explain what the macro does; do not repeat the macro lines in the text. At most 3 macros.";
 
     // Zindan kartı: oyunda ekranın kenarındaki küçük kart; satır başındaki etiketler renklenir.
-    public static string Dungeon(Kopru.Request req)
+    public static string Dungeon(Bridge.Request req)
     {
-        string T(string tr, string en) => Dil.T(req.Lang, tr, en);
+        string T(string tr, string en) => Locale.T(req.Lang, tr, en);
         var sb = new StringBuilder();
         sb.AppendLine(T("OYUN BAĞLAMI (addon'un şu an okuduğu bilgiler):", "GAME CONTEXT (what the addon reads right now):"));
         sb.AppendLine(string.IsNullOrWhiteSpace(req.Context) ? T("bilinmiyor", "unknown") : req.Context);
@@ -1228,14 +1228,14 @@ Oyun terimlerini ve kısaltmalarını (LF, LFG, LFM, WTS, WTB, inc, oom, brb, af
 You write only the translation: one line, no quotes, no explanation or preface.
 You know the game terms and abbreviations (such as LF, LFG, LFM, WTS, WTB, inc, oom, brb, afk, ty, np, gz, CC, DPS, tank, heal, pull, wipe, ninja).";
 
-    public static string TranslateSystemFor(string lang) => Dil.IsEn(lang) ? TranslateSystemEn : TranslateSystem;
+    public static string TranslateSystemFor(string lang) => Locale.IsEn(lang) ? TranslateSystemEn : TranslateSystem;
 
     // "tren": oyuncunun yazdığını İngilizce sohbete (kaynak dil Türkçe olmayabilir).
     // "tr": gelen sohbet mesajını oyuncunun diline (req.Lang: Türkçe ya da İngilizce).
     // İstemin kendisi de req.Lang dilinde.
-    public static string Translate(Kopru.Request req)
+    public static string Translate(Bridge.Request req)
     {
-        bool en = Dil.IsEn(req.Lang);
+        bool en = Locale.IsEn(req.Lang);
         if (req.Kind == "tren")
             return en
                 ? "Translate the following text (whatever language it is written in) into the natural, short English that WoW players write in chat; use common game abbreviations where they fit. If the text is already in English, tidy it up for chat and write it.\n\nTEXT: " + req.Question

@@ -11,7 +11,7 @@ Chat with an AI assistant from inside World of Warcraft: Forever. Type a questio
 
 Today the assistant is **Claude** (through Claude Code, using your Claude subscription). Support for **OpenAI Codex** and for direct API keys (Anthropic / OpenAI) is planned.
 
-> Türkçe açıklama: [BENIOKU.md](BENIOKU.md). The in-game addon (**AI Chat**, "AI Sohbet" in Turkish) and the Windows app (**WoW AI Bridge**) come in **English and Turkish**. The language follows the game (Turkish client or WoWTR installed) and Windows, and can be changed in each one's settings ("Dil / Language"); answers come in the addon's language, and in English the whole prompt and game context sent to Claude is English too. In game the command is `/ai` (`/aichat` and `/claude` also work).
+> Türkçe açıklama: [README.tr.md](README.tr.md). The in-game addon (**AI Chat**, "AI Sohbet" in Turkish) and the Windows app (**WoW AI Bridge**) come in **English and Turkish**. The language follows the game (Turkish client or WoWTR installed) and Windows, and can be changed in each one's settings ("Dil / Language"); answers come in the addon's language, and in English the whole prompt and game context sent to Claude is English too. In game the command is `/ai` (`/aichat` and `/claude` also work).
 
 This is an unofficial fan project. It is not affiliated with or endorsed by Blizzard Entertainment, Anthropic or OpenAI.
 
@@ -55,9 +55,9 @@ No keys are sent to the game, game memory is not read, the screen is not read (s
 
 | Folder | What |
 |---|---|
-| `ClaudeChat/` | In-game addon (Lua): chat window, chats, suggestions, guide, cards, transport (`Kopru.lua`). |
-| `uygulama/` | Windows app (C#, .NET 10, WinForms): status, assistant settings, install buttons, activity log, history, sessions, tray icon. |
-| `ses/` | The silent "ClaudeChat" SAPI voice (built with .NET Framework 4). The small prebuilt `ClaudeChatSes.dll` is kept in the repo because the app build bundles it; it is built from `ClaudeChatSes.cs` next to it. |
+| `ClaudeChat/` | In-game addon (Lua): chat window, chats, suggestions, guide, cards, transport (`Bridge.lua`). |
+| `app/` | Windows app (C#, .NET 10, WinForms): status, assistant settings, install buttons, activity log, history, sessions, tray icon. |
+| `voice/` | The silent "ClaudeChat" SAPI voice (built with .NET Framework 4). The small prebuilt `ClaudeChatVoice.dll` is kept in the repo because the app build bundles it; it is built from `ClaudeChatVoice.cs` next to it. |
 
 ## Requirements
 
@@ -69,25 +69,25 @@ No keys are sent to the game, game memory is not read, the screen is not read (s
 ## Build and install
 
 ```powershell
-dotnet publish uygulama\ClaudeWowKoprusu.csproj -c Release -o "$env:LOCALAPPDATA\Programs\ClaudeWowKoprusu"
+dotnet publish app\WowAiBridge.csproj -c Release -o "$env:LOCALAPPDATA\Programs\WowAiBridge"
 ```
 
-Rebuilding the voice (only if you change `ses\ClaudeChatSes.cs`):
+Rebuilding the voice (only if you change `voice\ClaudeChatVoice.cs`):
 
 ```powershell
-C:\Windows\Microsoft.NET\Framework64\v4.0.30319\csc.exe /nologo /target:library /optimize+ /codepage:65001 /out:ses\ClaudeChatSes.dll ses\ClaudeChatSes.cs
+C:\Windows\Microsoft.NET\Framework64\v4.0.30319\csc.exe /nologo /target:library /optimize+ /codepage:65001 /out:voice\ClaudeChatVoice.dll voice\ClaudeChatVoice.cs
 ```
 
-Then start `ClaudeWowKoprusu.exe`:
+Then start `WowAiBridge.exe`:
 
 1. Pick the game folder (the `_forever_` folder with `Wow.exe`) if it was not found.
 2. **Addon → Install.** Fully restart the game afterwards (the game only sees new files at startup).
 3. **Silent sending → Install.** Asks for Windows admin permission once; restart the game afterwards. Without it you press Ctrl+C for every question.
 4. In game: the minimap button or `/ai`. Ask from chat with `/sor <question>`. `/ai yardim` shows help, `/ai test` runs the self-test.
 
-Test modes (no window): `--addon-kur <folder>`, `--sinama <folder>`, `--resim <png>`, `--oturum-sinama`, `--ekran-sinama`, `--yeni-sinama`, `--alti-sinama [--cevrimdisi]`. See [BENIOKU.md](BENIOKU.md) for details.
+Test modes (no window): `--install-addon <folder>`, `--bridge-test <folder>`, `--snapshot <png>`, `--session-test`, `--screenshot-test`, `--features-test`, `--features06-test [--offline]`. The old Turkish flags (`--addon-kur`, `--sinama`, ...) still work. See [README.tr.md](README.tr.md) for details.
 
-App data lives in `%APPDATA%\ClaudeChat` (settings, system prompt, last answers, chat sessions, self-test reports, log). The addon's bank/character records and dungeon cards are in the game's `ClaudeChatDB` saved variables.
+App data lives in `%APPDATA%\ClaudeChat` (`settings.json`, `system-prompt.txt`, `answers.json`, `history.jsonl`, `sessions.json`, `game-test.txt`, `log.txt`). Upgrading from 0.6.0 or older (`ClaudeWowKoprusu.exe`, Turkish file names): the first start moves the old files to the new names and the Windows startup entry to the new exe; the old `%LOCALAPPDATA%\Programs\ClaudeWowKoprusu` folder can then be deleted, and **Silent sending → Update** installs the renamed voice engine (the old one keeps working until then). The addon's bank/character records and dungeon cards are in the game's `ClaudeChatDB` saved variables.
 
 ## Credits
 
@@ -97,6 +97,6 @@ In game the addon is called **AI Chat** / **AI Sohbet** (provider-neutral); inte
 
 ## License
 
-[MIT](LICENSE). Third-party notices: [uygulama/UCUNCU-TARAF.txt](uygulama/UCUNCU-TARAF.txt). The bundled Noto Sans font is under the SIL Open Font License 1.1: [ClaudeChat/Fonts/OFL.txt](ClaudeChat/Fonts/OFL.txt).
+[MIT](LICENSE). Third-party notices: [app/THIRD-PARTY-NOTICES.txt](app/THIRD-PARTY-NOTICES.txt). The bundled Noto Sans font is under the SIL Open Font License 1.1: [ClaudeChat/Fonts/OFL.txt](ClaudeChat/Fonts/OFL.txt).
 
 Lua checks used during development (compile with Lua 5.1, the 200-local and 60-upvalue limits, mock tests including a whole-window UI smoke test and the action bar placement): [tools/lua](tools/lua).

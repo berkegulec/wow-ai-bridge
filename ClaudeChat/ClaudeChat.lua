@@ -1,12 +1,12 @@
 -- ClaudeChat (oyunda "AI Sohbet"): oyun içinden yapay zekâya (bugün Claude) soru sormak için sohbet penceresi.
 --
 -- WoW addon'ları internete çıkamaz ve program başlatamaz. Soruyu Claude'a
--- bilgisayardaki "WoW AI Bridge" uygulaması iletir; taşıma Kopru.lua'da.
+-- bilgisayardaki "WoW AI Bridge" uygulaması iletir; taşıma Bridge.lua'da.
 -- Sohbetler ve pencere ayarları burada (ClaudeChatDB); Claude ayarları (model,
 -- web araması, cevap uzunluğu) uygulamanın penceresinde.
 
 local ADDON_NAME, ns = ...
-local K = ns.Kopru
+local K = ns.Bridge
 
 local GetMetadata = (C_AddOns and C_AddOns.GetAddOnMetadata) or GetAddOnMetadata
 local VERSION = (GetMetadata and GetMetadata(ADDON_NAME, "Version")) or "?"
@@ -3663,7 +3663,7 @@ local function addonPresent(name)
 end
 
 -- Oyunda çalışıp çalışmadığı ancak burada görülebilen şeyleri dener; sonucu
--- pencereye yazar ve uygulamaya gönderir (%APPDATA%\ClaudeChat\oyun-sinama.txt).
+-- pencereye yazar ve uygulamaya gönderir (%APPDATA%\ClaudeChat\game-test.txt).
 function Feat.selfTest()
   frame:Show()
   showChat()
@@ -3731,7 +3731,7 @@ function Feat.selfTest()
   messages:AddMessage("    " .. actionLink("test", 0, 1, L"Sınama: bu bağlantıya tıkla"))
   Tr.print(L"sınama: " .. Tr.link("tt", 1, L"bu bağlantıya tıkla") .. L" (sohbet penceresi bağlantıları)")
   if K:SendCommand("rapor", table.concat(report, "\n")) then
-    display("sys", L"Sonuç uygulamaya da gitti (uygulamanın günlüğünde; dosya: %APPDATA%\\ClaudeChat\\oyun-sinama.txt).")
+    display("sys", L"Sonuç uygulamaya da gitti (uygulamanın günlüğünde; dosya: %APPDATA%\\ClaudeChat\\game-test.txt).")
   else
     display("sys", L"Sonuç uygulamaya gidemedi (görünmez ses kurulu değil); yukarıdaki satırlar yeterli.")
   end

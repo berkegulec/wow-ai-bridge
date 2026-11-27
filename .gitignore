@@ -12,10 +12,10 @@ publish/
 *.zip
 *.pdb
 
-# Ses motoru dışında derlenmiş dosyalar (ses/ClaudeChatSes.dll uygulamanın
+# Ses motoru dışında derlenmiş dosyalar (voice/ClaudeChatVoice.dll uygulamanın
 # derlemesi için gerekli, repoda kalır)
 *.dll
-!ses/ClaudeChatSes.dll
+!voice/ClaudeChatVoice.dll
 
 # Fontlar: WoWTR'nin Türkçe fontu lisanslı (ITC Friz Quadrata); uygulama kurulumda
 # oyuncunun kendi WoWTR'sinden kopyalar, repoya girmez.

@@ -82,7 +82,7 @@ for m in re.finditer(r'^  \[' + LIT + r'\] = ' + LIT + r',$', en_src, re.M):
 
 FMT = re.compile(r"%[-0-9.]*[sdfx%]")
 # Türkçe kalabilecekler: komut adları, dosya adı, dil adı
-ALLOWED_TR = ("/cevir", "oyun-sinama", "Türkçe", "Dil / Language")
+ALLOWED_TR = ("/cevir", "Türkçe", "Dil / Language")
 problems = []
 missing = [k for k in keys if k not in en]
 unused = [k for k in en if k not in keys]

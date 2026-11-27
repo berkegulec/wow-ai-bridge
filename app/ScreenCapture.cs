@@ -1,13 +1,13 @@
 using System.Drawing.Drawing2D;
 using System.Drawing.Imaging;
 
-namespace ClaudeWowKoprusu;
+namespace WowAiBridge;
 
 // Soruyla gelen ekran görüntüsü. Addon oyunun kendi Screenshot() komutunu çağırır,
 // resim oyunun Screenshots klasörüne düşer; addon soruyla birlikte görüntünün alındığı
 // anı (unix saniye) gönderir. Uygulama o ana en yakın resmi bulur, Claude'un rahat
 // okuyacağı boyuta küçültüp sandbox'a yazar. Oyunun kendi dosyasına dokunmaz.
-static class Ekran
+static class ScreenCapture
 {
     const int MaxEdge = 1568; // Claude bundan büyük resmi zaten küçültür; küçük resim daha hızlı gider
     static readonly string[] Types = { ".jpg", ".jpeg", ".png", ".tga" };
@@ -32,9 +32,9 @@ static class Ekran
         }
         // Bu metinler yalnız uygulamanın kaydına düşer (arayüz dili); oyuncuya Claude söyler.
         if (file == null)
-            throw new FileNotFoundException(Dil.T("oyunun Screenshots klasöründe o ana ait resim yok", "no picture from that moment in the game's Screenshots folder"));
+            throw new FileNotFoundException(Locale.T("oyunun Screenshots klasöründe o ana ait resim yok", "no picture from that moment in the game's Screenshots folder"));
         if (file.Extension.Equals(".tga", StringComparison.OrdinalIgnoreCase))
-            throw new InvalidDataException(Dil.T("oyun görüntüyü TGA olarak kaydetti", "the game saved the screenshot as TGA"));
+            throw new InvalidDataException(Locale.T("oyun görüntüyü TGA olarak kaydetti", "the game saved the screenshot as TGA"));
 
         byte[] bytes = await ReadWhenComplete(file.FullName);
         using var source = Image.FromStream(new MemoryStream(bytes));
@@ -47,9 +47,9 @@ static class Ekran
             g.PixelOffsetMode = PixelOffsetMode.HighQuality;
             g.DrawImage(source, 0, 0, w, h);
         }
-        Directory.CreateDirectory(Yollar.SandboxDir);
+        Directory.CreateDirectory(Paths.SandboxDir);
         string safeId = string.Concat((id ?? "x").Where(char.IsLetterOrDigit));
-        string output = Path.Combine(Yollar.SandboxDir, $"ekran-{safeId}.jpg");
+        string output = Path.Combine(Paths.SandboxDir, $"screen-{safeId}.jpg");
         var codec = ImageCodecInfo.GetImageEncoders().First(c => c.FormatID == ImageFormat.Jpeg.Guid);
         using var quality = new EncoderParameters(1);
         quality.Param[0] = new EncoderParameter(System.Drawing.Imaging.Encoder.Quality, 88L);

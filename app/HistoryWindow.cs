@@ -5,12 +5,12 @@ using System.Text.Json;
 using System.Text.Json.Serialization;
 using System.Text.Unicode;
 
-namespace ClaudeWowKoprusu;
+namespace WowAiBridge;
 
 // Soru geçmişi dosyası: %APPDATA%\ClaudeChat\gecmis.jsonl, her cevaplanan soru bir satır.
-static class Gecmis
+static class History
 {
-    public class Kayit
+    public class Entry
     {
         [JsonPropertyName("at")] public DateTimeOffset At { get; set; }
         [JsonPropertyName("q")] public string Question { get; set; }
@@ -27,10 +27,10 @@ static class Gecmis
     // Türkçe harfler dosyada okunur kalsın.
     static readonly JsonSerializerOptions Json = new() { Encoder = JavaScriptEncoder.Create(UnicodeRanges.All) };
 
-    public static void Append(Kopru.Activity a)
+    public static void Append(Bridge.Activity a)
     {
         var at = a.At.AddTicks(-(a.At.Ticks % TimeSpan.TicksPerSecond));
-        var entry = new Kayit
+        var entry = new Entry
         {
             At = new DateTimeOffset(at), Question = a.Question ?? "", Answer = a.Answer ?? "",
             Ok = a.Ok, Model = a.Model, Seconds = Math.Round(a.Seconds, 1), Source = a.Source,
@@ -38,16 +38,16 @@ static class Gecmis
         string line = JsonSerializer.Serialize(entry, Json) + "\n";
         lock (gate)
         {
-            Directory.CreateDirectory(Yollar.DataDir);
-            File.AppendAllText(Yollar.HistoryFile, line, new UTF8Encoding(false));
-            if (new FileInfo(Yollar.HistoryFile).Length > MaxBytes) KeepNewestHalf();
+            Directory.CreateDirectory(Paths.DataDir);
+            File.AppendAllText(Paths.HistoryFile, line, new UTF8Encoding(false));
+            if (new FileInfo(Paths.HistoryFile).Length > MaxBytes) KeepNewestHalf();
         }
     }
 
     // Dosya 5 MB'ı geçince yalnız en yeni yarısı kalır.
     static void KeepNewestHalf()
     {
-        string[] lines = File.ReadAllLines(Yollar.HistoryFile, Encoding.UTF8);
+        string[] lines = File.ReadAllLines(Paths.HistoryFile, Encoding.UTF8);
         long kept = 0;
         int from = lines.Length;
         while (from > 0)
@@ -60,28 +60,28 @@ static class Gecmis
         var sb = new StringBuilder();
         for (int i = from; i < lines.Length; i++)
             if (lines[i].Length > 0) sb.Append(lines[i]).Append('\n');
-        Dosya.WriteAtomic(Yollar.HistoryFile, sb.ToString());
+        FileUtil.WriteAtomic(Paths.HistoryFile, sb.ToString());
     }
 
     // En yeniden eskiye, en çok MaxShown kayıt. Bozuk satırlar atlanır.
-    public static List<Kayit> Load()
+    public static List<Entry> Load()
     {
         string text;
         lock (gate)
         {
-            if (!File.Exists(Yollar.HistoryFile)) return new();
-            using var fs = new FileStream(Yollar.HistoryFile, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+            if (!File.Exists(Paths.HistoryFile)) return new();
+            using var fs = new FileStream(Paths.HistoryFile, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
             using var reader = new StreamReader(fs, Encoding.UTF8);
             text = reader.ReadToEnd();
         }
         string[] lines = text.Split('\n');
-        var list = new List<Kayit>();
+        var list = new List<Entry>();
         for (int i = lines.Length - 1; i >= 0 && list.Count < MaxShown; i--)
         {
             if (string.IsNullOrWhiteSpace(lines[i])) continue;
             try
             {
-                var k = JsonSerializer.Deserialize<Kayit>(lines[i]);
+                var k = JsonSerializer.Deserialize<Entry>(lines[i]);
                 if (k != null) list.Add(k);
             }
             catch { /* yarım ya da bozuk satır */ }
@@ -91,13 +91,13 @@ static class Gecmis
 }
 
 // Geçmiş soruları arayıp okumak için pencere.
-class GecmisPenceresi : Form
+class HistoryWindow : Form
 {
     static readonly Color Bad = Color.FromArgb(205, 60, 60);
     static readonly Color Muted = Color.FromArgb(120, 120, 120);
     // Arama ve tarih arayüz diline göre: Türkçe kültürde "I" ile "i" eşleşmez, İngilizce aramada sorun olur.
-    static CultureInfo Kultur => Dil.En ? CultureInfo.InvariantCulture : CultureInfo.GetCultureInfo("tr-TR");
-    static string DateFormat => Dil.En ? "yyyy-MM-dd HH:mm" : "dd.MM.yyyy HH:mm";
+    static CultureInfo Culture => Locale.En ? CultureInfo.InvariantCulture : CultureInfo.GetCultureInfo("tr-TR");
+    static string DateFormat => Locale.En ? "yyyy-MM-dd HH:mm" : "dd.MM.yyyy HH:mm";
 
     readonly TextBox searchBox, detailBox;
     readonly ListView list;
@@ -105,11 +105,11 @@ class GecmisPenceresi : Form
     readonly Button copyButton;
     readonly SplitContainer split;
     readonly System.Windows.Forms.Timer searchTimer;
-    List<Gecmis.Kayit> all = new();
+    List<History.Entry> all = new();
 
-    public GecmisPenceresi(Icon icon)
+    public HistoryWindow(Icon icon)
     {
-        Text = Dil.T("Soru geçmişi", "Question history");
+        Text = Locale.T("Soru geçmişi", "Question history");
         Icon = icon;
         Font = new Font("Segoe UI", 9.5f);
         AutoScaleMode = AutoScaleMode.Dpi;
@@ -130,7 +130,7 @@ class GecmisPenceresi : Form
         searchBox = new TextBox
         {
             Dock = DockStyle.Fill, Margin = new Padding(0, 2, 10, 2),
-            PlaceholderText = Dil.T("Ara: soruda ya da cevapta geçen bir kelime (ör. Hogger)", "Search: a word in the question or the answer (e.g. Hogger)"),
+            PlaceholderText = Locale.T("Ara: soruda ya da cevapta geçen bir kelime (ör. Hogger)", "Search: a word in the question or the answer (e.g. Hogger)"),
         };
         countLabel = new Label { AutoSize = true, ForeColor = Muted, Anchor = AnchorStyles.Right, Margin = new Padding(0, 5, 0, 0) };
         top.Controls.Add(searchBox, 0, 0);
@@ -144,11 +144,11 @@ class GecmisPenceresi : Form
             Dock = DockStyle.Fill, View = View.Details, FullRowSelect = true, MultiSelect = false, HideSelection = false,
             HeaderStyle = ColumnHeaderStyle.Nonclickable, ShowItemToolTips = true,
         };
-        list.Columns.Add(Dil.T("Tarih", "Date"), 130);
-        list.Columns.Add(Dil.T("Soru", "Question"), 450);
+        list.Columns.Add(Locale.T("Tarih", "Date"), 130);
+        list.Columns.Add(Locale.T("Soru", "Question"), 450);
         list.Columns.Add("Model", 150);
         list.Resize += (_, _) => FitColumns();
-        list.SelectedIndexChanged += (_, _) => ShowDetail(list.SelectedItems.Count > 0 ? (Gecmis.Kayit)list.SelectedItems[0].Tag : null);
+        list.SelectedIndexChanged += (_, _) => ShowDetail(list.SelectedItems.Count > 0 ? (History.Entry)list.SelectedItems[0].Tag : null);
         detailBox = new TextBox
         {
             Dock = DockStyle.Fill, Multiline = true, ReadOnly = true, ScrollBars = ScrollBars.Vertical, WordWrap = true,
@@ -160,9 +160,9 @@ class GecmisPenceresi : Form
 
         // Düğmeler
         var buttons = new FlowLayoutPanel { Dock = DockStyle.Fill, FlowDirection = FlowDirection.RightToLeft, AutoSize = true, WrapContents = false, Margin = new Padding(0, 8, 0, 0) };
-        var close = new Button { Text = Dil.T("Kapat", "Close"), AutoSize = true, Margin = new Padding(6, 0, 0, 0) };
+        var close = new Button { Text = Locale.T("Kapat", "Close"), AutoSize = true, Margin = new Padding(6, 0, 0, 0) };
         close.Click += (_, _) => Close();
-        copyButton = new Button { Text = Dil.T("Kopyala", "Copy"), AutoSize = true, Enabled = false, Margin = new Padding(6, 0, 0, 0) };
+        copyButton = new Button { Text = Locale.T("Kopyala", "Copy"), AutoSize = true, Enabled = false, Margin = new Padding(6, 0, 0, 0) };
         copyButton.Click += (_, _) => CopyAnswer();
         buttons.Controls.AddRange(new Control[] { close, copyButton });
         root.Controls.Add(buttons);
@@ -194,16 +194,16 @@ class GecmisPenceresi : Form
     {
         try
         {
-            SetEntries(Gecmis.Load());
+            SetEntries(History.Load());
         }
         catch (Exception e)
         {
-            SetEntries(new List<Gecmis.Kayit>());
-            detailBox.Text = Dil.T("Geçmiş okunamadı: ", "Could not read the history: ") + e.Message;
+            SetEntries(new List<History.Entry>());
+            detailBox.Text = Locale.T("Geçmiş okunamadı: ", "Could not read the history: ") + e.Message;
         }
     }
 
-    void SetEntries(List<Gecmis.Kayit> entries)
+    void SetEntries(List<History.Entry> entries)
     {
         all = entries;
         Fill();
@@ -217,16 +217,16 @@ class GecmisPenceresi : Form
         list.Items.Clear();
         foreach (var k in shown)
         {
-            var item = new ListViewItem(k.At.LocalDateTime.ToString(DateFormat, Kultur)) { Tag = k, ToolTipText = OneLine(k.Question, 400) };
+            var item = new ListViewItem(k.At.LocalDateTime.ToString(DateFormat, Culture)) { Tag = k, ToolTipText = OneLine(k.Question, 400) };
             item.SubItems.Add(OneLine(k.Question, 200));
-            item.SubItems.Add(k.Ok ? k.Model ?? "" : Dil.T("hata", "error"));
+            item.SubItems.Add(k.Ok ? k.Model ?? "" : Locale.T("hata", "error"));
             if (!k.Ok) item.ForeColor = Bad;
             list.Items.Add(item);
         }
         list.EndUpdate();
-        countLabel.Text = all.Count == 0 ? Dil.T("henüz kayıt yok", "no entries yet")
-            : q == "" ? Dil.T($"{all.Count} kayıt", $"{all.Count} entries")
-            : Dil.T($"{shown.Count} / {all.Count} kayıt", $"{shown.Count} / {all.Count} entries");
+        countLabel.Text = all.Count == 0 ? Locale.T("henüz kayıt yok", "no entries yet")
+            : q == "" ? Locale.T($"{all.Count} kayıt", $"{all.Count} entries")
+            : Locale.T($"{shown.Count} / {all.Count} kayıt", $"{shown.Count} / {all.Count} entries");
         if (list.Items.Count > 0) list.Items[0].Selected = true;
         else ShowDetail(null);
     }
@@ -238,7 +238,7 @@ class GecmisPenceresi : Form
         list.Columns[1].Width = Math.Max(120, rest);
     }
 
-    void ShowDetail(Gecmis.Kayit k)
+    void ShowDetail(History.Entry k)
     {
         copyButton.Enabled = k != null && !string.IsNullOrEmpty(k.Answer);
         if (k == null)
@@ -246,21 +246,21 @@ class GecmisPenceresi : Form
             detailBox.Text = "";
             return;
         }
-        string head = $"{k.At.LocalDateTime.ToString(DateFormat + ":ss", Kultur)} · {(k.Ok ? k.Model ?? "Claude" : Dil.T("hata", "error"))} · {k.Seconds.ToString("0", Kultur)} {Dil.T("sn", "s")} · {SourceLabel(k.Source)}";
-        detailBox.Text = Crlf($"{head}\n\n{Dil.T("Soru", "Question")}:\n{k.Question}\n\n{Dil.T("Cevap", "Answer")}:\n{Plain(k.Answer)}");
+        string head = $"{k.At.LocalDateTime.ToString(DateFormat + ":ss", Culture)} · {(k.Ok ? k.Model ?? "Claude" : Locale.T("hata", "error"))} · {k.Seconds.ToString("0", Culture)} {Locale.T("sn", "s")} · {SourceLabel(k.Source)}";
+        detailBox.Text = Crlf($"{head}\n\n{Locale.T("Soru", "Question")}:\n{k.Question}\n\n{Locale.T("Cevap", "Answer")}:\n{Plain(k.Answer)}");
     }
 
     void CopyAnswer()
     {
         if (list.SelectedItems.Count == 0) return;
-        string answer = Crlf(Plain(((Gecmis.Kayit)list.SelectedItems[0].Tag).Answer));
+        string answer = Crlf(Plain(((History.Entry)list.SelectedItems[0].Tag).Answer));
         if (answer == "") return;
         try { Clipboard.SetText(answer); }
-        catch (Exception e) { MessageBox.Show(this, Dil.T("Panoya kopyalanamadı: ", "Could not copy to the clipboard: ") + e.Message, Text, MessageBoxButtons.OK, MessageBoxIcon.Warning); }
+        catch (Exception e) { MessageBox.Show(this, Locale.T("Panoya kopyalanamadı: ", "Could not copy to the clipboard: ") + e.Message, Text, MessageBoxButtons.OK, MessageBoxIcon.Warning); }
     }
 
     static bool Has(string text, string query) =>
-        Kultur.CompareInfo.IndexOf(text ?? "", query, CompareOptions.IgnoreCase) >= 0;
+        Culture.CompareInfo.IndexOf(text ?? "", query, CompareOptions.IgnoreCase) >= 0;
 
     // Cevaplar oyun biçiminde saklanır: "||" oyunda tek "|" görünür.
     static string Plain(string text) => (text ?? "").Replace("||", "|");
@@ -275,9 +275,9 @@ class GecmisPenceresi : Form
 
     static string SourceLabel(string source) => source switch
     {
-        "pano" => Dil.T("pano", "clipboard"),
-        "ses" => Dil.T("görünmez ses", "silent voice"),
-        null or "" => Dil.T("bilinmiyor", "unknown"),
+        "pano" => Locale.T("pano", "clipboard"),
+        "ses" => Locale.T("görünmez ses", "silent voice"),
+        null or "" => Locale.T("bilinmiyor", "unknown"),
         _ => source,
     };
 }

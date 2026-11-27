@@ -3,10 +3,10 @@ using System.Drawing.Drawing2D;
 using System.Drawing.Imaging;
 using System.Runtime.InteropServices;
 
-namespace ClaudeWowKoprusu;
+namespace WowAiBridge;
 
 // Uygulamanın penceresi: durum, Claude ayarları, etkinlik kaydı ve tepsi simgesi.
-class AnaPencere : Form
+class MainWindow : Form
 {
     static readonly Color Accent = Color.FromArgb(217, 119, 87);
     static readonly Color Good = Color.FromArgb(46, 160, 67);
@@ -20,13 +20,13 @@ class AnaPencere : Form
         public Button Action;
     }
 
-    readonly Ayarlar cfg;
-    readonly Kopru kopru;
+    readonly AppSettings cfg;
+    readonly Bridge bridge;
     readonly NotifyIcon tray;
     readonly Icon appIcon;
     readonly System.Windows.Forms.Timer refreshTimer;
     bool allowShow, exiting, trayTipShown, busyAction;
-    ClaudeIstemci.Status claude;
+    ClaudeClient.Status claude;
     DateTime claudeCheckedAt = DateTime.MinValue;
     string lastAnswerInfo;
 
@@ -36,28 +36,28 @@ class AnaPencere : Form
     RichTextBox logBox;
     TextBox testBox;
     Button testButton;
-    GecmisPenceresi historyWindow;
-    IReadOnlyList<Okuyucu.Ses> speechVoices = Array.Empty<Okuyucu.Ses>();
+    HistoryWindow historyWindow;
+    IReadOnlyList<Speech.Voice> speechVoices = Array.Empty<Speech.Voice>();
     bool fillingVoices;
     // Otomatik ses: cevabın diline uyan ses (Türkçe cevaba Türkçe, İngilizceye İngilizce).
-    static string AutoVoice => Dil.T("Otomatik (cevabın diline göre)", "Automatic (matches the answer language)");
+    static string AutoVoice => Locale.T("Otomatik (cevabın diline göre)", "Automatic (matches the answer language)");
     // Dil seçenekleri, sırası kutudakiyle aynı.
     static readonly string[] LanguageKeys = { "auto", "tr", "en" };
     ComboBox languageBox;
 
-    // snapshot: yalnız görünüş için (--resim): köprü başlamaz, kayıt dosyasına yazılmaz,
+    // snapshot: yalnız görünüş için (--snapshot): köprü başlamaz, kayıt dosyasına yazılmaz,
     // Etkinlik'e örnek satırlar konur. Asıl uygulama açıkken oyunun sorusunu kapmasın.
     readonly bool snapshot;
 
-    public AnaPencere(bool startHidden, bool snapshot = false)
+    public MainWindow(bool startHidden, bool snapshot = false)
     {
         this.snapshot = snapshot;
         allowShow = !startHidden;
-        Directory.CreateDirectory(Yollar.DataDir);
-        cfg = Ayarlar.Load();
-        if (!Yollar.IsWowDir(cfg.WowDir))
+        Directory.CreateDirectory(Paths.DataDir);
+        cfg = AppSettings.Load();
+        if (!Paths.IsWowDir(cfg.WowDir))
         {
-            cfg.WowDir = Yollar.DetectWow();
+            cfg.WowDir = Paths.DetectWow();
             cfg.Save();
         }
 
@@ -74,27 +74,27 @@ class AnaPencere : Form
 
         tray = new NotifyIcon { Icon = appIcon, Text = "WoW AI Bridge", Visible = true };
         var menu = new ContextMenuStrip();
-        menu.Items.Add(Dil.T("Pencereyi aç", "Open window"), null, (_, _) => ShowFromTray());
-        menu.Items.Add(Dil.T("Sesli okumayı durdur", "Stop reading aloud"), null, (_, _) => Okuyucu.Stop());
-        menu.Items.Add(Dil.T("Çıkış", "Exit"), null, (_, _) => ExitApp());
+        menu.Items.Add(Locale.T("Pencereyi aç", "Open window"), null, (_, _) => ShowFromTray());
+        menu.Items.Add(Locale.T("Sesli okumayı durdur", "Stop reading aloud"), null, (_, _) => Speech.Stop());
+        menu.Items.Add(Locale.T("Çıkış", "Exit"), null, (_, _) => ExitApp());
         tray.ContextMenuStrip = menu;
         tray.DoubleClick += (_, _) => ShowFromTray();
 
-        kopru = new Kopru(() => cfg, s => RunOnUi(() => AppendLog(s, Muted)));
-        kopru.Received += r => RunOnUi(() =>
+        bridge = new Bridge(() => cfg, s => RunOnUi(() => AppendLog(s, Muted)));
+        bridge.Received += r => RunOnUi(() =>
         {
-            AppendLog(r.Question, Color.FromArgb(30, 30, 30), LogTag.In, r.Source == "pano" ? Dil.T("pano", "clipboard") : Dil.T("ses", "voice"));
+            AppendLog(r.Question, Color.FromArgb(30, 30, 30), LogTag.In, r.Source == "pano" ? Locale.T("pano", "clipboard") : Locale.T("ses", "voice"));
             RefreshStatus();
         });
-        kopru.Answered += a => RunOnUi(() =>
+        bridge.Answered += a => RunOnUi(() =>
         {
-            lastAnswerInfo = a.Ok ? Dil.T($"son cevap {a.At:HH:mm} · {a.Seconds:0} sn", $"last answer {a.At:HH:mm} · {a.Seconds:0} s")
-                : Dil.T($"son soru {a.At:HH:mm} · hata", $"last question {a.At:HH:mm} · error");
-            if (a.Ok) AppendLog(a.Answer.Replace("||", "|"), Color.FromArgb(30, 30, 30), LogTag.Out, $"{a.Seconds:0} {Dil.T("sn", "s")} · {a.Model}");
+            lastAnswerInfo = a.Ok ? Locale.T($"son cevap {a.At:HH:mm} · {a.Seconds:0} sn", $"last answer {a.At:HH:mm} · {a.Seconds:0} s")
+                : Locale.T($"son soru {a.At:HH:mm} · hata", $"last question {a.At:HH:mm} · error");
+            if (a.Ok) AppendLog(a.Answer.Replace("||", "|"), Color.FromArgb(30, 30, 30), LogTag.Out, $"{a.Seconds:0} {Locale.T("sn", "s")} · {a.Model}");
             else AppendLog(a.Answer, Bad, LogTag.Error);
             RefreshStatus();
         });
-        if (!snapshot) kopru.Start();
+        if (!snapshot) bridge.Start();
         LoadSpeechVoices();
 
         refreshTimer = new System.Windows.Forms.Timer { Interval = 4000 };
@@ -102,14 +102,14 @@ class AnaPencere : Form
         refreshTimer.Start();
 
         if (!IsHandleCreated) CreateHandle(); // tepside başlasa da pano dinlensin
-        AppendLog(Dil.T("Uygulama başladı. Oyundaki sorular buraya düşer.", "App started. Questions from the game show up here."), Muted);
+        AppendLog(Locale.T("Uygulama başladı. Oyundaki sorular buraya düşer.", "App started. Questions from the game show up here."), Muted);
         if (snapshot)
         {
-            AppendLog(Dil.T("Hogger nerede?", "Where is Hogger?"), Color.FromArgb(30, 30, 30), LogTag.In, Dil.T("ses", "voice"));
-            AppendLog(Dil.T("Elwynn Forest'ın güneybatısında, Westbrook Garrison'un güneyinde (25.5, 77.8).",
-                "In southwest Elwynn Forest, south of Westbrook Garrison (25.5, 77.8)."), Color.FromArgb(30, 30, 30), LogTag.Out, Dil.T("9 sn", "9 s") + " · Claude Sonnet 5.5");
-            AppendLog(Dil.T("Farm için skilleri 1-2-3-4 diye diz", "Put my farming skills on 1-2-3-4"), Color.FromArgb(30, 30, 30), LogTag.Test, Dil.T("uygulamadan", "from the app"));
-            AppendLog(Dil.T("Claude 6 dakikada cevap vermedi.", "Claude did not answer in 6 minutes."), Bad, LogTag.Error);
+            AppendLog(Locale.T("Hogger nerede?", "Where is Hogger?"), Color.FromArgb(30, 30, 30), LogTag.In, Locale.T("ses", "voice"));
+            AppendLog(Locale.T("Elwynn Forest'ın güneybatısında, Westbrook Garrison'un güneyinde (25.5, 77.8).",
+                "In southwest Elwynn Forest, south of Westbrook Garrison (25.5, 77.8)."), Color.FromArgb(30, 30, 30), LogTag.Out, Locale.T("9 sn", "9 s") + " · Claude Sonnet 5.5");
+            AppendLog(Locale.T("Farm için skilleri 1-2-3-4 diye diz", "Put my farming skills on 1-2-3-4"), Color.FromArgb(30, 30, 30), LogTag.Test, Locale.T("uygulamadan", "from the app"));
+            AppendLog(Locale.T("Claude 6 dakikada cevap vermedi.", "Claude did not answer in 6 minutes."), Bad, LogTag.Error);
         }
         RefreshStatus();
         _ = CheckClaude();
@@ -125,7 +125,7 @@ class AnaPencere : Form
         settingsForm.Show(this);
     }
 
-    // --resim: ayarlar penceresini de ekrana getirmeden çizer.
+    // --snapshot: ayarlar penceresini de ekrana getirmeden çizer.
     public void SnapshotSettings(string png)
     {
         settingsForm.StartPosition = FormStartPosition.Manual;
@@ -153,7 +153,7 @@ class AnaPencere : Form
         header.Controls.Add(new Label { Text = "WoW AI Bridge", Font = new Font("Segoe UI Semibold", 16f), ForeColor = Accent, AutoSize = true, Margin = new Padding(0) });
         header.Controls.Add(new Label
         {
-            Text = Dil.T("Oyundaki AI Sohbet addon'unun bilgisayar tarafı: açık kaldıkça soruları yapay zekaya iletir, cevabı oyuna koyar.",
+            Text = Locale.T("Oyundaki AI Sohbet addon'unun bilgisayar tarafı: açık kaldıkça soruları yapay zekaya iletir, cevabı oyuna koyar.",
                 "The PC side of the in-game AI Chat addon: while it runs, it passes your questions to the AI and puts the answers into the game."),
             ForeColor = Muted, AutoSize = true, MaximumSize = new Size(760, 0), Margin = new Padding(2, 2, 0, 0),
         });
@@ -166,12 +166,12 @@ class AnaPencere : Form
         statusGrid.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 150));
         statusGrid.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
         statusGrid.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
-        rowWow = AddRow(statusGrid, Dil.T("Oyun klasörü", "Game folder"), Dil.T("Değiştir…", "Change…"), OnWowFolder);
-        rowAddon = AddRow(statusGrid, "Addon", Dil.T("Kur", "Install addon"), OnAddon);
-        rowVoice = AddRow(statusGrid, Dil.T("Görünmez gönderim", "Silent sending"), Dil.T("Kur", "Install"), OnVoice);
-        rowClaude = AddRow(statusGrid, "Claude Code", Dil.T("Yenile", "Refresh"), OnClaude);
-        rowGame = AddRow(statusGrid, Dil.T("Oyun bağlantısı", "Game link"), Dil.T("Kayıtlar", "Logs"), (_, _) => OpenFolder(Yollar.DataDir));
-        root.Controls.Add(Group(Dil.T("Durum", "Status"), statusGrid));
+        rowWow = AddRow(statusGrid, Locale.T("Oyun klasörü", "Game folder"), Locale.T("Değiştir…", "Change…"), OnWowFolder);
+        rowAddon = AddRow(statusGrid, "Addon", Locale.T("Kur", "Install addon"), OnAddon);
+        rowVoice = AddRow(statusGrid, Locale.T("Görünmez gönderim", "Silent sending"), Locale.T("Kur", "Install"), OnVoice);
+        rowClaude = AddRow(statusGrid, "Claude Code", Locale.T("Yenile", "Refresh"), OnClaude);
+        rowGame = AddRow(statusGrid, Locale.T("Oyun bağlantısı", "Game link"), Locale.T("Kayıtlar", "Logs"), (_, _) => OpenFolder(Paths.DataDir));
+        root.Controls.Add(Group(Locale.T("Durum", "Status"), statusGrid));
 
         // Claude ayarları
         var settings = Grid(3);
@@ -179,26 +179,26 @@ class AnaPencere : Form
         settings.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
         settings.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
 
-        modelBox = Combo(Ayarlar.Models.Select(m => m.Label), Array.FindIndex(Ayarlar.Models, m => m.Key == (cfg.Model ?? "")));
-        modelBox.SelectedIndexChanged += (_, _) => { cfg.Model = Ayarlar.Models[modelBox.SelectedIndex].Key; SettingsChanged(); };
+        modelBox = Combo(AppSettings.Models.Select(m => m.Label), Array.FindIndex(AppSettings.Models, m => m.Key == (cfg.Model ?? "")));
+        modelBox.SelectedIndexChanged += (_, _) => { cfg.Model = AppSettings.Models[modelBox.SelectedIndex].Key; SettingsChanged(); };
         AddSetting(settings, "Model", modelBox);
 
-        lengthBox = Combo(Ayarlar.Lengths.Select(m => m.Label), Array.FindIndex(Ayarlar.Lengths, m => m.Key == cfg.Length));
-        lengthBox.SelectedIndexChanged += (_, _) => { cfg.Length = Ayarlar.Lengths[lengthBox.SelectedIndex].Key; SettingsChanged(); };
-        AddSetting(settings, Dil.T("Cevap uzunluğu", "Answer length"), lengthBox);
+        lengthBox = Combo(AppSettings.Lengths.Select(m => m.Label), Array.FindIndex(AppSettings.Lengths, m => m.Key == cfg.Length));
+        lengthBox.SelectedIndexChanged += (_, _) => { cfg.Length = AppSettings.Lengths[lengthBox.SelectedIndex].Key; SettingsChanged(); };
+        AddSetting(settings, Locale.T("Cevap uzunluğu", "Answer length"), lengthBox);
 
-        webBox = Check(Dil.T("Forever'a özgü yeni içerik için web'de ara (Wowhead, wiki). Cevaplar biraz daha geç gelir.",
+        webBox = Check(Locale.T("Forever'a özgü yeni içerik için web'de ara (Wowhead, wiki). Cevaplar biraz daha geç gelir.",
             "Search the web for new Forever-only content (Wowhead, wiki). Answers take a little longer."), cfg.Web);
         webBox.CheckedChanged += (_, _) => { cfg.Web = webBox.Checked; SettingsChanged(); };
-        AddSetting(settings, Dil.T("Web araması", "Web search"), webBox);
+        AddSetting(settings, Locale.T("Web araması", "Web search"), webBox);
 
-        asciiBox = Check(Dil.T("Türkçe harfleri sadeleştir (ğ → g, ş → s, ı → i). Oyunda harfler kutu gibi görünürse aç.",
+        asciiBox = Check(Locale.T("Türkçe harfleri sadeleştir (ğ → g, ş → s, ı → i). Oyunda harfler kutu gibi görünürse aç.",
             "Simplify Turkish letters (ğ → g, ş → s, ı → i). Turn on if letters show up as boxes in the game."), cfg.Ascii);
         asciiBox.CheckedChanged += (_, _) => { cfg.Ascii = asciiBox.Checked; SettingsChanged(); };
-        AddSetting(settings, Dil.T("Harfler", "Letters"), asciiBox);
+        AddSetting(settings, Locale.T("Harfler", "Letters"), asciiBox);
 
         var speech = new FlowLayoutPanel { AutoSize = true, WrapContents = false, Margin = new Padding(0) };
-        readAloudBox = Check(Dil.T("Cevapları sesli oku", "Read answers aloud"), cfg.ReadAloud);
+        readAloudBox = Check(Locale.T("Cevapları sesli oku", "Read answers aloud"), cfg.ReadAloud);
         readAloudBox.Margin = new Padding(0, 6, 14, 2);
         readAloudBox.CheckedChanged += (_, _) => { cfg.ReadAloud = readAloudBox.Checked; cfg.Save(); };
         speechVoiceBox = Combo(new[] { AutoVoice }, 0);
@@ -211,45 +211,45 @@ class AnaPencere : Form
             cfg.SpeechVoice = i >= 0 && i < speechVoices.Count ? speechVoices[i].Id : "";
             cfg.Save();
         };
-        var tryVoice = new Button { Text = Dil.T("Dene", "Try"), AutoSize = true, Margin = new Padding(6, 2, 0, 2) };
-        tryVoice.Click += (_, _) => Okuyucu.Speak(Okuyucu.Sample, cfg, e => RunOnUi(() => AppendLog(Dil.T("Sesli okunamadı: ", "Could not read aloud: ") + e, Bad)), Dil.Code);
-        var stopVoice = new Button { Text = Dil.T("Durdur", "Stop"), AutoSize = true, Margin = new Padding(6, 2, 0, 2) };
-        stopVoice.Click += (_, _) => Okuyucu.Stop();
+        var tryVoice = new Button { Text = Locale.T("Dene", "Try"), AutoSize = true, Margin = new Padding(6, 2, 0, 2) };
+        tryVoice.Click += (_, _) => Speech.Speak(Speech.Sample, cfg, e => RunOnUi(() => AppendLog(Locale.T("Sesli okunamadı: ", "Could not read aloud: ") + e, Bad)), Locale.Code);
+        var stopVoice = new Button { Text = Locale.T("Durdur", "Stop"), AutoSize = true, Margin = new Padding(6, 2, 0, 2) };
+        stopVoice.Click += (_, _) => Speech.Stop();
         speech.Controls.AddRange(new Control[] { readAloudBox, speechVoiceBox, tryVoice, stopVoice });
-        AddSetting(settings, Dil.T("Sesli okuma", "Reading aloud"), speech);
+        AddSetting(settings, Locale.T("Sesli okuma", "Reading aloud"), speech);
 
-        var promptButton = new Button { Text = Dil.T("Sistem istemini düzenle…", "Edit the system prompt…"), AutoSize = true };
+        var promptButton = new Button { Text = Locale.T("Sistem istemini düzenle…", "Edit the system prompt…"), AutoSize = true };
         promptButton.Click += (_, _) => EditSystemPrompt();
-        AddSetting(settings, Dil.T("Claude'un talimatı", "Claude's instructions"), promptButton);
-        settingsRoot.Controls.Add(Group(Dil.T("Claude ayarları", "Claude settings"), settings));
+        AddSetting(settings, Locale.T("Claude'un talimatı", "Claude's instructions"), promptButton);
+        settingsRoot.Controls.Add(Group(Locale.T("Claude ayarları", "Claude settings"), settings));
 
         // Uygulama
         var appFlow = new FlowLayoutPanel { FlowDirection = FlowDirection.TopDown, AutoSize = true, Dock = DockStyle.Fill, WrapContents = false };
         // Arayüz dili: iki dilde yazılı, yanlış dil seçilse de bulunur. Cevap dili oyundaki seçime uyar.
         var languageRow = new FlowLayoutPanel { AutoSize = true, WrapContents = false, Margin = new Padding(0, 0, 0, 2) };
         languageRow.Controls.Add(new Label { Text = "Dil / Language", AutoSize = true, Font = new Font(Font, FontStyle.Bold), Margin = new Padding(0, 7, 10, 3) });
-        languageBox = Combo(new[] { Dil.T("Otomatik (Windows'un dili)", "Automatic (Windows language)"), "Türkçe", "English" },
+        languageBox = Combo(new[] { Locale.T("Otomatik (Windows'un dili)", "Automatic (Windows language)"), "Türkçe", "English" },
             Array.IndexOf(LanguageKeys, (cfg.Language ?? "auto").Trim().ToLowerInvariant()));
         languageBox.Width = 240;
         languageBox.SelectedIndexChanged += (_, _) => OnLanguage(); // ilk seçimden sonra bağlanır: açılışta kayıt yapılmaz
         languageRow.Controls.Add(languageBox);
         appFlow.Controls.Add(languageRow);
-        autoStartBox = Check(Dil.T("Windows açılınca başlat (sistem tepsisinde, pencere açılmadan)",
-            "Start with Windows (in the system tray, without opening the window)"), Kurulum.AutoStart);
+        autoStartBox = Check(Locale.T("Windows açılınca başlat (sistem tepsisinde, pencere açılmadan)",
+            "Start with Windows (in the system tray, without opening the window)"), Installer.AutoStart);
         autoStartBox.CheckedChanged += (_, _) =>
         {
-            try { Kurulum.AutoStart = autoStartBox.Checked; }
-            catch (Exception e) { AppendLog(Dil.T("Windows açılışı ayarlanamadı: ", "Could not set Windows startup: ") + e.Message, Bad); }
+            try { Installer.AutoStart = autoStartBox.Checked; }
+            catch (Exception e) { AppendLog(Locale.T("Windows açılışı ayarlanamadı: ", "Could not set Windows startup: ") + e.Message, Bad); }
         };
-        trayBox = Check(Dil.T("Pencereyi kapatınca sistem tepsisinde çalışmaya devam et", "Keep running in the system tray when the window is closed"), cfg.KeepInTray);
+        trayBox = Check(Locale.T("Pencereyi kapatınca sistem tepsisinde çalışmaya devam et", "Keep running in the system tray when the window is closed"), cfg.KeepInTray);
         trayBox.CheckedChanged += (_, _) => { cfg.KeepInTray = trayBox.Checked; cfg.Save(); };
         appFlow.Controls.Add(autoStartBox);
         appFlow.Controls.Add(trayBox);
-        settingsRoot.Controls.Add(Group(Dil.T("Uygulama", "App"), appFlow));
+        settingsRoot.Controls.Add(Group(Locale.T("Uygulama", "App"), appFlow));
         settingsRoot.Controls.Add(CreditsLabel(new Padding(6, 2, 0, 4)));
         settingsForm = new Form
         {
-            Text = Dil.T("Ayarlar · WoW AI Bridge", "Settings · WoW AI Bridge"), Icon = appIcon, Font = Font, ShowInTaskbar = false, StartPosition = FormStartPosition.CenterParent,
+            Text = Locale.T("Ayarlar · WoW AI Bridge", "Settings · WoW AI Bridge"), Icon = appIcon, Font = Font, ShowInTaskbar = false, StartPosition = FormStartPosition.CenterParent,
             FormBorderStyle = FormBorderStyle.FixedDialog, MaximizeBox = false, MinimizeBox = false,
             AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink, BackColor = BackColor,
         };
@@ -276,23 +276,23 @@ class AnaPencere : Form
         testBox = new TextBox
         {
             Dock = DockStyle.Fill, Margin = new Padding(0, 6, 6, 0),
-            PlaceholderText = Dil.T("Oyunu açmadan dene: bir soru yaz (ör. Hogger nerede?)", "Try without the game: type a question (e.g. Where is Hogger?)"),
+            PlaceholderText = Locale.T("Oyunu açmadan dene: bir soru yaz (ör. Hogger nerede?)", "Try without the game: type a question (e.g. Where is Hogger?)"),
         };
         testBox.KeyDown += (_, e) => { if (e.KeyCode == Keys.Enter) { e.SuppressKeyPress = true; _ = RunTest(); } };
-        testButton = new Button { Text = Dil.T("Claude'a sor", "Ask Claude"), AutoSize = true, Margin = new Padding(0, 5, 0, 0) };
+        testButton = new Button { Text = Locale.T("Claude'a sor", "Ask Claude"), AutoSize = true, Margin = new Padding(0, 5, 0, 0) };
         testButton.Click += (_, _) => _ = RunTest();
-        var historyButton = new Button { Text = Dil.T("Geçmiş", "History"), AutoSize = true, Margin = new Padding(6, 5, 0, 0) };
+        var historyButton = new Button { Text = Locale.T("Geçmiş", "History"), AutoSize = true, Margin = new Padding(6, 5, 0, 0) };
         historyButton.Click += (_, _) => OpenHistory();
-        var sessionsButton = new Button { Text = Dil.T("Oturumlar", "Sessions"), AutoSize = true, Margin = new Padding(6, 5, 0, 0) };
+        var sessionsButton = new Button { Text = Locale.T("Oturumlar", "Sessions"), AutoSize = true, Margin = new Padding(6, 5, 0, 0) };
         sessionsButton.Click += (_, _) => OpenSessions();
-        var settingsButton = new Button { Text = Dil.T("Ayarlar", "Settings"), AutoSize = true, Margin = new Padding(6, 5, 0, 0) };
+        var settingsButton = new Button { Text = Locale.T("Ayarlar", "Settings"), AutoSize = true, Margin = new Padding(6, 5, 0, 0) };
         settingsButton.Click += (_, _) => OpenSettings();
         var historyButtons = new FlowLayoutPanel { AutoSize = true, WrapContents = false, Margin = Padding.Empty };
         historyButtons.Controls.AddRange(new Control[] { historyButton, sessionsButton, settingsButton });
         activity.Controls.Add(testBox, 0, 1);
         activity.Controls.Add(testButton, 1, 1);
         activity.Controls.Add(historyButtons, 2, 1);
-        var activityGroup = Group(Dil.T("Etkinlik", "Activity"), activity);
+        var activityGroup = Group(Locale.T("Etkinlik", "Activity"), activity);
         activityGroup.Dock = DockStyle.Fill;
         activityGroup.AutoSize = false;
         root.Controls.Add(activityGroup);
@@ -370,12 +370,12 @@ class AnaPencere : Form
     {
         var credits = new LinkLabel
         {
-            Text = Dil.T($"Sürüm {Kunye.Version} · Geliştiren: {Kunye.Author} · GitHub", $"Version {Kunye.Version} · Made by {Kunye.Author} · GitHub"),
+            Text = Locale.T($"Sürüm {Credits.Version} · Geliştiren: {Credits.Author} · GitHub", $"Version {Credits.Version} · Made by {Credits.Author} · GitHub"),
             ForeColor = Muted, LinkColor = Accent, ActiveLinkColor = Accent, AutoSize = true, Margin = margin,
         };
         credits.Links.Clear();
-        credits.Links.Add(credits.Text.IndexOf(Kunye.Author), Kunye.Author.Length, Kunye.AuthorUrl);
-        credits.Links.Add(credits.Text.LastIndexOf("GitHub"), "GitHub".Length, Kunye.RepoUrl);
+        credits.Links.Add(credits.Text.IndexOf(Credits.Author), Credits.Author.Length, Credits.AuthorUrl);
+        credits.Links.Add(credits.Text.LastIndexOf("GitHub"), "GitHub".Length, Credits.RepoUrl);
         credits.LinkClicked += (_, e) =>
         {
             try { System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo((string)e.Link.LinkData) { UseShellExecute = true }); }
@@ -389,68 +389,72 @@ class AnaPencere : Form
     void RefreshStatus()
     {
         string wow = cfg.WowDir;
-        bool hasWow = Yollar.IsWowDir(wow);
-        Set(rowWow, hasWow ? Good : Bad, hasWow ? wow : Dil.T("WoW Forever klasörü bulunamadı. Değiştir'e basıp _forever_ klasörünü seç.",
-            "WoW Forever folder not found. Press Change… and pick the _forever_ folder."), Dil.T("Değiştir…", "Change…"), !busyAction);
+        bool hasWow = Paths.IsWowDir(wow);
+        Set(rowWow, hasWow ? Good : Bad, hasWow ? wow : Locale.T("WoW Forever klasörü bulunamadı. Değiştir'e basıp _forever_ klasörünü seç.",
+            "WoW Forever folder not found. Press Change… and pick the _forever_ folder."), Locale.T("Değiştir…", "Change…"), !busyAction);
 
-        string install = Dil.T("Kur", "Install"), installAddon = Dil.T("Kur", "Install addon"); // oyundaki addon metinleriyle aynı ad
+        string install = Locale.T("Kur", "Install"), installAddon = Locale.T("Kur", "Install addon"); // oyundaki addon metinleriyle aynı ad
         if (!hasWow)
         {
-            Set(rowAddon, Muted, Dil.T("Önce oyun klasörünü seç.", "Pick the game folder first."), installAddon, false);
+            Set(rowAddon, Muted, Locale.T("Önce oyun klasörünü seç.", "Pick the game folder first."), installAddon, false);
         }
         else
         {
-            string installed = Kurulum.InstalledAddonVersion(wow);
-            string bundled = Kurulum.BundledAddonVersion;
+            string installed = Installer.InstalledAddonVersion(wow);
+            string bundled = Installer.BundledAddonVersion;
             if (installed == null)
-                Set(rowAddon, Bad, Dil.T("Kurulu değil.", "Not installed."), installAddon, !busyAction);
+                Set(rowAddon, Bad, Locale.T("Kurulu değil.", "Not installed."), installAddon, !busyAction);
             else if (installed != bundled)
-                Set(rowAddon, Warn, Dil.T($"Eski sürüm ({installed}); yenisi {bundled}.", $"Old version ({installed}); the new one is {bundled}."),
-                    Dil.T("Güncelle", "Update"), !busyAction);
-            else if (!Kurulum.IsAddonComplete(wow))
-                Set(rowAddon, Warn, Dil.T($"Sürüm {installed}, ama bazı dosyalar eksik.", $"Version {installed}, but some files are missing."),
-                    Dil.T("Onar", "Repair"), !busyAction);
+                Set(rowAddon, Warn, Locale.T($"Eski sürüm ({installed}); yenisi {bundled}.", $"Old version ({installed}); the new one is {bundled}."),
+                    Locale.T("Güncelle", "Update"), !busyAction);
+            else if (!Installer.IsAddonComplete(wow))
+                Set(rowAddon, Warn, Locale.T($"Sürüm {installed}, ama bazı dosyalar eksik.", $"Version {installed}, but some files are missing."),
+                    Locale.T("Onar", "Repair"), !busyAction);
             else
-                Set(rowAddon, Good, Dil.T($"Kurulu (sürüm {installed}). Kurduktan sonra oyunu bir kez tamamen kapatıp aç.",
-                    $"Installed (version {installed}). After installing, fully quit and restart the game once."), Dil.T("Yeniden kur", "Reinstall"), !busyAction);
+                Set(rowAddon, Good, Locale.T($"Kurulu (sürüm {installed}). Kurduktan sonra oyunu bir kez tamamen kapatıp aç.",
+                    $"Installed (version {installed}). After installing, fully quit and restart the game once."), Locale.T("Yeniden kur", "Reinstall"), !busyAction);
         }
 
-        if (Kurulum.IsVoiceInstalled())
-            Set(rowVoice, Good, Dil.T("Kurulu: oyundaki sorular görünmez gönderilir.", "Installed: questions from the game are sent silently."),
-                Dil.T("Kaldır", "Remove"), !busyAction);
+        var voice = Installer.GetVoiceState();
+        if (voice == Installer.VoiceState.Current)
+            Set(rowVoice, Good, Locale.T("Kurulu: oyundaki sorular görünmez gönderilir.", "Installed: questions from the game are sent silently."),
+                Locale.T("Kaldır", "Remove"), !busyAction);
+        else if (voice == Installer.VoiceState.Outdated)
+            Set(rowVoice, Warn, Locale.T("Eski sürümü kurulu (çalışıyor). Güncelle bir kez yönetici izni ister.",
+                "An older version is installed (it still works). Update asks for administrator permission once."), Locale.T("Güncelle", "Update"), !busyAction);
         else
-            Set(rowVoice, Warn, Dil.T("Kurulu değil: oyunda her soruda Ctrl+C gerekir. Kur bir kez yönetici izni ister.",
+            Set(rowVoice, Warn, Locale.T("Kurulu değil: oyunda her soruda Ctrl+C gerekir. Kur bir kez yönetici izni ister.",
                 "Not installed: every question in the game needs Ctrl+C. Install asks for administrator permission once."), install, !busyAction);
 
-        string refresh = Dil.T("Yenile", "Refresh");
+        string refresh = Locale.T("Yenile", "Refresh");
         if (claude == null)
-            Set(rowClaude, Muted, Dil.T("Kontrol ediliyor…", "Checking…"), refresh, false);
+            Set(rowClaude, Muted, Locale.T("Kontrol ediliyor…", "Checking…"), refresh, false);
         else if (claude.Path == null)
-            Set(rowClaude, Bad, Dil.T("Claude Code bulunamadı.", "Claude Code was not found."), install, !busyAction);
+            Set(rowClaude, Bad, Locale.T("Claude Code bulunamadı.", "Claude Code was not found."), install, !busyAction);
         else if (!claude.LoggedIn)
-            Set(rowClaude, Warn, $"{claude.Version} · {Dil.T("giriş yapılmamış", "not logged in")}{(claude.Error != null ? " (" + claude.Error + ")" : "")}",
-                Dil.T("Giriş yap", "Log in"), !busyAction);
+            Set(rowClaude, Warn, $"{claude.Version} · {Locale.T("giriş yapılmamış", "not logged in")}{(claude.Error != null ? " (" + claude.Error + ")" : "")}",
+                Locale.T("Giriş yap", "Log in"), !busyAction);
         else
-            Set(rowClaude, Good, $"{claude.Version} · {Dil.T("giriş yapıldı", "logged in")} ({MethodLabel(claude.Method)})", refresh, !busyAction);
+            Set(rowClaude, Good, $"{claude.Version} · {Locale.T("giriş yapıldı", "logged in")} ({MethodLabel(claude.Method)})", refresh, !busyAction);
 
-        bool running = Yollar.IsWowRunning(hasWow ? wow : null, window: true); // kapanmakta olan oyun sayılmaz
-        string game = running ? Dil.T("Oyun açık", "Game running") : Dil.T("Oyun kapalı", "Game closed");
-        if (kopru != null && kopru.Busy) game += Dil.T(" · Claude düşünüyor…", " · Claude is thinking…");
+        bool running = Paths.IsWowRunning(hasWow ? wow : null, window: true); // kapanmakta olan oyun sayılmaz
+        string game = running ? Locale.T("Oyun açık", "Game running") : Locale.T("Oyun kapalı", "Game closed");
+        if (bridge != null && bridge.Busy) game += Locale.T(" · Claude düşünüyor…", " · Claude is thinking…");
         else if (lastAnswerInfo != null) game += " · " + lastAnswerInfo;
-        else game += Dil.T(" · henüz soru gelmedi", " · no questions yet");
-        Set(rowGame, running ? Good : Muted, game, Dil.T("Kayıtlar", "Logs"));
+        else game += Locale.T(" · henüz soru gelmedi", " · no questions yet");
+        Set(rowGame, running ? Good : Muted, game, Locale.T("Kayıtlar", "Logs"));
 
-        if (kopru != null)
+        if (bridge != null)
         {
-            kopru.Reason = claude == null ? null : claude.Path == null ? "problem" : !claude.LoggedIn ? "need-login" : null;
+            bridge.Reason = claude == null ? null : claude.Path == null ? "problem" : !claude.LoggedIn ? "need-login" : null;
         }
         if (DateTime.Now - claudeCheckedAt > TimeSpan.FromMinutes(10)) _ = CheckClaude();
     }
 
     static string MethodLabel(string method) => method switch
     {
-        "claude.ai" => Dil.T("Claude aboneliği", "Claude subscription"),
-        "oauth_token" => Dil.T("Claude aboneliği", "Claude subscription"),
+        "claude.ai" => Locale.T("Claude aboneliği", "Claude subscription"),
+        "oauth_token" => Locale.T("Claude aboneliği", "Claude subscription"),
         null => "Claude",
         _ => method,
     };
@@ -460,11 +464,11 @@ class AnaPencere : Form
         claudeCheckedAt = DateTime.Now;
         try
         {
-            claude = await ClaudeIstemci.GetStatus(cfg.ClaudePath);
+            claude = await ClaudeClient.GetStatus(cfg.ClaudePath);
         }
         catch (Exception e)
         {
-            claude = new ClaudeIstemci.Status(null, null, false, null, e.Message);
+            claude = new ClaudeClient.Status(null, null, false, null, e.Message);
         }
         RunOnUi(RefreshStatus);
     }
@@ -475,22 +479,22 @@ class AnaPencere : Form
     {
         using var dlg = new FolderBrowserDialog
         {
-            Description = Dil.T("WoW Forever klasörünü seç (içinde Wow.exe olan _forever_ klasörü)", "Pick the WoW Forever folder (the _forever_ folder with Wow.exe in it)"),
+            Description = Locale.T("WoW Forever klasörünü seç (içinde Wow.exe olan _forever_ klasörü)", "Pick the WoW Forever folder (the _forever_ folder with Wow.exe in it)"),
             UseDescriptionForTitle = true,
         };
-        if (Yollar.IsWowDir(cfg.WowDir)) dlg.InitialDirectory = cfg.WowDir;
+        if (Paths.IsWowDir(cfg.WowDir)) dlg.InitialDirectory = cfg.WowDir;
         if (dlg.ShowDialog(this) != DialogResult.OK) return;
         string dir = dlg.SelectedPath;
-        if (!Yollar.IsWowDir(dir) && Yollar.IsWowDir(Path.Combine(dir, "_forever_"))) dir = Path.Combine(dir, "_forever_");
-        if (!Yollar.IsWowDir(dir))
+        if (!Paths.IsWowDir(dir) && Paths.IsWowDir(Path.Combine(dir, "_forever_"))) dir = Path.Combine(dir, "_forever_");
+        if (!Paths.IsWowDir(dir))
         {
-            MessageBox.Show(this, Dil.T("Bu klasörde Wow.exe yok. WoW Forever'ın _forever_ klasörünü seç.", "There is no Wow.exe in this folder. Pick WoW Forever's _forever_ folder."),
+            MessageBox.Show(this, Locale.T("Bu klasörde Wow.exe yok. WoW Forever'ın _forever_ klasörünü seç.", "There is no Wow.exe in this folder. Pick WoW Forever's _forever_ folder."),
                 Text, MessageBoxButtons.OK, MessageBoxIcon.Warning);
             return;
         }
         cfg.WowDir = dir;
         cfg.Save();
-        AppendLog(Dil.T("Oyun klasörü: ", "Game folder: ") + dir, Muted);
+        AppendLog(Locale.T("Oyun klasörü: ", "Game folder: ") + dir, Muted);
         RefreshStatus();
     }
 
@@ -498,27 +502,29 @@ class AnaPencere : Form
     {
         try
         {
-            Kurulum.InstallAddon(cfg.WowDir, kopru, cfg);
-            AppendLog(Dil.T($"Addon kuruldu: {Yollar.AddonDir(cfg.WowDir)} (+ {Yollar.Slots} posta kutusu).",
-                $"Addon installed: {Yollar.AddonDir(cfg.WowDir)} (+ {Yollar.Slots} mailboxes)."), Good);
-            if (Yollar.IsWowRunning())
-                MessageBox.Show(this, Dil.T("Addon kuruldu. Oyun açık: oyunu tamamen kapatıp yeniden aç, çünkü oyun yeni dosyaları yalnız açılışta görür.",
+            Installer.InstallAddon(cfg.WowDir, bridge, cfg);
+            AppendLog(Locale.T($"Addon kuruldu: {Paths.AddonDir(cfg.WowDir)} (+ {Paths.Slots} posta kutusu).",
+                $"Addon installed: {Paths.AddonDir(cfg.WowDir)} (+ {Paths.Slots} mailboxes)."), Good);
+            if (Paths.IsWowRunning())
+                MessageBox.Show(this, Locale.T("Addon kuruldu. Oyun açık: oyunu tamamen kapatıp yeniden aç, çünkü oyun yeni dosyaları yalnız açılışta görür.",
                     "Addon installed. The game is running: fully quit and restart it, because the game only sees new files at startup."),
                     Text, MessageBoxButtons.OK, MessageBoxIcon.Information);
         }
         catch (Exception ex)
         {
-            AppendLog(Dil.T("Addon kurulamadı: ", "Could not install the addon: ") + ex.Message, Bad);
+            AppendLog(Locale.T("Addon kurulamadı: ", "Could not install the addon: ") + ex.Message, Bad);
         }
         RefreshStatus();
     }
 
     async void OnVoice(object sender, EventArgs e)
     {
-        bool installed = Kurulum.IsVoiceInstalled();
-        if (!installed)
+        var state = Installer.GetVoiceState();
+        bool installed = state == Installer.VoiceState.Current;
+        bool update = state == Installer.VoiceState.Outdated; // Güncelle: yalnız yönetici izni sorulur
+        if (state == Installer.VoiceState.Missing)
         {
-            var ok = MessageBox.Show(this, Dil.T(
+            var ok = MessageBox.Show(this, Locale.T(
                 "Görünmez gönderim için Windows'a sesi olmayan bir \"ClaudeChat\" konuşma sesi kurulur. " +
                 "Oyun soruyu bu sese okutur, ses de metni bu uygulamaya dosya olarak iletir; hoparlörden bir şey çıkmaz.\n\n" +
                 "Ses motoru C:\\Program Files\\ClaudeChat klasörüne kopyalanır ve Windows'a tanıtılır. Bunun için bir kez yönetici izni istenecek.\n\nDevam edilsin mi?",
@@ -532,11 +538,13 @@ class AnaPencere : Form
         RefreshStatus();
         try
         {
-            Action step = installed ? Kurulum.UninstallVoice : Kurulum.InstallVoice;
+            Action step = installed ? Installer.UninstallVoice : Installer.InstallVoice;
             await Task.Run(step);
-            AppendLog(installed ? Dil.T("Görünmez ses kaldırıldı.", "Silent voice removed.") : Dil.T("Görünmez ses kuruldu.", "Silent voice installed."), Good);
-            if (Yollar.IsWowRunning())
-                AppendLog(Dil.T("Oyun açık: yeni sesi görmesi için oyunu yeniden başlat.", "The game is running: restart it so it sees the new voice."), Warn);
+            AppendLog(installed ? Locale.T("Görünmez ses kaldırıldı.", "Silent voice removed.")
+                : update ? Locale.T("Görünmez ses güncellendi.", "Silent voice updated.")
+                : Locale.T("Görünmez ses kuruldu.", "Silent voice installed."), Good);
+            if (Paths.IsWowRunning())
+                AppendLog(Locale.T("Oyun açık: yeni sesi görmesi için oyunu yeniden başlat.", "The game is running: restart it so it sees the new voice."), Warn);
         }
         catch (OperationCanceledException ex)
         {
@@ -544,7 +552,7 @@ class AnaPencere : Form
         }
         catch (Exception ex)
         {
-            AppendLog((installed ? Dil.T("Ses kaldırılamadı: ", "Could not remove the voice: ") : Dil.T("Ses kurulamadı: ", "Could not install the voice: ")) + ex.Message, Bad);
+            AppendLog((installed ? Locale.T("Ses kaldırılamadı: ", "Could not remove the voice: ") : Locale.T("Ses kurulamadı: ", "Could not install the voice: ")) + ex.Message, Bad);
         }
         busyAction = false;
         RefreshStatus();
@@ -554,13 +562,13 @@ class AnaPencere : Form
     {
         if (claude?.Path == null)
         {
-            ClaudeIstemci.OpenInstall();
-            AppendLog(Dil.T("Claude Code kurulumu ayrı bir pencerede açıldı. Bitince Yenile'ye bas.", "Claude Code setup opened in a separate window. When it is done, press Refresh."), Muted);
+            ClaudeClient.OpenInstall();
+            AppendLog(Locale.T("Claude Code kurulumu ayrı bir pencerede açıldı. Bitince Yenile'ye bas.", "Claude Code setup opened in a separate window. When it is done, press Refresh."), Muted);
         }
         else if (!claude.LoggedIn)
         {
-            ClaudeIstemci.OpenLogin(claude.Path);
-            AppendLog(Dil.T("Claude girişi ayrı bir pencerede açıldı. Bitince Yenile'ye bas.", "Claude login opened in a separate window. When it is done, press Refresh."), Muted);
+            ClaudeClient.OpenLogin(claude.Path);
+            AppendLog(Locale.T("Claude girişi ayrı bir pencerede açıldı. Bitince Yenile'ye bas.", "Claude login opened in a separate window. When it is done, press Refresh."), Muted);
         }
         claude = null;
         RefreshStatus();
@@ -570,7 +578,7 @@ class AnaPencere : Form
     void SettingsChanged()
     {
         cfg.Save();
-        try { if (Kurulum.IsAddonComplete(cfg.WowDir)) kopru.Publish(cfg); } catch { }
+        try { if (Installer.IsAddonComplete(cfg.WowDir)) bridge.Publish(cfg); } catch { }
     }
 
     // Arayüz dili değişti: kaydedilir; görünen dil gerçekten değişiyorsa yeni dilde
@@ -581,32 +589,32 @@ class AnaPencere : Form
         if (i < 0 || i >= LanguageKeys.Length || LanguageKeys[i] == cfg.Language) return;
         cfg.Language = LanguageKeys[i];
         cfg.Save();
-        bool toEn = Dil.Resolve(cfg.Language);
-        if (toEn == Dil.En) return; // ör. Türkçe Windows'ta Otomatik ↔ Türkçe
+        bool toEn = Locale.Resolve(cfg.Language);
+        if (toEn == Locale.En) return; // ör. Türkçe Windows'ta Otomatik ↔ Türkçe
         string lang = toEn ? "en" : "tr";
-        string busy = kopru.Busy ? Dil.T(lang, "\n\nŞu an cevaplanan soru yarıda kalır; oyunda yeniden sorman gerekir.",
+        string busy = bridge.Busy ? Locale.T(lang, "\n\nŞu an cevaplanan soru yarıda kalır; oyunda yeniden sorman gerekir.",
             "\n\nThe question being answered now will be dropped; you will need to ask it again in the game.") : "";
         var answer = MessageBox.Show(settingsForm,
-            Dil.T(lang, "Dil değişti. Uygulama yeni dille şimdi yeniden başlatılsın mı?", "The language has changed. Restart the app now in the new language?") + busy,
+            Locale.T(lang, "Dil değişti. Uygulama yeni dille şimdi yeniden başlatılsın mı?", "The language has changed. Restart the app now in the new language?") + busy,
             Text, MessageBoxButtons.YesNo, MessageBoxIcon.Question);
         if (answer == DialogResult.Yes) Restart();
-        else AppendLog(Dil.T("Yeni dil, uygulama bir sonraki açılışta geçerli olur.", "The new language takes effect the next time the app starts."), Muted);
+        else AppendLog(Locale.T("Yeni dil, uygulama bir sonraki açılışta geçerli olur.", "The new language takes effect the next time the app starts."), Muted);
     }
 
-    // Aynı exe'yi --yeniden ile açar ve bu kopyayı kapatır. Yeni kopya tek kopya kilidini
+    // Aynı exe'yi --restart ile açar ve bu kopyayı kapatır. Yeni kopya tek kopya kilidini
     // eskisi bırakana kadar bekler (Program.Main). Pencere gizliyse yine tepside başlar.
     void Restart()
     {
         try
         {
             var psi = new ProcessStartInfo(Environment.ProcessPath) { UseShellExecute = false, WorkingDirectory = AppContext.BaseDirectory };
-            psi.ArgumentList.Add("--yeniden");
+            psi.ArgumentList.Add("--restart");
             if (!Visible) psi.ArgumentList.Add("--tray");
             Process.Start(psi);
         }
         catch (Exception e)
         {
-            AppendLog(Dil.T("Uygulama yeniden başlatılamadı: ", "Could not restart the app: ") + e.Message, Bad);
+            AppendLog(Locale.T("Uygulama yeniden başlatılamadı: ", "Could not restart the app: ") + e.Message, Bad);
             return;
         }
         BeginInvoke(ExitApp); // olay işleyicisi bittikten sonra kapan
@@ -618,17 +626,17 @@ class AnaPencere : Form
         if (q == "") return;
         testButton.Enabled = false;
         testBox.Enabled = false;
-        AppendLog(q, Color.FromArgb(30, 30, 30), LogTag.Test, Dil.T("uygulamadan", "from the app"));
+        AppendLog(q, Color.FromArgb(30, 30, 30), LogTag.Test, Locale.T("uygulamadan", "from the app"));
         try
         {
             // Uygulamadan sorulan deneme sorusunun cevabı arayüz dilinde gelir.
-            var req = new Kopru.Request { Question = q, Context = "Test: oyun açık değil, bağlam yok.", Lang = Dil.Code };
-            var a = await ClaudeIstemci.Ask(cfg, Istem.System(req.Lang), Istem.Prompt(req, cfg), lang: req.Lang);
-            var points = Kopru.ExtractPoints(a.Text, out string clean);
-            AppendLog(Kopru.Format(clean, cfg.Ascii).Replace("||", "|"), Color.FromArgb(30, 30, 30), LogTag.Out,
-                Dil.T($"{a.Seconds:0} sn · {a.Model} · oyuna gitmez", $"{a.Seconds:0} s · {a.Model} · not sent to the game"));
+            var req = new Bridge.Request { Question = q, Context = "Test: oyun açık değil, bağlam yok.", Lang = Locale.Code };
+            var a = await ClaudeClient.Ask(cfg, Prompts.System(req.Lang), Prompts.Prompt(req, cfg), lang: req.Lang);
+            var points = Bridge.ExtractPoints(a.Text, out string clean);
+            AppendLog(Bridge.Format(clean, cfg.Ascii).Replace("||", "|"), Color.FromArgb(30, 30, 30), LogTag.Out,
+                Locale.T($"{a.Seconds:0} sn · {a.Model} · oyuna gitmez", $"{a.Seconds:0} s · {a.Model} · not sent to the game"));
             if (points.Count > 0)
-                AppendLog(Dil.T("Harita noktaları: ", "Map points: ") + string.Join("; ", points.Select(p =>
+                AppendLog(Locale.T("Harita noktaları: ", "Map points: ") + string.Join("; ", points.Select(p =>
                     string.Format(System.Globalization.CultureInfo.InvariantCulture, "{0} ({1} {2:0.#}, {3:0.#})", p.Label, p.Map, p.X, p.Y))), Muted);
         }
         catch (Exception e)
@@ -645,33 +653,33 @@ class AnaPencere : Form
     {
         using var dlg = new Form
         {
-            Text = Dil.T("Claude'un talimatı (sistem istemi)", "Claude's instructions (system prompt)"), Size = new Size(760, 560), StartPosition = FormStartPosition.CenterParent,
+            Text = Locale.T("Claude'un talimatı (sistem istemi)", "Claude's instructions (system prompt)"), Size = new Size(760, 560), StartPosition = FormStartPosition.CenterParent,
             Font = Font, Icon = appIcon, MinimizeBox = false,
         };
         // Kendi istemi yoksa arayüz dilindeki varsayılan görünür. Kaydedilen istem iki dilde de
-        // gider; değiştirilmeden kaydedilen varsayılan kullanıcı istemi sayılmaz (Istem.System).
-        var box = new TextBox { Multiline = true, ScrollBars = ScrollBars.Vertical, Dock = DockStyle.Fill, Text = Istem.System(Dil.Code).Replace("\r\n", "\n").Replace("\n", "\r\n"), AcceptsReturn = true };
+        // gider; değiştirilmeden kaydedilen varsayılan kullanıcı istemi sayılmaz (Prompts.System).
+        var box = new TextBox { Multiline = true, ScrollBars = ScrollBars.Vertical, Dock = DockStyle.Fill, Text = Prompts.System(Locale.Code).Replace("\r\n", "\n").Replace("\n", "\r\n"), AcceptsReturn = true };
         var buttons = new FlowLayoutPanel { Dock = DockStyle.Bottom, FlowDirection = FlowDirection.RightToLeft, AutoSize = true, Padding = new Padding(6) };
-        var save = new Button { Text = Dil.T("Kaydet", "Save"), AutoSize = true, DialogResult = DialogResult.OK };
-        var cancel = new Button { Text = Dil.T("Vazgeç", "Cancel"), AutoSize = true, DialogResult = DialogResult.Cancel };
-        var reset = new Button { Text = Dil.T("Varsayılana dön", "Reset to default"), AutoSize = true };
-        reset.Click += (_, _) => box.Text = Istem.DefaultSystemFor(Dil.Code).Replace("\r\n", "\n").Replace("\n", "\r\n");
+        var save = new Button { Text = Locale.T("Kaydet", "Save"), AutoSize = true, DialogResult = DialogResult.OK };
+        var cancel = new Button { Text = Locale.T("Vazgeç", "Cancel"), AutoSize = true, DialogResult = DialogResult.Cancel };
+        var reset = new Button { Text = Locale.T("Varsayılana dön", "Reset to default"), AutoSize = true };
+        reset.Click += (_, _) => box.Text = Prompts.DefaultSystemFor(Locale.Code).Replace("\r\n", "\n").Replace("\n", "\r\n");
         buttons.Controls.AddRange(new Control[] { save, cancel, reset });
         dlg.Controls.Add(box);
         dlg.Controls.Add(buttons);
         dlg.AcceptButton = null;
         dlg.CancelButton = cancel;
         if (dlg.ShowDialog(this) != DialogResult.OK) return;
-        Dosya.WriteAtomic(Yollar.SystemPromptFile, box.Text);
-        AppendLog(Dil.T("Sistem istemi kaydedildi.", "System prompt saved."), Muted);
+        FileUtil.WriteAtomic(Paths.SystemPromptFile, box.Text);
+        AppendLog(Locale.T("Sistem istemi kaydedildi.", "System prompt saved."), Muted);
     }
 
-    OturumPenceresi sessionsWindow;
+    SessionWindow sessionsWindow;
 
     void OpenSessions()
     {
         if (sessionsWindow == null || sessionsWindow.IsDisposed)
-            sessionsWindow = new OturumPenceresi(appIcon, chat => kopru.OpenOnPc(chat)) { StartPosition = FormStartPosition.CenterParent };
+            sessionsWindow = new SessionWindow(appIcon, chat => bridge.OpenOnPc(chat)) { StartPosition = FormStartPosition.CenterParent };
         sessionsWindow.Show(this);
         sessionsWindow.Activate();
     }
@@ -680,7 +688,7 @@ class AnaPencere : Form
     {
         if (historyWindow == null || historyWindow.IsDisposed)
         {
-            historyWindow = new GecmisPenceresi(appIcon) { StartPosition = FormStartPosition.Manual };
+            historyWindow = new HistoryWindow(appIcon) { StartPosition = FormStartPosition.Manual };
             var area = Screen.FromControl(this).WorkingArea;
             int x = Left + (Width - historyWindow.Width) / 2, y = Top + (Height - historyWindow.Height) / 2;
             historyWindow.Location = new Point(
@@ -701,11 +709,11 @@ class AnaPencere : Form
     {
         try
         {
-            speechVoices = await Okuyucu.VoicesAsync();
+            speechVoices = await Speech.VoicesAsync();
         }
         catch (Exception e)
         {
-            AppendLog(Dil.T("Konuşma sesleri okunamadı: ", "Could not read the speech voices: ") + e.Message, Warn);
+            AppendLog(Locale.T("Konuşma sesleri okunamadı: ", "Could not read the speech voices: ") + e.Message, Warn);
             return;
         }
         if (IsDisposed) return;
@@ -719,7 +727,7 @@ class AnaPencere : Form
         speechVoiceBox.SelectedIndex = i + 1; // kayıtlı ses artık yoksa ayar korunur, "Otomatik" görünür
         speechVoiceBox.EndUpdate();
         fillingVoices = false;
-        if (speechVoices.Count == 0) AppendLog(Dil.T("Windows'ta okumaya uygun bir konuşma sesi bulunamadı.", "No speech voice suitable for reading was found in Windows."), Warn);
+        if (speechVoices.Count == 0) AppendLog(Locale.T("Windows'ta okumaya uygun bir konuşma sesi bulunamadı.", "No speech voice suitable for reading was found in Windows."), Warn);
     }
 
     static void OpenFolder(string dir)
@@ -736,10 +744,10 @@ class AnaPencere : Form
     // Etiket arayüz dilinde; kayıt dosyasına da aynı etiketle yazılır.
     static (string Text, Color Back) TagOf(LogTag tag) => tag switch
     {
-        LogTag.In => (Dil.T("GELEN", "IN"), Color.FromArgb(52, 120, 210)),
-        LogTag.Out => (Dil.T("GİDEN", "OUT"), Color.FromArgb(46, 150, 90)),
+        LogTag.In => (Locale.T("GELEN", "IN"), Color.FromArgb(52, 120, 210)),
+        LogTag.Out => (Locale.T("GİDEN", "OUT"), Color.FromArgb(46, 150, 90)),
         LogTag.Test => ("TEST", Color.FromArgb(130, 90, 190)),
-        LogTag.Error => (Dil.T("HATA", "ERROR"), Color.FromArgb(200, 60, 60)),
+        LogTag.Error => (Locale.T("HATA", "ERROR"), Color.FromArgb(200, 60, 60)),
         _ => ("", Color.Empty),
     };
 
@@ -752,10 +760,10 @@ class AnaPencere : Form
         string time = $"{DateTime.Now:HH:mm:ss}";
         try
         {
-            var fi = new FileInfo(Yollar.LogFile);
+            var fi = new FileInfo(Paths.LogFile);
             if (fi.Exists && fi.Length > 1_000_000) fi.Delete();
             string head = tag == LogTag.None ? "" : tagText + (detail != null ? $" ({detail})" : "") + ": ";
-            if (!snapshot) File.AppendAllText(Yollar.LogFile, $"{DateTime.Now:yyyy-MM-dd} {time}  {head}{text}{Environment.NewLine}");
+            if (!snapshot) File.AppendAllText(Paths.LogFile, $"{DateTime.Now:yyyy-MM-dd} {time}  {head}{text}{Environment.NewLine}");
         }
         catch { }
         if (logBox.TextLength > 200_000) logBox.Clear();
@@ -835,7 +843,7 @@ class AnaPencere : Form
             if (!Clipboard.ContainsText()) return;
             string text = Clipboard.GetText();
             if (!text.StartsWith("CLCH:", StringComparison.Ordinal)) return;
-            if (kopru.Feed(text, "pano"))
+            if (bridge.Feed(text, "pano"))
             {
                 try { Clipboard.Clear(); } catch { } // uzun soru metni panoda kalmasın
             }
@@ -879,7 +887,7 @@ class AnaPencere : Form
             if (!trayTipShown)
             {
                 trayTipShown = true;
-                tray.ShowBalloonTip(4000, "WoW AI Bridge", Dil.T("Tepside çalışmaya devam ediyor. Kapatmak için simgeye sağ tıklayıp Çıkış'ı seç.",
+                tray.ShowBalloonTip(4000, "WoW AI Bridge", Locale.T("Tepside çalışmaya devam ediyor. Kapatmak için simgeye sağ tıklayıp Çıkış'ı seç.",
                     "Still running in the tray. To quit, right-click the icon and choose Exit."), ToolTipIcon.Info);
             }
             return;
@@ -890,7 +898,7 @@ class AnaPencere : Form
     protected override void OnFormClosed(FormClosedEventArgs e)
     {
         refreshTimer.Stop();
-        kopru.Dispose();
+        bridge.Dispose();
         tray.Visible = false;
         tray.Dispose();
         base.OnFormClosed(e);
@@ -923,7 +931,7 @@ class AnaPencere : Form
             w.Write((short)1); w.Write((short)32); w.Write(data.Length); w.Write(22);
             w.Write(data);
             w.Flush();
-            File.WriteAllBytes(Yollar.IconFile, ico.ToArray());
+            File.WriteAllBytes(Paths.IconFile, ico.ToArray());
         }
         catch { }
         return Icon.FromHandle(bmp.GetHicon());

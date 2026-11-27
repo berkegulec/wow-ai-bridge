@@ -1,30 +1,50 @@
-namespace ClaudeWowKoprusu;
+namespace WowAiBridge;
 
 static class Program
 {
+    // Eski (Türkçe) komut satırı adları da çalışır: eski kısayollar ve betikler bozulmasın.
+    static readonly Dictionary<string, string> OldFlags = new()
+    {
+        ["--dil"] = "--lang",
+        ["--addon-kur"] = "--install-addon",
+        ["--sinama"] = "--bridge-test",
+        ["--resim"] = "--snapshot",
+        ["--nokta-sinama"] = "--points-test",
+        ["--oku-sinama"] = "--speech-test",
+        ["--oturum-sinama"] = "--session-test",
+        ["--ekran-sinama"] = "--screenshot-test",
+        ["--yeni-sinama"] = "--features-test",
+        ["--alti-sinama"] = "--features06-test",
+        ["--cevrimdisi"] = "--offline",
+        ["--yeniden"] = "--restart",
+    };
+
     [STAThread]
     static int Main(string[] args)
     {
-        // --dil tr|en: arayüz dilini yalnız bu çalıştırma için zorlar (ör. --resim out.png --dil en);
+        args = args.Select(a => OldFlags.TryGetValue(a, out string flag) ? flag : a).ToArray();
+        Migration.Files();
+
+        // --lang tr|en: arayüz dilini yalnız bu çalıştırma için zorlar (ör. --snapshot out.png --lang en);
         // ayar dosyası değişmez.
-        int dil = Array.IndexOf(args, "--dil");
-        if (dil >= 0 && dil + 1 < args.Length && args[dil + 1] is "tr" or "en") Dil.Use(args[dil + 1]);
+        int lang = Array.IndexOf(args, "--lang");
+        if (lang >= 0 && lang + 1 < args.Length && args[lang + 1] is "tr" or "en") Locale.Use(args[lang + 1]);
 
         // Pencere açmadan kullanılan modlar (kurulum betikleri ve sınama için).
-        if (args.Length >= 2 && args[0] == "--addon-kur") return InstallHeadless(args[1]);
-        if (args.Length >= 2 && args[0] == "--sinama") return TestHeadless(args[1]);
-        if (args.Length >= 2 && args[0] == "--resim") return Snapshot(args[1]);
-        if (args.Length >= 1 && args[0] == "--nokta-sinama") return PointsTest();
-        if (args.Length >= 2 && args[0] == "--oku-sinama") return SpeechTest(args[1]);
-        if (args.Length >= 1 && args[0] == "--oturum-sinama") return SessionTest();
-        if (args.Length >= 1 && args[0] == "--ekran-sinama") return ScreenshotTest();
-        if (args.Length >= 1 && args[0] == "--yeni-sinama") return FeaturesTest();
-        if (args.Length >= 1 && args[0] == "--alti-sinama") return Features06Test(args.Length >= 2 && args[1] == "--cevrimdisi");
+        if (args.Length >= 2 && args[0] == "--install-addon") return InstallHeadless(args[1]);
+        if (args.Length >= 2 && args[0] == "--bridge-test") return TestHeadless(args[1]);
+        if (args.Length >= 2 && args[0] == "--snapshot") return Snapshot(args[1]);
+        if (args.Length >= 1 && args[0] == "--points-test") return PointsTest();
+        if (args.Length >= 2 && args[0] == "--speech-test") return SpeechTest(args[1]);
+        if (args.Length >= 1 && args[0] == "--session-test") return SessionTest();
+        if (args.Length >= 1 && args[0] == "--screenshot-test") return ScreenshotTest();
+        if (args.Length >= 1 && args[0] == "--features-test") return FeaturesTest();
+        if (args.Length >= 1 && args[0] == "--features06-test") return Features06Test(args.Length >= 2 && args[1] == "--offline");
 
         // Tek kopya: ikinci açılış, açık olanın penceresini öne getirir.
-        using var mutex = new Mutex(true, @"Local\ClaudeWowKoprusu", out bool first);
-        using var showEvent = new EventWaitHandle(false, EventResetMode.AutoReset, @"Local\ClaudeWowKoprusu.Goster");
-        if (!first && args.Contains("--yeniden"))
+        using var mutex = new Mutex(true, @"Local\WowAiBridge", out bool first);
+        using var showEvent = new EventWaitHandle(false, EventResetMode.AutoReset, @"Local\WowAiBridge.Show");
+        if (!first && args.Contains("--restart"))
         {
             // Yeniden başlatma (dil değişti): eski kopya kapanıp kilidi bırakana kadar beklenir.
             // Eski kopya kilidi bırakmadan çıkarsa kilit "terk edilmiş" gelir; o da alınmış sayılır.
@@ -37,8 +57,9 @@ static class Program
             return 0;
         }
 
+        Migration.AutoStart();
         ApplicationConfiguration.Initialize();
-        var form = new AnaPencere(startHidden: args.Contains("--tray"));
+        var form = new MainWindow(startHidden: args.Contains("--tray"));
         var listener = new Thread(() =>
         {
             while (true)
@@ -53,17 +74,17 @@ static class Program
         return 0;
     }
 
-    // --addon-kur <oyun klasörü>: addon'u, posta kutularını ve zil dosyalarını kurar.
+    // --install-addon <oyun klasörü>: addon'u, posta kutularını ve zil dosyalarını kurar.
     static int InstallHeadless(string wow)
     {
         try
         {
-            if (!Yollar.IsWowDir(wow)) throw new DirectoryNotFoundException("Wow.exe yok: " + wow);
-            var cfg = Ayarlar.Load();
+            if (!Paths.IsWowDir(wow)) throw new DirectoryNotFoundException("Wow.exe yok: " + wow);
+            var cfg = AppSettings.Load();
             cfg.WowDir = wow;
-            using var kopru = new Kopru(() => cfg, Console.WriteLine);
-            Kurulum.InstallAddon(wow, kopru, cfg);
-            Console.WriteLine("Addon kuruldu: " + Yollar.AddonDir(wow));
+            using var bridge = new Bridge(() => cfg, Console.WriteLine);
+            Installer.InstallAddon(wow, bridge, cfg);
+            Console.WriteLine("Addon kuruldu: " + Paths.AddonDir(wow));
             return 0;
         }
         catch (Exception e)
@@ -73,12 +94,12 @@ static class Program
         }
     }
 
-    // --resim <png> [--dil tr|en]: pencereyi ekrana getirmeden bir resim dosyasına çizer
-    // (görünüş kontrolü için); ayarlar penceresi <png>-ayarlar.png olur.
+    // --snapshot <png> [--lang tr|en]: pencereyi ekrana getirmeden bir resim dosyasına çizer
+    // (görünüş kontrolü için); ayarlar penceresi <png>-settings.png olur.
     static int Snapshot(string png)
     {
         ApplicationConfiguration.Initialize();
-        using var form = new AnaPencere(startHidden: true, snapshot: true);
+        using var form = new MainWindow(startHidden: true, snapshot: true);
         form.StartPosition = FormStartPosition.Manual;
         form.Location = new Point(-5000, -5000);
         form.ShowFromTray();
@@ -91,21 +112,21 @@ static class Program
         using var bmp = new Bitmap(form.Width, form.Height);
         form.DrawToBitmap(bmp, new Rectangle(Point.Empty, form.Size));
         bmp.Save(png, System.Drawing.Imaging.ImageFormat.Png);
-        form.SnapshotSettings(Path.ChangeExtension(png, null) + "-ayarlar.png");
+        form.SnapshotSettings(Path.ChangeExtension(png, null) + "-settings.png");
         return 0;
     }
 
-    // --sinama <oyun klasörü>: köprüyü tek bir soru için çalıştırır (ayarlar dosyasını değiştirmeden).
+    // --bridge-test <oyun klasörü>: köprüyü tek bir soru için çalıştırır (ayarlar dosyasını değiştirmeden).
     static int TestHeadless(string wow)
     {
-        var cfg = Ayarlar.Load();
+        var cfg = AppSettings.Load();
         cfg.WowDir = wow;
         var done = new ManualResetEventSlim();
-        Kopru.Activity result = null;
-        using var kopru = new Kopru(() => cfg, s => Console.WriteLine("kayıt: " + s));
-        kopru.Received += r => Console.WriteLine($"soru geldi ({r.Source}): {r.Question} | sig={r.Signal} reset={r.Reset} geçmiş={r.History?.Count ?? 0} hafıza={r.Memory} sohbet={r.Chat}");
-        kopru.Answered += a => { result = a; done.Set(); };
-        kopru.Start();
+        Bridge.Activity result = null;
+        using var bridge = new Bridge(() => cfg, s => Console.WriteLine("kayıt: " + s));
+        bridge.Received += r => Console.WriteLine($"soru geldi ({r.Source}): {r.Question} | sig={r.Signal} reset={r.Reset} geçmiş={r.History?.Count ?? 0} hafıza={r.Memory} sohbet={r.Chat}");
+        bridge.Answered += a => { result = a; done.Set(); };
+        bridge.Start();
         if (!done.Wait(TimeSpan.FromSeconds(cfg.TimeoutSeconds + 60)))
         {
             Console.WriteLine("HATA: soru gelmedi ya da cevap çıkmadı");
@@ -120,7 +141,7 @@ static class Program
     static void UseUtf8Console() =>
         Console.SetOut(new StreamWriter(Console.OpenStandardOutput(), new System.Text.UTF8Encoding(false)) { AutoFlush = true });
 
-    // --nokta-sinama: @nokta ayıklayıcısını hazır bir örnek cevapla dener ve posta
+    // --points-test: @nokta ayıklayıcısını hazır bir örnek cevapla dener ve posta
     // kutusuna yazılacak Lua'yı gösterir. Claude'a, oyuna ve ayar dosyasına dokunmaz.
     static int PointsTest()
     {
@@ -134,7 +155,7 @@ static class Program
             "  @nokta Elwynn Forest | 150 | 20 | aralık dışı, atlanmalı\n" +
             "@Nokta   Westfall | 56 | 47.3 | Sentinel Hill (gözcü kulesi)  \n" +
             "@nokta Duskwood | 73.5 | 44.8 | Darkshire (4. nokta, atlanmalı)\n";
-        var points = Kopru.ExtractPoints(sample, out string clean);
+        var points = Bridge.ExtractPoints(sample, out string clean);
         var inv = System.Globalization.CultureInfo.InvariantCulture;
         Console.WriteLine("== Örnek cevap ==");
         Console.WriteLine(sample.TrimEnd());
@@ -147,36 +168,36 @@ static class Program
             Console.WriteLine($"  map=\"{p.Map}\" x={p.X.ToString(inv)} y={p.Y.ToString(inv)} label=\"{p.Label}\"");
         foreach (bool ascii in new[] { false, true })
         {
-            var cfg = new Ayarlar { Ascii = ascii };
-            var stored = new Kopru.StoredAnswer
+            var cfg = new AppSettings { Ascii = ascii };
+            var stored = new Bridge.StoredAnswer
             {
-                Id = "ornek-1", Ok = true, Text = Kopru.Format(clean, ascii), Model = "Claude Sonnet 5.5", Seconds = 7, Points = points,
+                Id = "ornek-1", Ok = true, Text = Bridge.Format(clean, ascii), Model = "Claude Sonnet 5.5", Seconds = 7, Points = points,
             };
             Console.WriteLine();
             Console.WriteLine($"== InboxSource (Ascii = {ascii}) ==");
-            Console.Write(Kopru.InboxSource(new[] { stored }, cfg));
+            Console.Write(Bridge.InboxSource(new[] { stored }, cfg));
         }
         return points.Count == 3 ? 0 : 1;
     }
 
-    // --oturum-sinama: sohbet hafızasını gerçek Claude çağrılarıyla dener (oyuna dokunmaz).
+    // --session-test: sohbet hafızasını gerçek Claude çağrılarıyla dener (oyuna dokunmaz).
     // 1-2: aynı sohbet anahtarıyla iki soru; ikincisi geçmiş göndermeden ilkini hatırlamalı.
     // 3: eşleşme var ama oturum yok (silinmiş) → yeni oturuma geçip addon geçmişini aktarmalı.
     // Sonunda sınama eşleşmesi ve Claude Code'daki sınama oturum dosyaları silinir.
     static int SessionTest()
     {
         UseUtf8Console();
-        var cfg = Ayarlar.Load();
+        var cfg = AppSettings.Load();
         cfg.Web = false;
         cfg.Length = "kisa";
         string chat = "sinama-" + DateTime.UtcNow.Ticks;
         var ids = new HashSet<string>();
         void Log(string s) => Console.WriteLine("  kayıt: " + s);
-        ClaudeIstemci.Answer Ask(string q, List<Kopru.Turn> history = null)
+        ClaudeClient.Answer Ask(string q, List<Bridge.Turn> history = null)
         {
-            var req = new Kopru.Request { Id = "s" + ids.Count, Question = q, Chat = chat, Memory = true, History = history, Context = "Sınama: oyun açık değil." };
-            var a = Kopru.AskClaude(cfg, req, Log).GetAwaiter().GetResult();
-            var k = Oturumlar.Get(chat);
+            var req = new Bridge.Request { Id = "s" + ids.Count, Question = q, Chat = chat, Memory = true, History = history, Context = "Sınama: oyun açık değil." };
+            var a = Bridge.AskClaude(cfg, req, Log).GetAwaiter().GetResult();
+            var k = Sessions.Get(chat);
             if (k != null) ids.Add(k.Id);
             Console.WriteLine($"  cevap: {a.Text.Trim().Replace("\n", " / ")}");
             Console.WriteLine($"  oturum {k?.Id} · {k?.Turns}. soru · {a.Seconds:0.0} sn · {a.Model}");
@@ -186,20 +207,20 @@ static class Program
         {
             Console.WriteLine("1) Yeni sohbet, ilk soru");
             Ask("Sınama: gizli kelime MAVİ-KAPLAN-42. Bunu aklında tut, şimdilik yalnız 'tamam' yaz.");
-            string first = Oturumlar.Get(chat)?.Id;
+            string first = Sessions.Get(chat)?.Id;
             Console.WriteLine("2) Aynı sohbet, geçmiş gönderilmeden");
             var r2 = Ask("Sınama: az önce söylediğim gizli kelime neydi? Yalnız kelimeyi yaz.");
-            var k2 = Oturumlar.Get(chat);
+            var k2 = Sessions.Get(chat);
             bool remembered = r2.Text.Contains("KAPLAN", StringComparison.OrdinalIgnoreCase) && k2?.Id == first && k2?.Turns == 2;
 
             Console.WriteLine("3) Oturum kaybolmuş (eşleşme var, Claude'da yok), addon geçmişi var");
-            Oturumlar.Set(chat, Guid.NewGuid().ToString(), 5);
-            var r3 = Ask("Sınama: gizli kelime neydi? Yalnız kelimeyi yaz, bilmiyorsan 'bilmiyorum' yaz.", new List<Kopru.Turn>
+            Sessions.Set(chat, Guid.NewGuid().ToString(), 5);
+            var r3 = Ask("Sınama: gizli kelime neydi? Yalnız kelimeyi yaz, bilmiyorsan 'bilmiyorum' yaz.", new List<Bridge.Turn>
             {
                 new() { Role = "oyuncu", Text = "Sınama: gizli kelime SARI-KARTAL-7. Bunu aklında tut." },
                 new() { Role = "claude", Text = "tamam" },
             });
-            var k3 = Oturumlar.Get(chat);
+            var k3 = Sessions.Get(chat);
             bool recovered = r3.Text.Contains("KARTAL", StringComparison.OrdinalIgnoreCase) && k3?.Turns == 1 && k3?.Id != first;
 
             Console.WriteLine(remembered ? "HAFIZA: tamam" : "HAFIZA: SORUN");
@@ -213,10 +234,10 @@ static class Program
         }
         finally
         {
-            Oturumlar.Remove(chat);
+            Sessions.Remove(chat);
             int removed = 0;
             string projects = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".claude", "projects");
-            foreach (var dir in Directory.Exists(projects) ? Directory.GetDirectories(projects, "*claude-wow-koprusu*") : Array.Empty<string>())
+            foreach (var dir in Directory.Exists(projects) ? Directory.GetDirectories(projects, "*" + Path.GetFileName(Paths.SandboxDir) + "*") : Array.Empty<string>())
                 foreach (var id in ids)
                 {
                     string file = Path.Combine(dir, id + ".jsonl");
@@ -226,22 +247,22 @@ static class Program
         }
     }
 
-    // --ekran-sinama: geçici bir "oyun klasörüne" büyük bir sınama resmi koyar (üstünde bir
+    // --screenshot-test: geçici bir "oyun klasörüne" büyük bir sınama resmi koyar (üstünde bir
     // kelime yazar), köprünün yoluyla bulup küçültür ve Claude'a sorar. Gerçek oyuna dokunmaz.
     static int ScreenshotTest()
     {
         UseUtf8Console();
-        var cfg = Ayarlar.Load();
+        var cfg = AppSettings.Load();
         cfg.Web = false;
         cfg.Length = "kisa";
-        string wow = Path.Combine(Path.GetTempPath(), "claude-wow-ekran-sinama");
+        string wow = Path.Combine(Path.GetTempPath(), "wow-ai-bridge-screenshot-test");
         cfg.WowDir = wow; // yalnız bu sınamada; ayar dosyası değişmez
         void Log(string s) => Console.WriteLine("  kayıt: " + s);
         try
         {
-            Directory.CreateDirectory(Ekran.Dir(wow));
+            Directory.CreateDirectory(ScreenCapture.Dir(wow));
             long now = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
-            string shot = Path.Combine(Ekran.Dir(wow), "WoWScrnShot_sinama.jpg");
+            string shot = Path.Combine(ScreenCapture.Dir(wow), "WoWScrnShot_test.jpg");
             using (var bmp = new Bitmap(3200, 1800))
             using (var g = Graphics.FromImage(bmp))
             using (var font = new Font("Arial", 120, FontStyle.Bold))
@@ -250,18 +271,18 @@ static class Program
                 g.DrawString("Görev: KIRMIZI-AYI-9", font, Brushes.Gold, 200, 750);
                 bmp.Save(shot, System.Drawing.Imaging.ImageFormat.Jpeg);
             }
-            var req = new Kopru.Request { Id = "e1", Question = "Ekranda hangi görev adı yazıyor? Yalnız adı yaz.", Shot = now, Context = "Sınama: oyun açık değil." };
-            string image = Kopru.PrepareShot(cfg, req, Log).GetAwaiter().GetResult();
+            var req = new Bridge.Request { Id = "e1", Question = "Ekranda hangi görev adı yazıyor? Yalnız adı yaz.", Shot = now, Context = "Sınama: oyun açık değil." };
+            string image = Bridge.PrepareShot(cfg, req, Log).GetAwaiter().GetResult();
             using (var prepared = Image.FromFile(image))
                 Console.WriteLine($"1) Hazırlanan resim: {prepared.Width}x{prepared.Height}, {new FileInfo(image).Length / 1024} KB (durum {req.ShotState})");
-            var a = Kopru.AskClaude(cfg, req, Log, image).GetAwaiter().GetResult();
+            var a = Bridge.AskClaude(cfg, req, Log, image).GetAwaiter().GetResult();
             File.Delete(image);
             Console.WriteLine($"   cevap: {a.Text.Trim().Replace("\n", " / ")} · {a.Seconds:0.0} sn · {a.Model}");
             bool seen = a.Text.Contains("KIRMIZI", StringComparison.OrdinalIgnoreCase);
 
             Console.WriteLine("2) Görüntü yok (o ana ait resim yok)");
-            var missing = new Kopru.Request { Id = "e2", Question = "x", Shot = now - 3600 };
-            string none = Kopru.PrepareShot(cfg, missing, Log).GetAwaiter().GetResult();
+            var missing = new Bridge.Request { Id = "e2", Question = "x", Shot = now - 3600 };
+            string none = Bridge.PrepareShot(cfg, missing, Log).GetAwaiter().GetResult();
             bool handled = none == null && missing.ShotState == "yok";
 
             Console.WriteLine(seen ? "RESİM: tamam" : "RESİM: SORUN");
@@ -279,12 +300,12 @@ static class Program
         }
     }
 
-    // --yeni-sinama: 0.5 özellikleri. Önce ayıklayıcılar (Claude'suz), sonra gerçek çağrılar:
+    // --features-test: 0.5 özellikleri. Önce ayıklayıcılar (Claude'suz), sonra gerçek çağrılar:
     // iki yönlü çeviri, rehber adımları, hatırlatma, web araması sırasında ilerleme ve iptal.
     static int FeaturesTest()
     {
         UseUtf8Console();
-        var cfg = Ayarlar.Load();
+        var cfg = AppSettings.Load();
         cfg.Length = "kisa";
         void Log(string s) => Console.WriteLine("  kayıt: " + s);
         var results = new List<(string Name, bool Ok)>();
@@ -294,35 +315,35 @@ static class Program
         {
             Console.WriteLine("1) Ayıklayıcılar");
             const string sample = "Plan şu.\n@adim Marshal McBride'a git | Elwynn Forest | 48.9 | 41.6 | A Threat Within\n@adım Hearthstone'u bağla | | | |\n@hatirlat seviye 10 | Sınıf eğitmenine git\n@hatirlat bolge Stormwind City | Bankaya uğra\n@hatirlat dakika 30 | Mola ver\n@hatirlat ay 3 | geçersiz";
-            var steps = Kopru.ExtractSteps(sample, out string rest);
-            var rems = Kopru.ExtractReminders(rest, out rest);
+            var steps = Bridge.ExtractSteps(sample, out string rest);
+            var rems = Bridge.ExtractReminders(rest, out rest);
             Check("2 adım, ilki yerli ve görevli", steps.Count == 2 && steps[0].Map == "Elwynn Forest" && steps[0].Quest == "A Threat Within" && steps[1].Map == null);
             Check("3 hatırlatma (geçersiz atlandı)", rems.Count == 3 && rems[0].When == "level" && rems[1].When == "zone" && rems[2].When == "time");
             Check("satırlar metinden silindi", rest.Trim() == "Plan şu.");
-            var deathReq = new Kopru.Request { Question = "neden öldüm", Death = "Son darbe: Fireball (Kobold Geomancer)" };
-            Check("ölüm kaydı isteme giriyor", Istem.Prompt(deathReq, cfg).Contains("ÖLÜM KAYDI") && Istem.Prompt(deathReq, cfg).Contains("Fireball"));
+            var deathReq = new Bridge.Request { Question = "neden öldüm", Death = "Son darbe: Fireball (Kobold Geomancer)" };
+            Check("ölüm kaydı isteme giriyor", Prompts.Prompt(deathReq, cfg).Contains("ÖLÜM KAYDI") && Prompts.Prompt(deathReq, cfg).Contains("Fireball"));
 
             Console.WriteLine("2) Çeviri: İngilizceden Türkçeye");
-            var tr = Kopru.AskClaude(cfg, new Kopru.Request { Kind = "tr", Question = "LF1M tank for DM, need heals too, pst", From = "Arthas-Realm" }, Log).GetAwaiter().GetResult();
+            var tr = Bridge.AskClaude(cfg, new Bridge.Request { Kind = "tr", Question = "LF1M tank for DM, need heals too, pst", From = "Arthas-Realm" }, Log).GetAwaiter().GetResult();
             Console.WriteLine("  cevap: " + tr.Text.Trim());
             Check("tek satır Türkçe çeviri", !tr.Text.Trim().Contains('\n') && tr.Text.Length > 5);
 
             Console.WriteLine("3) Çeviri: Türkçeden İngilizceye");
-            var en = Kopru.AskClaude(cfg, new Kopru.Request { Kind = "tren", Question = "grup arıyorum, tankım, Deadmines için" }, Log).GetAwaiter().GetResult();
+            var en = Bridge.AskClaude(cfg, new Bridge.Request { Kind = "tren", Question = "grup arıyorum, tankım, Deadmines için" }, Log).GetAwaiter().GetResult();
             Console.WriteLine("  cevap: " + en.Text.Trim());
             Check("İngilizce çeviri", System.Text.RegularExpressions.Regex.IsMatch(en.Text, @"\b(LFG|tank|group|Deadmines|DM)\b", System.Text.RegularExpressions.RegexOptions.IgnoreCase));
 
             var offline = cfg.Copy();
             offline.Web = false;
             Console.WriteLine("4) Rehber modu");
-            var g = Kopru.AskClaude(offline, new Kopru.Request { Question = "Rehber: 5. seviyeye kadar plan", Guide = true, Context = context }, Log).GetAwaiter().GetResult();
-            var gSteps = Kopru.ExtractSteps(Kopru.ExtractPoints(g.Text, out string gClean).Count >= 0 ? gClean : g.Text, out _);
+            var g = Bridge.AskClaude(offline, new Bridge.Request { Question = "Rehber: 5. seviyeye kadar plan", Guide = true, Context = context }, Log).GetAwaiter().GetResult();
+            var gSteps = Bridge.ExtractSteps(Bridge.ExtractPoints(g.Text, out string gClean).Count >= 0 ? gClean : g.Text, out _);
             foreach (var s in gSteps) Console.WriteLine($"  adım: {s.Text} | {s.Map} {s.X} {s.Y} | {s.Quest}");
             Check("en az 3 adım", gSteps.Count >= 3);
 
             Console.WriteLine("5) Hatırlatma");
-            var r = Kopru.AskClaude(offline, new Kopru.Request { Question = "10. seviye olunca bana sınıf eğitmenine gitmeyi hatırlat", Context = context }, Log).GetAwaiter().GetResult();
-            var rList = Kopru.ExtractReminders(r.Text, out string rClean);
+            var r = Bridge.AskClaude(offline, new Bridge.Request { Question = "10. seviye olunca bana sınıf eğitmenine gitmeyi hatırlat", Context = context }, Log).GetAwaiter().GetResult();
+            var rList = Bridge.ExtractReminders(r.Text, out string rClean);
             Console.WriteLine("  cevap: " + rClean.Trim().Replace("\n", " / "));
             foreach (var x in rList) Console.WriteLine($"  hatırlatma: {x.When} {x.Value}: {x.Text}");
             Check("seviye 10 hatırlatması", rList.Any(x => x.When == "level" && x.Value == "10"));
@@ -343,7 +364,7 @@ static class Program
             bool canceled = false;
             try
             {
-                Kopru.AskClaude(webCfg, new Kopru.Request { Question = "Web'de ara: WoW Classic Hogger hangi seviye ve nerede dolaşıyor? Wowhead'e bak.", Context = context },
+                Bridge.AskClaude(webCfg, new Bridge.Request { Question = "Web'de ara: WoW Classic Hogger hangi seviye ve nerede dolaşıyor? Wowhead'e bak.", Context = context },
                     Log, null, Progress, cancel.Token).GetAwaiter().GetResult();
             }
             catch (OperationCanceledException) { canceled = true; }
@@ -360,12 +381,12 @@ static class Program
         return results.All(x => x.Ok) ? 0 : 1;
     }
 
-    // --alti-sinama [--cevrimdisi]: 0.6 özellikleri. Makro ayıklayıcı, posta kutusu ve istem dili
+    // --features06-test [--offline]: 0.6 özellikleri. Makro ayıklayıcı, posta kutusu ve istem dili
     // (Claude'suz), sonra gerçek çağrılar: makro isteyen soru ve zindan kartı.
     static int Features06Test(bool offlineOnly)
     {
         UseUtf8Console();
-        var cfg = Ayarlar.Load();
+        var cfg = AppSettings.Load();
         cfg.Length = "kisa";
         void Log(string s) => Console.WriteLine("  kayıt: " + s);
         var results = new List<(string Name, bool Ok)>();
@@ -375,7 +396,7 @@ static class Program
         {
             Console.WriteLine("1) Makro ayıklayıcı");
             const string sample = "Şu makroyu kullan.\n@makro Charge Hamstring\n```\n#showtooltip Charge\n- /cast Charge\n/cast Hamstring\n```\n@makro-son\nSonra şunu da dene:\n@makro Çok uzun bir makro adı burada\n/startattack\n/cast Heroic Strike\nBu satır cevapta kalmalı.\n@makro-son";
-            var macros = Kopru.ExtractMacros(sample, out string rest);
+            var macros = Bridge.ExtractMacros(sample, out string rest);
             foreach (var m in macros) Console.WriteLine($"  makro: [{m.Name}] {m.Body.Replace("\n", " / ")}");
             Console.WriteLine("  kalan: " + rest.Replace("\n", " / "));
             Check("2 makro", macros.Count == 2);
@@ -383,70 +404,70 @@ static class Program
             Check("ad 16 harfe kısaldı", macros.Count > 1 && macros[1].Name.Length <= 16 && macros[1].Body == "/startattack\n/cast Heroic Strike");
             Check("makro satırları metinden silindi, düz metin kaldı",
                 rest.Contains("Şu makroyu kullan.") && rest.Contains("Bu satır cevapta kalmalı.") && !rest.Contains("/cast") && !rest.Contains("@makro"));
-            var inbox = Kopru.InboxSource(new[] { new Kopru.StoredAnswer { Id = "1", Ok = true, Text = "x", Macros = macros } }, cfg);
+            var inbox = Bridge.InboxSource(new[] { new Bridge.StoredAnswer { Id = "1", Ok = true, Text = "x", Macros = macros } }, cfg);
             Check("posta kutusunda makrolar", inbox.Contains("macros = { { name = \"Charge Hamstring\", body = \"#showtooltip Charge\\n/cast Charge\\n/cast Hamstring\" }"));
-            var none = Kopru.ExtractMacros("Makro yok burada.\n/cast tek başına satır", out string same);
+            var none = Bridge.ExtractMacros("Makro yok burada.\n/cast tek başına satır", out string same);
             Check("@makro yoksa dokunulmaz", none.Count == 0 && same == "Makro yok burada.\n/cast tek başına satır");
             Console.WriteLine("   Eylem çubuğu ayıklayıcı");
             const string barSample = "Farm için şu düzen:\n1: Charge ile gir.\n@cubuk 1 Charge\n- @çubuk 2: `Heroic Strike`\n@cubuk 3 - Rend.\n@cubuk 0 Hearthstone\n@cubuk 2 Cleave\n@cubuk 13 Yanlış\n@cubuk 4\nBitti.";
-            var bar = Kopru.ExtractBar(barSample, out string barRest);
+            var bar = Bridge.ExtractBar(barSample, out string barRest);
             foreach (var b in bar) Console.WriteLine($"  çubuk: {b.Slot} [{b.Name}]");
             Console.WriteLine("  kalan: " + barRest.Replace("\n", " / "));
             Check("4 yuva: 1 Charge, 2 Heroic Strike, 3 Rend, 10 Hearthstone",
                 bar.Count == 4 && bar[0].Slot == 1 && bar[0].Name == "Charge" && bar[1].Name == "Heroic Strike" && bar[2].Name == "Rend" && bar[3].Slot == 10 && bar[3].Name == "Hearthstone");
             Check("@cubuk satırları metinden silindi, düz metin kaldı",
                 !barRest.Contains("@cubuk") && !barRest.Contains("@çubuk") && barRest.Contains("1: Charge ile gir.") && barRest.Contains("Bitti."));
-            var barInbox = Kopru.InboxSource(new[] { new Kopru.StoredAnswer { Id = "2", Ok = true, Text = "x", Bar = bar } }, cfg);
+            var barInbox = Bridge.InboxSource(new[] { new Bridge.StoredAnswer { Id = "2", Ok = true, Text = "x", Bar = bar } }, cfg);
             Check("posta kutusunda çubuk", barInbox.Contains("bar = { { slot = 1, name = \"Charge\" }, { slot = 2, name = \"Heroic Strike\" }"));
-            Check("istemde makro, çubuk ve zindan kuralları", Istem.Prompt(new Kopru.Request { Question = "x" }, cfg).Contains("@makro-son")
-                && Istem.Prompt(new Kopru.Request { Question = "x" }, cfg).Contains("@cubuk <tuş, 1-12>")
-                && Istem.Dungeon(new Kopru.Request { Question = "The Deadmines", Context = context }).Contains("ZİNDAN: The Deadmines"));
+            Check("istemde makro, çubuk ve zindan kuralları", Prompts.Prompt(new Bridge.Request { Question = "x" }, cfg).Contains("@makro-son")
+                && Prompts.Prompt(new Bridge.Request { Question = "x" }, cfg).Contains("@cubuk <tuş, 1-12>")
+                && Prompts.Dungeon(new Bridge.Request { Question = "The Deadmines", Context = context }).Contains("ZİNDAN: The Deadmines"));
 
             Console.WriteLine("   Cevap dili (lang)");
-            var json = System.Text.Json.JsonSerializer.Deserialize<Kopru.Request>("{\"q\":\"Where is Hogger?\",\"lang\":\"en\"}");
+            var json = System.Text.Json.JsonSerializer.Deserialize<Bridge.Request>("{\"q\":\"Where is Hogger?\",\"lang\":\"en\"}");
             Check("lang alanı okunuyor", json.Lang == "en");
-            string enPrompt = Istem.Prompt(json, cfg), trPrompt = Istem.Prompt(new Kopru.Request { Question = "Hogger nerede?" }, cfg);
+            string enPrompt = Prompts.Prompt(json, cfg), trPrompt = Prompts.Prompt(new Bridge.Request { Question = "Hogger nerede?" }, cfg);
             Check("Lang en: istemde İngilizce cevap dili, sorunun hemen altında",
-                enPrompt.Contains("PLAYER'S QUESTION: Where is Hogger?" + Environment.NewLine + Istem.AnswerLanguage("en"))
+                enPrompt.Contains("PLAYER'S QUESTION: Where is Hogger?" + Environment.NewLine + Prompts.AnswerLanguage("en"))
                 && enPrompt.Contains("ANSWER LANGUAGE: English. Write the whole answer in English (even if the system prompt or the earlier conversation is in another language).")
                 && !enPrompt.Contains("CEVAP DİLİ"));
             Check("Lang yok: Türkçe cevap dili", trPrompt.Contains("CEVAP DİLİ: Türkçe.") && !trPrompt.Contains("CEVAP DİLİ: İngilizce"));
             Check("Lang yok ya da tr: istem Türkçe, ikisi aynı", !trPrompt.Contains("ANSWER LANGUAGE") && !trPrompt.Contains("GAME CONTEXT")
-                && trPrompt == Istem.Prompt(new Kopru.Request { Question = "Hogger nerede?", Lang = "tr" }, cfg));
-            Check("varsayılan sistem istemi dil dayatmıyor", !Istem.DefaultSystem.Contains("Türkçe yaz") && !Istem.DefaultSystem.Contains("Türkçe açıklama")
-                && !Istem.DefaultSystemEn.Contains("in English"));
-            Check("varsayılan sistem istemi isteğin dilinde", Istem.DefaultSystemFor("en") == Istem.DefaultSystemEn
-                && Istem.DefaultSystemFor(null) == Istem.DefaultSystem && Istem.DefaultSystemFor("tr") == Istem.DefaultSystem);
-            string enCard = Istem.Dungeon(new Kopru.Request { Question = "The Deadmines", Context = context, Lang = "en" });
-            string trCard = Istem.Dungeon(new Kopru.Request { Question = "The Deadmines", Context = context });
+                && trPrompt == Prompts.Prompt(new Bridge.Request { Question = "Hogger nerede?", Lang = "tr" }, cfg));
+            Check("varsayılan sistem istemi dil dayatmıyor", !Prompts.DefaultSystem.Contains("Türkçe yaz") && !Prompts.DefaultSystem.Contains("Türkçe açıklama")
+                && !Prompts.DefaultSystemEn.Contains("in English"));
+            Check("varsayılan sistem istemi isteğin dilinde", Prompts.DefaultSystemFor("en") == Prompts.DefaultSystemEn
+                && Prompts.DefaultSystemFor(null) == Prompts.DefaultSystem && Prompts.DefaultSystemFor("tr") == Prompts.DefaultSystem);
+            string enCard = Prompts.Dungeon(new Bridge.Request { Question = "The Deadmines", Context = context, Lang = "en" });
+            string trCard = Prompts.Dungeon(new Bridge.Request { Question = "The Deadmines", Context = context });
             string[] enLabels = { "Summary:", "Boss:", "Watch out:", "Loot:", "Quest:", "Tip:" }, trLabels = { "Özet:", "Boss:", "Dikkat:", "Ganimet:", "Görev:", "İpucu:" };
             Check("zindan kartı (en): İngilizce cevap dili ve İngilizce etiketler",
-                enCard.Contains("DUNGEON: The Deadmines") && enCard.Contains(Istem.AnswerLanguage("en", labels: true))
+                enCard.Contains("DUNGEON: The Deadmines") && enCard.Contains(Prompts.AnswerLanguage("en", labels: true))
                 && enLabels.All(enCard.Contains) && !trLabels.Where(x => x != "Boss:").Any(enCard.Contains));
             Check("zindan kartı (tr): Türkçe cevap dili ve Türkçe etiketler",
                 trCard.Contains("CEVAP DİLİ: Türkçe.") && trLabels.All(trCard.Contains) && !enLabels.Where(x => x != "Boss:").Any(trCard.Contains));
-            string trEn = Istem.Translate(new Kopru.Request { Kind = "tr", Question = "LF1M tank", Lang = "en" });
+            string trEn = Prompts.Translate(new Bridge.Request { Kind = "tr", Question = "LF1M tank", Lang = "en" });
             Check("çeviri tr türü, Lang en: İngilizceye", trEn.Contains("into English") && !trEn.Contains("Türkçe") && !trEn.Contains("İngilizce"));
-            Check("çeviri tr türü, Lang yok: Türkçeye", Istem.Translate(new Kopru.Request { Kind = "tr", Question = "LF1M tank" }).Contains("Türkçeye çevir"));
-            Check("çeviri tren türü: kaynak Türkçe sayılmıyor", !Istem.Translate(new Kopru.Request { Kind = "tren", Question = "x" }).Contains("Türkçe metni"));
-            Check("oyuna giden metin isteğin dilinde", Dil.T("en", "a", "b") == "b" && Dil.T(null, "a", "b") == "a" && Dil.T("", "a", "b") == "a" && Dil.T("EN", "a", "b") == "b");
+            Check("çeviri tr türü, Lang yok: Türkçeye", Prompts.Translate(new Bridge.Request { Kind = "tr", Question = "LF1M tank" }).Contains("Türkçeye çevir"));
+            Check("çeviri tren türü: kaynak Türkçe sayılmıyor", !Prompts.Translate(new Bridge.Request { Kind = "tren", Question = "x" }).Contains("Türkçe metni"));
+            Check("oyuna giden metin isteğin dilinde", Locale.T("en", "a", "b") == "b" && Locale.T(null, "a", "b") == "a" && Locale.T("", "a", "b") == "a" && Locale.T("EN", "a", "b") == "b");
 
             // Lang en: istemin tamamı İngilizce. Türkçe harf yalnız isteğin kendi alanlarından gelebilir
             // (oyuncunun sorusu, bağlam, geçmiş, mesajı yazanın adı): onlar çıkarılınca hiç kalmamalı.
-            var history = new List<Kopru.Turn> { new() { Role = "oyuncu", Text = "selam, nasılsın" }, new() { Role = "claude", Text = "iyiyim" } };
-            var enFull = new Kopru.Request { Question = "Where is Hogger?", Context = "Zone: Westfall, 56.3, 47.5.", Death = "Killing blow: Fireball", History = history, ShotState = "var", Lang = "en" };
-            var enGuideReq = new Kopru.Request { Question = "Plan to level 20", Context = "Zone: Westfall", Guide = true, ShotState = "yok", History = history, Lang = "en" };
-            var trGuideReq = new Kopru.Request { Question = "20'ye kadar plan", Context = context, Guide = true };
+            var history = new List<Bridge.Turn> { new() { Role = "oyuncu", Text = "selam, nasılsın" }, new() { Role = "claude", Text = "iyiyim" } };
+            var enFull = new Bridge.Request { Question = "Where is Hogger?", Context = "Zone: Westfall, 56.3, 47.5.", Death = "Killing blow: Fireball", History = history, ShotState = "var", Lang = "en" };
+            var enGuideReq = new Bridge.Request { Question = "Plan to level 20", Context = "Zone: Westfall", Guide = true, ShotState = "yok", History = history, Lang = "en" };
+            var trGuideReq = new Bridge.Request { Question = "20'ye kadar plan", Context = context, Guide = true };
             var shortOff = cfg.Copy(); shortOff.Length = "kisa"; shortOff.Web = false;
             var longOn = cfg.Copy(); longOn.Length = "detayli"; longOn.Web = true;
             var normal = cfg.Copy(); normal.Length = "normal";
-            var enTranslate = new Kopru.Request { Kind = "tr", Question = "selam millet", From = "Çağrı-Realm", Lang = "en" };
-            var enTren = new Kopru.Request { Kind = "tren", Question = "grup arıyorum, tankım", Lang = "en" };
-            string enAll = string.Join("\n", Istem.DefaultSystemFor("en"),
-                Istem.Prompt(enFull, shortOff), Istem.Prompt(enFull, normal, withHistory: false), Istem.Prompt(enGuideReq, longOn),
-                Istem.Dungeon(new Kopru.Request { Question = "The Deadmines", Context = "Zone: Westfall", Lang = "en" }),
-                Istem.Dungeon(new Kopru.Request { Question = "The Deadmines", Lang = "en" }),
-                Istem.TranslateSystemFor("en"), Istem.Translate(enTranslate), Istem.Translate(enTren));
+            var enTranslate = new Bridge.Request { Kind = "tr", Question = "selam millet", From = "Çağrı-Realm", Lang = "en" };
+            var enTren = new Bridge.Request { Kind = "tren", Question = "grup arıyorum, tankım", Lang = "en" };
+            string enAll = string.Join("\n", Prompts.DefaultSystemFor("en"),
+                Prompts.Prompt(enFull, shortOff), Prompts.Prompt(enFull, normal, withHistory: false), Prompts.Prompt(enGuideReq, longOn),
+                Prompts.Dungeon(new Bridge.Request { Question = "The Deadmines", Context = "Zone: Westfall", Lang = "en" }),
+                Prompts.Dungeon(new Bridge.Request { Question = "The Deadmines", Lang = "en" }),
+                Prompts.TranslateSystemFor("en"), Prompts.Translate(enTranslate), Prompts.Translate(enTren));
             string stripped = enAll;
             foreach (var field in new[] { enFull.Question, enFull.Context, enFull.Death, enGuideReq.Question, enGuideReq.Context, enTranslate.Question, enTranslate.From, enTren.Question }
                          .Concat(history.Select(t => t.Text)))
@@ -463,13 +484,13 @@ static class Program
                     "GAME CONTEXT (what the addon reads right now):" + Environment.NewLine + "unknown", "into English (from: Çağrı-Realm)", "TEXT: grup" }.All(enAll.Contains));
             // İşaretler iki dilde aynı: ayrıştırıcılar ve addon bunları okur.
             string[] tokens = { "@nokta <", "@adim <", "@hatirlat seviye <N> | ", "@hatirlat bolge <", "@hatirlat dakika <N> | ", "@makro <", "\n@makro-son", "@cubuk <", "@cubuk 1 Charge" };
-            string trAll = Istem.Prompt(new Kopru.Request { Question = "x", Context = context }, cfg) + Istem.Prompt(trGuideReq, cfg);
+            string trAll = Prompts.Prompt(new Bridge.Request { Question = "x", Context = context }, cfg) + Prompts.Prompt(trGuideReq, cfg);
             Check("işaretler ve anahtar kelimeler iki dilde aynen", tokens.All(enAll.Contains) && tokens.All(trAll.Contains)
                 && new[] { "seviye, bolge and dakika exactly", "@makro and @makro-son exactly", "@cubuk exactly", "@nokta exactly", "@adim exactly" }.All(enAll.Contains));
-            int[] Marks(string p) => new[] { Kopru.ExtractPoints(p, out _).Count, Kopru.ExtractSteps(p, out _).Count, Kopru.ExtractReminders(p, out _).Count,
-                Kopru.ExtractMacros(p, out _).Count, Kopru.ExtractBar(p, out _).Count };
-            var enPlainMarks = Marks(Istem.Prompt(enFull, cfg)); var trPlainMarks = Marks(Istem.Prompt(new Kopru.Request { Question = "x", Context = context }, cfg));
-            var enGuideMarks = Marks(Istem.Prompt(enGuideReq, cfg)); var trGuideMarks = Marks(Istem.Prompt(trGuideReq, cfg));
+            int[] Marks(string p) => new[] { Bridge.ExtractPoints(p, out _).Count, Bridge.ExtractSteps(p, out _).Count, Bridge.ExtractReminders(p, out _).Count,
+                Bridge.ExtractMacros(p, out _).Count, Bridge.ExtractBar(p, out _).Count };
+            var enPlainMarks = Marks(Prompts.Prompt(enFull, cfg)); var trPlainMarks = Marks(Prompts.Prompt(new Bridge.Request { Question = "x", Context = context }, cfg));
+            var enGuideMarks = Marks(Prompts.Prompt(enGuideReq, cfg)); var trGuideMarks = Marks(Prompts.Prompt(trGuideReq, cfg));
             Console.WriteLine($"  istemdeki örnek satırlar (nokta, adım, hatırlatma, makro, çubuk): tr {string.Join(",", trPlainMarks)} / {string.Join(",", trGuideMarks)}, en {string.Join(",", enPlainMarks)} / {string.Join(",", enGuideMarks)}");
             Check("örnek satırlar iki dilde ayrıştırıcıda aynı sonucu veriyor", enPlainMarks.SequenceEqual(trPlainMarks) && enGuideMarks.SequenceEqual(trGuideMarks)
                 && enPlainMarks[2] == 1 && enPlainMarks[3] == 1 && enPlainMarks[4] == 2 && enGuideMarks[1] == 1);
@@ -479,25 +500,25 @@ static class Program
                 var offline = cfg.Copy();
                 offline.Web = false;
                 Console.WriteLine("2) Makro isteyen soru");
-                var a = Kopru.AskClaude(offline, new Kopru.Request { Question = "Bana tek tuşla önce Charge sonra Hamstring yapan bir makro yaz.", Context = context }, Log).GetAwaiter().GetResult();
-                var got = Kopru.ExtractMacros(a.Text, out string aClean);
+                var a = Bridge.AskClaude(offline, new Bridge.Request { Question = "Bana tek tuşla önce Charge sonra Hamstring yapan bir makro yaz.", Context = context }, Log).GetAwaiter().GetResult();
+                var got = Bridge.ExtractMacros(a.Text, out string aClean);
                 Console.WriteLine("  cevap: " + aClean.Trim().Replace("\n", " / "));
                 foreach (var m in got) Console.WriteLine($"  makro: [{m.Name}] {m.Body.Replace("\n", " / ")}");
                 Check("en az 1 makro, /cast satırlı, 255 karakterden kısa", got.Count >= 1 && got[0].Body.Contains("/cast") && System.Text.Encoding.UTF8.GetByteCount(got[0].Body) <= 255);
 
                 Console.WriteLine("2b) Yetenek dizilimi isteyen soru");
-                var r = Kopru.AskClaude(offline, new Kopru.Request { Question = "Farm yaparken hangi yeteneği hangi tuşa koyayım? 1-2-3-4 diye diz.", Context = context }, Log).GetAwaiter().GetResult();
-                var rm = Kopru.ExtractMacros(r.Text, out string rClean);
-                var rb = Kopru.ExtractBar(rClean, out rClean);
+                var r = Bridge.AskClaude(offline, new Bridge.Request { Question = "Farm yaparken hangi yeteneği hangi tuşa koyayım? 1-2-3-4 diye diz.", Context = context }, Log).GetAwaiter().GetResult();
+                var rm = Bridge.ExtractMacros(r.Text, out string rClean);
+                var rb = Bridge.ExtractBar(rClean, out rClean);
                 Console.WriteLine("  cevap: " + rClean.Trim().Replace("\n", " / "));
                 foreach (var b in rb) Console.WriteLine($"  çubuk: {b.Slot} [{b.Name}]");
                 Check("en az 3 yuva, 1-4 arasında, İngilizce adlar", rb.Count >= 3 && rb.All(b => b.Slot >= 1 && b.Slot <= 12)
                     && rb.All(b => b.Name.All(c => c < 128)));
-                var plain = Kopru.AskClaude(offline, new Kopru.Request { Question = "Westfall'da en yakın uçuş noktası nerede?", Context = context }, Log).GetAwaiter().GetResult();
+                var plain = Bridge.AskClaude(offline, new Bridge.Request { Question = "Westfall'da en yakın uçuş noktası nerede?", Context = context }, Log).GetAwaiter().GetResult();
                 Check("dizilim sorulmayınca @cubuk yok", !plain.Text.Contains("@cubuk") && !plain.Text.Contains("@çubuk"));
 
                 Console.WriteLine("3) Zindan kartı");
-                var card = Kopru.AskClaude(cfg, new Kopru.Request { Kind = "zindan", Question = "The Deadmines", Context = context }, Log).GetAwaiter().GetResult();
+                var card = Bridge.AskClaude(cfg, new Bridge.Request { Kind = "zindan", Question = "The Deadmines", Context = context }, Log).GetAwaiter().GetResult();
                 var lines = card.Text.Trim().Replace("\r", "").Split('\n').Where(l => l.Trim() != "").ToList();
                 foreach (var l in lines) Console.WriteLine("  | " + l);
                 var labels = new[] { "Özet:", "Boss:", "Dikkat:", "Ganimet:", "Görev:", "İpucu:" };
@@ -514,22 +535,22 @@ static class Program
         return results.All(x => x.Ok) ? 0 : 1;
     }
 
-    // --oku-sinama <wav>: sesi uygulamayla aynı yolla seçer, örnek cümleyi hoparlöre
+    // --speech-test <wav>: sesi uygulamayla aynı yolla seçer, örnek cümleyi hoparlöre
     // değil WAV dosyasına okur, seçilen sesi ve bütün sesleri yazar.
     static int SpeechTest(string wav)
     {
         UseUtf8Console();
         try
         {
-            var cfg = Ayarlar.Load();
-            var voices = Okuyucu.Voices();
+            var cfg = AppSettings.Load();
+            var voices = Speech.Voices();
             Console.WriteLine($"Kullanılabilir sesler ({voices.Count}):");
             foreach (var v in voices)
                 Console.WriteLine($"  [{(v.OneCore ? "OneCore" : "SAPI5")}] {v.Description} · {v.Language}{(v.Turkish ? " · Türkçe" : "")} · {v.Id}");
             Console.WriteLine("Ayarlı ses: " + (string.IsNullOrEmpty(cfg.SpeechVoice) ? "otomatik" : cfg.SpeechVoice) + $", hız {cfg.SpeechRate}");
-            var chosen = Okuyucu.RenderToWav(Okuyucu.Sample, cfg, wav, Dil.Code);
+            var chosen = Speech.RenderToWav(Speech.Sample, cfg, wav, Locale.Code);
             Console.WriteLine("Seçilen ses: " + chosen.Description);
-            Console.WriteLine("Okunan cümle: " + Okuyucu.Sample);
+            Console.WriteLine("Okunan cümle: " + Speech.Sample);
             Console.WriteLine($"WAV: {Path.GetFullPath(wav)} ({new FileInfo(wav).Length} bayt)");
             return 0;
         }

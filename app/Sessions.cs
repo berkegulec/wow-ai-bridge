@@ -1,14 +1,14 @@
 using System.Text.Json;
 
-namespace ClaudeWowKoprusu;
+namespace WowAiBridge;
 
 // Oyundaki her sohbetin (addon'un sohbet anahtarı) hangi Claude Code oturumunda
 // sürdüğü. %APPDATA%\ClaudeChat\oturumlar.json dosyasında kalır; uygulama yeniden
 // açılınca da aynı oturumdan devam edilir. Oturumların kendisi Claude Code'un
 // klasöründe durur (claude --resume ile açılabilir).
-static class Oturumlar
+static class Sessions
 {
-    public class Kayit
+    public class Entry
     {
         public string Id { get; set; }      // Claude Code oturum kimliği (uuid)
         public int Turns { get; set; }      // bu oturumda sorulan soru sayısı
@@ -18,22 +18,22 @@ static class Oturumlar
 
     const int Keep = 200; // en eski kullanılanlar silinir (Claude oturumu durur, yalnız eşleşme unutulur)
     static readonly object gate = new();
-    static Dictionary<string, Kayit> map;
+    static Dictionary<string, Entry> map;
 
-    static Dictionary<string, Kayit> Map()
+    static Dictionary<string, Entry> Map()
     {
         if (map != null) return map;
         try
         {
-            if (File.Exists(Yollar.SessionsFile))
-                map = JsonSerializer.Deserialize<Dictionary<string, Kayit>>(File.ReadAllText(Yollar.SessionsFile));
+            if (File.Exists(Paths.SessionsFile))
+                map = JsonSerializer.Deserialize<Dictionary<string, Entry>>(File.ReadAllText(Paths.SessionsFile));
         }
         catch { /* bozuksa baştan */ }
         map ??= new();
         return map;
     }
 
-    public static Kayit Get(string chat)
+    public static Entry Get(string chat)
     {
         lock (gate) return Map().TryGetValue(chat, out var k) ? k : null;
     }
@@ -44,7 +44,7 @@ static class Oturumlar
         {
             var m = Map();
             name = string.IsNullOrWhiteSpace(name) ? (m.TryGetValue(chat, out var before) ? before.Name : null) : name.Trim();
-            m[chat] = new Kayit { Id = id, Turns = turns, Used = DateTime.UtcNow, Name = name };
+            m[chat] = new Entry { Id = id, Turns = turns, Used = DateTime.UtcNow, Name = name };
             foreach (var old in m.OrderByDescending(p => p.Value.Used).Skip(Keep).Select(p => p.Key).ToList())
                 m.Remove(old);
             Save(m);
@@ -66,15 +66,15 @@ static class Oturumlar
     }
 
     // En son kullanılan önce: (sohbet anahtarı, kayıt).
-    public static List<(string Chat, Kayit Kayit)> All()
+    public static List<(string Chat, Entry Entry)> All()
     {
         lock (gate)
             return Map().OrderByDescending(p => p.Value.Used).Select(p => (p.Key, p.Value)).ToList();
     }
 
-    static void Save(Dictionary<string, Kayit> m)
+    static void Save(Dictionary<string, Entry> m)
     {
-        Directory.CreateDirectory(Yollar.DataDir);
-        Dosya.WriteAtomic(Yollar.SessionsFile, JsonSerializer.Serialize(m, new JsonSerializerOptions { WriteIndented = true }));
+        Directory.CreateDirectory(Paths.DataDir);
+        FileUtil.WriteAtomic(Paths.SessionsFile, JsonSerializer.Serialize(m, new JsonSerializerOptions { WriteIndented = true }));
     }
 }

@@ -1,9 +1,9 @@
 using System.Text.Json;
 
-namespace ClaudeWowKoprusu;
+namespace WowAiBridge;
 
-// Uygulama ayarları: %APPDATA%\ClaudeChat\ayarlar.json
-class Ayarlar
+// Uygulama ayarları: %APPDATA%\ClaudeChat\settings.json
+class AppSettings
 {
     public string WowDir { get; set; }
     public string Model { get; set; } = "sonnet"; // "" = Claude Code'un kendi varsayılanı
@@ -21,40 +21,40 @@ class Ayarlar
     static readonly JsonSerializerOptions Json = new() { WriteIndented = true };
 
     // Tek bir çağrı için değiştirilecek kopya (ör. çeviride web araması kapalı).
-    public Ayarlar Copy() => (Ayarlar)MemberwiseClone();
+    public AppSettings Copy() => (AppSettings)MemberwiseClone();
 
-    public static Ayarlar Load()
+    public static AppSettings Load()
     {
         try
         {
-            if (File.Exists(Yollar.ConfigFile))
-                return JsonSerializer.Deserialize<Ayarlar>(File.ReadAllText(Yollar.ConfigFile)) ?? new Ayarlar();
+            if (File.Exists(Paths.ConfigFile))
+                return JsonSerializer.Deserialize<AppSettings>(File.ReadAllText(Paths.ConfigFile)) ?? new AppSettings();
         }
         catch { /* bozuk dosya: varsayılanlar */ }
-        return new Ayarlar();
+        return new AppSettings();
     }
 
     public void Save()
     {
-        Directory.CreateDirectory(Yollar.DataDir);
-        Dosya.WriteAtomic(Yollar.ConfigFile, JsonSerializer.Serialize(this, Json));
+        Directory.CreateDirectory(Paths.DataDir);
+        FileUtil.WriteAtomic(Paths.ConfigFile, JsonSerializer.Serialize(this, Json));
     }
 
     // Her okunuşta yeniden kurulur (statik alan değil): etiketler o anki arayüz dilinde olsun,
-    // Dil de ayarları okurken bu sınıfın statik kurulumuna takılmasın.
+    // Locale de ayarları okurken bu sınıfın statik kurulumuna takılmasın.
     public static (string Key, string Label)[] Models => new[]
     {
-        ("sonnet", Dil.T("Sonnet (önerilen: hızlı ve iyi)", "Sonnet (recommended: fast and good)")),
-        ("opus", Dil.T("Opus (en akıllı, daha yavaş)", "Opus (smartest, slower)")),
-        ("haiku", Dil.T("Haiku (en hızlı)", "Haiku (fastest)")),
-        ("", Dil.T("Claude Code'un varsayılanı", "Claude Code default")),
+        ("sonnet", Locale.T("Sonnet (önerilen: hızlı ve iyi)", "Sonnet (recommended: fast and good)")),
+        ("opus", Locale.T("Opus (en akıllı, daha yavaş)", "Opus (smartest, slower)")),
+        ("haiku", Locale.T("Haiku (en hızlı)", "Haiku (fastest)")),
+        ("", Locale.T("Claude Code'un varsayılanı", "Claude Code default")),
     };
 
     public static (string Key, string Label)[] Lengths => new[]
     {
-        ("kisa", Dil.T("Kısa (2-3 satır)", "Short (2-3 lines)")),
-        ("normal", Dil.T("Normal (3-6 satır)", "Normal (3-6 lines)")),
-        ("detayli", Dil.T("Detaylı (gerekirse 10-15 satır)", "Detailed (up to 10-15 lines)")),
+        ("kisa", Locale.T("Kısa (2-3 satır)", "Short (2-3 lines)")),
+        ("normal", Locale.T("Normal (3-6 satır)", "Normal (3-6 lines)")),
+        ("detayli", Locale.T("Detaylı (gerekirse 10-15 satır)", "Detailed (up to 10-15 lines)")),
     };
 
     // Oyunun ayarlarında görünen model adı (posta kutusundaki app.model).
@@ -65,12 +65,12 @@ class Ayarlar
             "sonnet" => "Sonnet",
             "opus" => "Opus",
             "haiku" => "Haiku",
-            _ => Dil.T("Varsayılan", "Default"),
+            _ => Locale.T("Varsayılan", "Default"),
         };
     }
 }
 
-static class Dosya
+static class FileUtil
 {
     // Önce geçici dosyaya yazar, sonra yerine taşır: oyun yarım dosya okumaz.
     public static void WriteAtomic(string file, byte[] content)

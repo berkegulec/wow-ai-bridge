@@ -3,11 +3,11 @@ using System.Text;
 using System.Text.Json;
 using System.Text.RegularExpressions;
 
-namespace ClaudeWowKoprusu;
+namespace WowAiBridge;
 
 // Claude Code'u (claude.exe) bulur, giriş durumunu sorar ve soruları sorar.
 // Claude aboneliğiyle çalışır; API anahtarı gerekmez.
-class ClaudeIstemci
+class ClaudeClient
 {
     public record Answer(bool Ok, string Text, string Model, double Seconds, string SessionId = null);
 
@@ -83,8 +83,8 @@ class ClaudeIstemci
         psi.StandardInputEncoding = new UTF8Encoding(false);
         psi.StandardOutputEncoding = Encoding.UTF8;
         psi.StandardErrorEncoding = Encoding.UTF8;
-        Directory.CreateDirectory(Yollar.SandboxDir);
-        psi.WorkingDirectory = Yollar.SandboxDir;
+        Directory.CreateDirectory(Paths.SandboxDir);
+        psi.WorkingDirectory = Paths.SandboxDir;
         // Uygulama bir Claude Code oturumunun içinden açıldıysa iç içe çalışabilsin.
         psi.Environment.Remove("CLAUDECODE");
         return psi;
@@ -119,8 +119,8 @@ class ClaudeIstemci
         catch (OperationCanceledException)
         {
             try { p.Kill(true); } catch { }
-            if (cancel.IsCancellationRequested) throw new OperationCanceledException(Dil.T(lang, "İptal edildi.", "Canceled."), cancel);
-            throw new TimeoutException(Dil.T(lang, $"Claude {timeoutSeconds} saniye içinde cevap vermedi.", $"Claude did not answer within {timeoutSeconds} seconds."));
+            if (cancel.IsCancellationRequested) throw new OperationCanceledException(Locale.T(lang, "İptal edildi.", "Canceled."), cancel);
+            throw new TimeoutException(Locale.T(lang, $"Claude {timeoutSeconds} saniye içinde cevap vermedi.", $"Claude did not answer within {timeoutSeconds} seconds."));
         }
         await outTask;
         return (p.ExitCode, output.ToString(), await errTask);
@@ -140,15 +140,15 @@ class ClaudeIstemci
 
     // Hafızası açık sohbetin oturumunun kopyasını görünür bir pencerede Claude Code'da açar.
     // --fork-session: kopya yeni bir kimlik alır, oyundaki sohbet kendi oturumunda sürer.
-    public static void OpenSession(Ayarlar cfg, string sessionId)
+    public static void OpenSession(AppSettings cfg, string sessionId)
     {
-        if (!Guid.TryParse(sessionId, out var id)) throw new ArgumentException(Dil.T("geçersiz oturum kimliği", "invalid session id"));
-        string bin = Find(cfg.ClaudePath) ?? throw new InvalidOperationException(Dil.T("Claude Code bulunamadı.", "Claude Code was not found."));
-        Directory.CreateDirectory(Yollar.SandboxDir);
+        if (!Guid.TryParse(sessionId, out var id)) throw new ArgumentException(Locale.T("geçersiz oturum kimliği", "invalid session id"));
+        string bin = Find(cfg.ClaudePath) ?? throw new InvalidOperationException(Locale.T("Claude Code bulunamadı.", "Claude Code was not found."));
+        Directory.CreateDirectory(Paths.SandboxDir);
         var psi = new ProcessStartInfo("cmd.exe")
         {
             Arguments = $"/k \"\"{bin}\" --resume {id} --fork-session\"",
-            WorkingDirectory = Yollar.SandboxDir, // oturum bu klasöre kayıtlı
+            WorkingDirectory = Paths.SandboxDir, // oturum bu klasöre kayıtlı
             UseShellExecute = false,
             CreateNoWindow = false,
         };
@@ -159,7 +159,7 @@ class ClaudeIstemci
     public static async Task<Status> GetStatus(string configured)
     {
         string bin = Find(configured);
-        if (bin == null) return new Status(null, null, false, null, Dil.T("Claude Code bulunamadı.", "Claude Code was not found."));
+        if (bin == null) return new Status(null, null, false, null, Locale.T("Claude Code bulunamadı.", "Claude Code was not found."));
         string version = null;
         try
         {
@@ -178,7 +178,7 @@ class ClaudeIstemci
         }
         catch (Exception e)
         {
-            return new Status(bin, version, false, null, Dil.T("Giriş durumu okunamadı: ", "Could not read the login status: ") + e.Message);
+            return new Status(bin, version, false, null, Locale.T("Giriş durumu okunamadı: ", "Could not read the login status: ") + e.Message);
         }
     }
 
@@ -206,14 +206,14 @@ class ClaudeIstemci
     // sonuç sondaki {"type":"result"} satırındadır.
     // lang: hata metinlerinin dili ("tr"/"en", boşsa Türkçe). Bu metinler cevap yerine oyunda
     // görünür, o yüzden uygulamanın değil isteğin dilindedir.
-    public static async Task<Answer> Ask(Ayarlar cfg, string systemPrompt, string prompt, string sessionId = null, bool resume = false,
+    public static async Task<Answer> Ask(AppSettings cfg, string systemPrompt, string prompt, string sessionId = null, bool resume = false,
         string imagePath = null, Action<string> progress = null, CancellationToken cancel = default, string lang = null)
     {
-        string bin = Find(cfg.ClaudePath) ?? throw new InvalidOperationException(Dil.T(lang,
+        string bin = Find(cfg.ClaudePath) ?? throw new InvalidOperationException(Locale.T(lang,
             "Claude Code bulunamadı. Uygulamada Claude Code satırındaki Kur düğmesine bas.",
             "Claude Code was not found. Install it from the Claude Code row in the WoW AI Bridge app."));
-        Directory.CreateDirectory(Yollar.SandboxDir);
-        string systemFile = Path.Combine(Yollar.SandboxDir, $"sistem-{Environment.ProcessId}-{DateTime.UtcNow.Ticks}.txt");
+        Directory.CreateDirectory(Paths.SandboxDir);
+        string systemFile = Path.Combine(Paths.SandboxDir, $"system-{Environment.ProcessId}-{DateTime.UtcNow.Ticks}.txt");
         File.WriteAllText(systemFile, systemPrompt, new UTF8Encoding(false));
         var args = new List<string> { "-p", "--output-format", "stream-json", "--verbose" };
         if (imagePath != null)
@@ -259,7 +259,7 @@ class ClaudeIstemci
         {
             string detail = (r.Err + " " + r.Out).Trim();
             if (detail.Length > 300) detail = detail[..300];
-            throw new InvalidOperationException(Dil.T(lang, $"Claude beklenmedik bir çıktı verdi (kod {r.Code}): {detail}",
+            throw new InvalidOperationException(Locale.T(lang, $"Claude beklenmedik bir çıktı verdi (kod {r.Code}): {detail}",
                 $"Claude gave unexpected output (code {r.Code}): {detail}"));
         }
         using (doc)
@@ -270,10 +270,10 @@ class ClaudeIstemci
             if (isError)
             {
                 if (Regex.IsMatch(result ?? "", @"not logged in|/login|please (sign|log) in", RegexOptions.IgnoreCase))
-                    throw new InvalidOperationException(Dil.T(lang,
+                    throw new InvalidOperationException(Locale.T(lang,
                         "Claude'a giriş yapılmamış: uygulamada Claude Code satırındaki Giriş yap düğmesine bas.",
                         "Not logged in to Claude: log in from the Claude Code row in the WoW AI Bridge app."));
-                throw new InvalidOperationException(Dil.T(lang, "Claude hata verdi: ", "Claude returned an error: ") + result);
+                throw new InvalidOperationException(Locale.T(lang, "Claude hata verdi: ", "Claude returned an error: ") + result);
             }
             string model = null;
             if (root.TryGetProperty("modelUsage", out var mu) && mu.ValueKind == JsonValueKind.Object)
