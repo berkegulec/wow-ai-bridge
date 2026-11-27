@@ -7,7 +7,7 @@ Changes to the in-game addon (**AI Chat**) and the Windows app (**WoW AI Bridge*
 ### Added
 
 - **Your spellbook goes to Claude.** With *Detailed character info* on, every question carries the spells you know: the highest rank of each, with pet abilities in their own group. Guides are built around them and add a trainer step when there are new spells or ranks to learn. Action bar layouts only use spells you know. `/ai test` shows how many spells were read.
-- **Memory summary.** A chat with memory no longer starts over after 40 questions. When its context passes the limit in **Settings → Memory summary** (75k, 150k or 300k tokens, or never; 150k by default, about 30 questions), the session is summarized in the background with Claude Code's `/compact` and the chat goes on from the summary. The context size shows next to each answer in Activity and in the **Sessions** window, which also has **Summarize now**.
+- **Memory summary.** A chat with memory no longer starts over after 40 questions. When its context passes the limit in **Settings → Memory summary** (75k, 150k or 300k tokens, or never; 150k by default, about 30 questions), the session is summarized in the background with Claude Code's `/compact` and the chat goes on from the summary. The context size shows next to each answer in Activity and in the **Sessions** window, which also has **Summarize now**. In game the **Memory** button shows how full the context is ("Memory: 55%"), its hint gives the sizes, and the chat gets a line when a summary starts and when it is done.
 - **English and Turkish.** The addon and the app both come in two languages. The language follows the game (Turkish client or WoWTR installed) and Windows, and can be changed in settings. In English the whole prompt and game context sent to Claude is English too. Commands work in both languages.
 - **Place on bar.** When Claude suggests a key layout, one click puts the spells, the answer's macros and bag items on the bar you see (stance and form bars too). **Undo** puts the old layout back. Out of combat only.
 - **Starred answers.** Star and tag answers; the Starred window searches and filters them and jumps back to the chat.
@@ -23,6 +23,8 @@ Changes to the in-game addon (**AI Chat**) and the Windows app (**WoW AI Bridge*
 
 ### Fixed
 
+- Turning **Memory** off and on again started a new Claude session, so the chat forgot everything said before. The chat now keeps its session: turned back on, it goes on where it left off, and the questions asked while memory was off are passed to the session with the next question.
+- Links under answers (map points, quests, star, copy…) sometimes did nothing: pressing on a link and moving the mouse a little was taken as dragging the window. A short drag on a link now counts as a click and no longer moves the window. Links stacked on top of each other left the middle one unreachable; there is now a blank line between link lines. Quest, read-aloud, help and reload links now explain themselves in the status line when you hover them.
 - A translation of a Battle.net friend's message stayed at "Translating" in a Whispers window. Translations are now matched by chat line, and a friend's name code is no longer sent to the app.
 - The hint line above the input box flickered when it was long.
 - Dungeon cards are asked again when the language changes.

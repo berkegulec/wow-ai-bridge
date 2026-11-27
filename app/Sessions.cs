@@ -19,7 +19,14 @@ static class Sessions
         public string Lang { get; set; }    // son sorunun dili (özetlerken sistem istemi bu dilde)
         public DateTime? CompactedAt { get; set; } // son özet (UTC); Used'dan sonraysa Tokens özetin boyudur
         public int Compactions { get; set; } // bu oturumda kaç kez özetlendi
+        public int CompactFrom { get; set; } // son özetten önceki bağlam (token)
+        public int CompactTo { get; set; }   // son özetin boyu (token)
+        // Hafızası kapalıyken bu sohbette sorulanlar (oturumda yok): hafıza açılınca ilk soruyla
+        // oturuma aktarılır, sonra silinir (Set yeni kayıt yazar).
+        public List<Bridge.Turn> Missed { get; set; }
     }
+
+    const int KeepMissed = 20; // satır (10 soru-cevap); fazlası en eskiden atılır
 
     const int Keep = 200; // en eski kullanılanlar silinir (Claude oturumu durur, yalnız eşleşme unutulur)
     static readonly object gate = new();
@@ -56,6 +63,7 @@ static class Sessions
                 Id = id, Turns = turns, Used = DateTime.UtcNow, Name = name, Tokens = tokens, Window = window,
                 Lang = lang ?? before?.Lang,
                 CompactedAt = same ? before.CompactedAt : null, Compactions = same ? before.Compactions : 0,
+                CompactFrom = same ? before.CompactFrom : 0, CompactTo = same ? before.CompactTo : 0,
             };
             foreach (var old in m.OrderByDescending(p => p.Value.Used).Skip(Keep).Select(p => p.Key).ToList())
                 m.Remove(old);
@@ -64,7 +72,7 @@ static class Sessions
     }
 
     // Özet bitti: oturum hâlâ aynıysa bağlamı özetin boyu olur (sıradaki soru gerçeğini ölçer).
-    public static void Compacted(string chat, string id, string newId, int tokens)
+    public static void Compacted(string chat, string id, string newId, int from, int tokens)
     {
         lock (gate)
         {
@@ -72,10 +80,33 @@ static class Sessions
             if (!m.TryGetValue(chat, out var k) || k.Id != id) return;
             if (!string.IsNullOrEmpty(newId)) k.Id = newId;
             k.Tokens = tokens;
+            k.CompactFrom = from;
+            k.CompactTo = tokens;
             k.CompactedAt = DateTime.UtcNow;
             k.Compactions++;
             Save(m);
         }
+    }
+
+    // Oturumu olan sohbette hafıza kapalıyken sorulan soru ve cevabı (oturumu yoksa bir şey yapmaz).
+    public static void AddMissed(string chat, string question, string answer)
+    {
+        lock (gate)
+        {
+            var m = Map();
+            if (!m.TryGetValue(chat, out var k)) return;
+            k.Missed ??= new();
+            k.Missed.Add(new Bridge.Turn { Role = "oyuncu", Text = Short(question) });
+            k.Missed.Add(new Bridge.Turn { Role = "claude", Text = Short(answer) });
+            if (k.Missed.Count > KeepMissed) k.Missed.RemoveRange(0, k.Missed.Count - KeepMissed);
+            Save(m);
+        }
+    }
+
+    static string Short(string text)
+    {
+        text = (text ?? "").Trim();
+        return text.Length > 800 ? text[..800] + "…" : text;
     }
 
     // Bağlamı bilinmeyen eski kayıt için oturum dosyasından okunan değer (son kullanım değişmez).

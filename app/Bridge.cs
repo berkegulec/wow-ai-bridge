@@ -62,6 +62,15 @@ class Bridge : IDisposable
         public List<Reminder> Reminders { get; set; } // hatırlatmalar (yoksa null)
         public List<Macro> Macros { get; set; }    // tek tıkla oluşturulacak makrolar (yoksa null)
         public List<BarSlot> Bar { get; set; }     // eylem çubuğuna dizilecek yetenekler (yoksa null)
+        // Hafızası açık sohbette oturumun durumu (oyundaki Hafıza düğmesi): bağlam, özet sınırı
+        // (0 = kapalı), bu cevaptan sonra özet başladı mı, oturumun özet sayısı ve son özetin
+        // önceki/sonraki boyu (token). Tok 0 ise hiçbiri oyuna yazılmaz.
+        public int Tok { get; set; }
+        public int Lim { get; set; }
+        public bool Cmp { get; set; }
+        public int Sums { get; set; }
+        public int SumFrom { get; set; }
+        public int SumTo { get; set; }
     }
 
     // Eylem çubuğu yuvası: ana çubuktaki tuş (1-12) ve oraya konacak büyü, eşya ya da
@@ -312,6 +321,17 @@ class Bridge : IDisposable
                     Bar = bar.Count > 0 ? bar : null,
                 };
                 spoken = string.IsNullOrEmpty(req.Kind) ? Format(clean, false) : null; // çeviri sesli okunmaz
+                string memoryChat = req.Memory && string.IsNullOrEmpty(req.Kind) && !string.IsNullOrWhiteSpace(req.Chat) ? req.Chat.Trim() : null;
+                if (memoryChat != null && answer.Context > 0)
+                {
+                    var k = Sessions.Get(memoryChat);
+                    stored.Tok = answer.Context;
+                    stored.Lim = cfg.CompactAt;
+                    stored.Cmp = Compactor.IsRunning(memoryChat); // AskClaude cevaptan hemen sonra başlatır
+                    stored.Sums = k?.Compactions ?? 0;
+                    stored.SumFrom = k?.CompactFrom ?? 0;
+                    stored.SumTo = k?.CompactTo ?? 0;
+                }
             }
             catch (OperationCanceledException) when (cancel.IsCancellationRequested)
             {
@@ -484,7 +504,13 @@ class Bridge : IDisposable
 
         string chat = req.Memory && !string.IsNullOrWhiteSpace(req.Chat) ? req.Chat.Trim() : null;
         if (chat == null)
-            return await ClaudeClient.Ask(cfg, Prompts.System(lang), Prompts.Prompt(req, cfg), imagePath: image, progress: progress, cancel: cancel, lang: lang);
+        {
+            var one = await ClaudeClient.Ask(cfg, Prompts.System(lang), Prompts.Prompt(req, cfg), imagePath: image, progress: progress, cancel: cancel, lang: lang);
+            // Hafızası kapatılmış ama oturumu olan sohbet: konuşulan, hafıza açılınca oturuma aktarılır.
+            if (!req.Memory && !string.IsNullOrWhiteSpace(req.Chat))
+                Sessions.AddMissed(req.Chat.Trim(), req.Question, one.Text);
+            return one;
+        }
 
         await Compactor.Enter(chat, log, cancel);
         ClaudeClient.Answer answer;
@@ -513,7 +539,7 @@ class Bridge : IDisposable
         {
             try
             {
-                var a = await ClaudeClient.Ask(cfg, Prompts.System(lang), Prompts.Prompt(req, cfg, withHistory: false), known.Id, resume: true,
+                var a = await ClaudeClient.Ask(cfg, Prompts.System(lang), Prompts.Prompt(req, cfg, withHistory: false, missed: known.Missed), known.Id, resume: true,
                     imagePath: image, progress: progress, cancel: cancel, lang: lang);
                 Sessions.Set(chat, a.SessionId ?? known.Id, known.Turns + 1, req.ChatName, a.Context, a.Window, lang);
                 return a;
@@ -804,6 +830,9 @@ class Bridge : IDisposable
               .Append(", text = ").Append(Lua(a.Text))
               .Append(", model = ").Append(Lua(a.Model ?? ""))
               .Append(", sec = ").Append(a.Seconds);
+            if (a.Tok > 0)
+                sb.Append(", tok = ").Append(a.Tok).Append(", lim = ").Append(a.Lim).Append(", cmp = ").Append(a.Cmp ? "true" : "false")
+                  .Append(", sums = ").Append(a.Sums).Append(", sumFrom = ").Append(a.SumFrom).Append(", sumTo = ").Append(a.SumTo);
             if (a.Points is { Count: > 0 })
             {
                 // Bölge adı oyundaki adla eşleşmeli: sadeleştirilmez. Etiket yalnız gösterilir.
@@ -1056,7 +1085,7 @@ Writing rules:
     }
 
     // withHistory = false: oturumdan devam ediliyor, önceki konuşma Claude'da zaten var.
-    public static string Prompt(Bridge.Request req, AppSettings cfg, bool withHistory = true)
+    public static string Prompt(Bridge.Request req, AppSettings cfg, bool withHistory = true, List<Bridge.Turn> missed = null)
     {
         string T(string tr, string en) => Locale.T(req.Lang, tr, en);
         var sb = new StringBuilder();
@@ -1064,6 +1093,15 @@ Writing rules:
         {
             sb.AppendLine(T("Önceki konuşma (eskiden yeniye):", "Earlier conversation (oldest first):"));
             foreach (var t in req.History)
+                sb.Append(t.Role == "claude" ? T("Sen: ", "You: ") : T("Oyuncu: ", "Player: ")).AppendLine(t.Text);
+            sb.AppendLine();
+        }
+        else if (!withHistory && missed is { Count: > 0 })
+        {
+            // Oturum sürüyor ama hafıza bir süre kapalıydı: o aradaki konuşma oturumda yok.
+            sb.AppendLine(T("Hafıza kapalıyken bu sohbette konuşulanlar (bu oturumda yok, eskiden yeniye):",
+                "Said in this chat while memory was off (not in this session yet, oldest first):"));
+            foreach (var t in missed)
                 sb.Append(t.Role == "claude" ? T("Sen: ", "You: ") : T("Oyuncu: ", "Player: ")).AppendLine(t.Text);
             sb.AppendLine();
         }

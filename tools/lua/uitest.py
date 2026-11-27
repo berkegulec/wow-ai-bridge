@@ -315,6 +315,20 @@ end
 log("tık: " .. tostring(said))
 check("bağlantıya tık çubuk koduna ulaştı", said ~= nil)
 
+-- Alt alta link satırları arasında boş satır (oyunda ortadaki linkin üstüne gelinemiyordu)
+DB.pending[79] = { session = DB.sessions[DB.current].id, at = time() }
+K.onInbox({ answers = { { id = 79, text = "Iki yer.", points = {
+  { map = "Elwynn Forest", x = 42, y = 65, label = "Birinci" }, { map = "Elwynn Forest", x = 40, y = 60, label = "Ikinci" },
+  { map = "Elwynn Forest", x = 30, y = 50, label = "Ucuncu" } } } } })
+local at = {}
+for i, l in ipairs(chat._lines or {}) do
+  for _, name in ipairs({ "Birinci", "Ikinci", "Ucuncu", "Yıldızla" }) do
+    if l:find(name, 1, true) then at[name] = i end
+  end
+end
+check("link satırları arasında boş satır", at.Birinci and at.Ikinci == at.Birinci + 2 and at.Ucuncu == at.Ikinci + 2
+  and chat._lines[at.Birinci + 1] == " " and chat._lines[at.Ikinci + 1] == " " and at["Yıldızla"] == at.Ucuncu + 2)
+
 -- Yardım: ayrı pencerede, sohbete yazılmaz
 local before = #(chat._lines or {})
 SlashCmdList.CLAUDECHAT("yardim")
@@ -385,6 +399,31 @@ goB:Click()
 check("Sohbete git: pencere açık", frame:IsShown())
 chat._scripts.OnHyperlinkClick(chat, starData, "", "LeftButton")
 check("ikinci tık yıldızı kaldırdı, pencere boş", #DB.starred == 0 and W.count:GetText() == "0 / 0")
+
+-- Link üstünde basıp fare biraz kayınca (WoW sürükleme sayar): tık sayılır, pencere taşınmaz,
+-- aynı basışın asıl tıkı ikinci kez çalışmaz; boş yerde sürükleme pencereyi taşır.
+local moved = 0
+frame.StartMoving = function() moved = moved + 1 end
+chat._scripts.OnHyperlinkEnter(chat, starData)
+chat._scripts.OnDragStart(chat)
+check("link üstünde sürükleme: tık sayıldı, pencere taşınmadı", #DB.starred == 1 and moved == 0)
+chat._scripts.OnHyperlinkClick(chat, starData, "", "LeftButton")
+check("aynı basışın asıl tıkı ikinci kez çalışmadı", #DB.starred == 1)
+chat._scripts.OnDragStop(chat)
+chat._scripts.OnHyperlinkLeave(chat)
+chat._scripts.OnDragStart(chat)
+chat._scripts.OnDragStop(chat)
+check("boş yerde sürükleme pencereyi taşır", moved == 1)
+chat._scripts.OnHyperlinkClick(chat, starData, "", "LeftButton")
+check("sonraki tık yine çalışır", #DB.starred == 0)
+frame.StartMoving = nil
+local questHint
+chat._scripts.OnHyperlinkEnter(chat, "addon:claudechat:quest:1:1")
+for _, f in ipairs(frames) do
+  if type(f._text) == "string" and f._text:find("Görevi seçer", 1, true) then questHint = true end
+end
+chat._scripts.OnHyperlinkLeave(chat)
+check("görev linkinin üstüne gelince açıklama", questHint)
 
 -- Yeniden yükleme: küçültülmüş durum kalır
 miniB:Click()

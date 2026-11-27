@@ -1253,8 +1253,14 @@ end
 -- oturumudur (Claude bütün konuşmayı hatırlar); kapalıyken her soru ayrı sorulur.
 local function updateMemButton()
   if memButton then
-    local on = currentSession().mem
-    memButton:SetText(on and L"Hafıza: açık" or L"Hafıza: kapalı")
+    local session = currentSession()
+    local on = session.mem
+    local mem = on and session.memInfo
+    if mem and (mem.lim or 0) > 0 and (mem.tok or 0) > 0 then
+      memButton:SetText(string.format(L"Hafıza: %%%d", math.floor(mem.tok / mem.lim * 100 + 0.5)))
+    else
+      memButton:SetText(on and L"Hafıza: açık" or L"Hafıza: kapalı")
+    end
     if on then
       memButton:LockHighlight()
     else
@@ -1266,12 +1272,14 @@ end
 local function toggleMemory()
   local session = currentSession()
   session.mem = not session.mem
-  newChatKey(session) -- açınca temiz bir Claude oturumu başlar (son konuşmalar aktarılır)
+  -- Sohbetin anahtarı (cid) değişmez: uygulama aynı Claude oturumundan devam eder, hafıza
+  -- kapalıyken konuşulanları da ona aktarır. Eskiden açınca yeni anahtar veriliyordu ve
+  -- kapatıp açınca eski hafıza kayboluyordu (kullanıcı bildirdi).
   updateMemButton()
   if session.mem then
-    display("sys", L"Hafıza açık: bu sohbet bundan sonra tek bir Claude oturumunda sürer, Claude bütün konuşmayı hatırlar. (Düğmeye sağ tık: sohbeti bilgisayarda Claude Code'da aç.)")
+    display("sys", L"Hafıza açık: bu sohbet tek bir Claude oturumunda sürer, Claude bütün konuşmayı hatırlar; daha önce açıktıysa kaldığı yerden devam eder. (Düğmeye sağ tık: sohbeti bilgisayarda Claude Code'da aç.)")
   else
-    display("sys", L"Hafıza kapalı: her soru ayrı sorulur, yanında yalnız son birkaç soru ve cevap gider.")
+    display("sys", L"Hafıza kapalı: her soru ayrı sorulur, yanında yalnız son birkaç soru ve cevap gider. Claude oturumu silinmez: hafızayı yeniden açınca kaldığı yerden devam eder, arada konuşulanlar da ona aktarılır.")
   end
 end
 
@@ -1307,29 +1315,25 @@ local function displayEntry(entry)
   if entry.k == "claude" and entry.n and DB.answerLinks ~= false then
     -- Her yer ve her görev kendi satırında (yan yana dizilince satır kırılıp
     -- birbirine karışıyordu); gruba yaz / sesli oku en altta, ayrı satırda.
-    local blankBefore = false
+    -- Link satırları arasında boş satır: oyunun link tıklama alanı satırdan biraz büyük,
+    -- alt alta üç link satırında ortadakinin alanı komşularının altında kalıyor, fare ona
+    -- gelmiyordu (kullanıcı bildirdi).
+    local lastLink
+    local function linkLine(text)
+      messages:AddMessage(" ") -- ilk linkten önce cevaptan, sonrakilerde öncekinden ayırır
+      messages:AddMessage("    " .. text)
+      lastLink = true
+    end
     for i, p in ipairs(entry.p or {}) do
-      if not blankBefore then
-        messages:AddMessage(" ")
-        blankBefore = true
-      end
       local label = (p.label and p.label ~= "") and p.label or p.map
-      messages:AddMessage("    " .. actionLink("wp", entry.n, i, string.format(L"Haritada göster: %s  (%s %.0f, %.0f)", label, p.map, p.x, p.y)))
+      linkLine(actionLink("wp", entry.n, i, string.format(L"Haritada göster: %s  (%s %.0f, %.0f)", label, p.map, p.x, p.y)))
     end
     for i, q in ipairs(entry.q or {}) do
-      if not blankBefore then
-        messages:AddMessage(" ")
-        blankBefore = true
-      end
-      messages:AddMessage("    " .. actionLink("quest", entry.n, i, L"Görevi seç: " .. q.title))
+      linkLine(actionLink("quest", entry.n, i, L"Görevi seç: " .. q.title))
     end
     -- Makrolar: bağlantı makroyu oluşturur; altında makronun satırları sönük.
     for i, m in ipairs(entry.m or {}) do
-      if not blankBefore then
-        messages:AddMessage(" ")
-        blankBefore = true
-      end
-      messages:AddMessage("    " .. actionLink("macro", entry.n, i, L"Makroyu oluştur: " .. m.name))
+      linkLine(actionLink("macro", entry.n, i, L"Makroyu oluştur: " .. m.name))
       for line in (tostring(m.body) .. "\n"):gmatch("(.-)\r?\n") do
         if line ~= "" then
           messages:AddMessage("        |cff9a9a9a" .. (line:gsub("|", "||")) .. "|r")
@@ -1338,19 +1342,18 @@ local function displayEntry(entry)
     end
     -- Yetenek dizilimi: tek bağlantı bütün tuşları dizer.
     if entry.b and #entry.b > 0 then
-      if not blankBefore then
-        messages:AddMessage(" ")
-        blankBefore = true
-      end
       local parts = {}
       for _, b in ipairs(entry.b) do
         parts[#parts + 1] = b.slot .. " " .. b.name
       end
-      messages:AddMessage("    " .. actionLink("bar", entry.n, 0, L"Çubuğa diz: " .. table.concat(parts, ", ")))
+      linkLine(actionLink("bar", entry.n, 0, L"Çubuğa diz: " .. table.concat(parts, ", ")))
     end
     local dim = "|cff7f97b2" -- ikincil bağlantılar sönük mavi
     local star = Feat.starIndex(entry.n)
     local tags = star and Feat.tagText(DB.starred[star].tags) or ""
+    if lastLink then
+      messages:AddMessage(" ")
+    end
     messages:AddMessage("    " .. (star and actionLink("star", entry.n, 0, L"Yıldızlı", "|cffffd200") or actionLink("star", entry.n, 0, L"Yıldızla", dim))
       .. "    " .. actionLink("tag", entry.n, 0, tags ~= "" and (L"Etiket: " .. tags) or L"Etiketle", dim)
       .. "    " .. actionLink("say", entry.n, 0, L"Gruba yaz", dim) .. "    " .. actionLink("tts", entry.n, 0, L"Sesli oku", dim)
@@ -1375,6 +1378,77 @@ local function record(session, kind, text, points, quests, shot, macros, bar)
     displayEntry(entry)
   end
   return entry
+end
+
+-- Hafıza bağlamı: hafızası açık sohbetin cevabıyla uygulama oturumun durumunu da yollar
+-- (tok: Claude'un her soruda okuduğu bağlam, lim: özet sınırı, 0 = kapalı; cmp: bu cevaptan
+-- sonra özet başladı; sums/sumFrom/sumTo: oturumun özet sayısı ve son özetin boyları).
+-- session.memInfo'da saklanır, Hafıza düğmesi ve ipucu onu gösterir.
+-- 820 -> "820", 1234 -> "1,2 bin" / "1.2k", 82400 -> "82 bin" / "82k".
+function Feat.kilo(n)
+  n = tonumber(n) or 0
+  if n < 1000 then
+    return tostring(math.floor(n))
+  end
+  local k = n / 1000
+  local num = k < 10 and string.format("%.1f", k):gsub("%.0$", "") or string.format("%d", math.floor(k + 0.5))
+  if Feat.lang() == "en" then
+    return num .. "k"
+  end
+  return (num:gsub("%.", ",")) .. " bin"
+end
+
+-- before: cevap sohbete yazılmadan önce (önceki sorudan bu yana biten özetin satırı),
+-- yoksa sonra (durum, başlayan özetin satırı, düğme).
+function Feat.memInfo(session, a, before)
+  local tok = tonumber(a.tok)
+  if not tok or tok <= 0 or a.ok == false then
+    return
+  end
+  local mem = session.memInfo or {}
+  local sums = tonumber(a.sums) or 0
+  if before then
+    if mem.sums and sums > mem.sums and (tonumber(a.sumTo) or 0) > 0 then
+      record(session, "sys", string.format(L"Sohbet özetlendi: %s → %s token. Claude eski konuşmayı özetten hatırlıyor.",
+        Feat.kilo(a.sumFrom), Feat.kilo(a.sumTo)))
+    end
+    return
+  end
+  session.memInfo = mem
+  mem.sums, mem.tok, mem.lim, mem.at = sums, tok, tonumber(a.lim) or 0, time()
+  mem.cmp = a.cmp == true or nil
+  if mem.cmp then
+    record(session, "sys", string.format(L"Sohbet uzadı (%s token): uygulama onu arka planda özetliyor, sıradaki soru özet bitince sorulur.",
+      Feat.kilo(tok)))
+  end
+  updateMemButton()
+end
+
+-- Hafıza düğmesinin ipucu.
+function Feat.memHint()
+  local session = currentSession()
+  local mem = session.mem and session.memInfo
+  local lines = { "|cffffb88c" .. (session.mem and L"Hafıza açık" or L"Hafıza kapalı") .. "|r" }
+  if not session.mem then
+    lines[#lines + 1] = L"Her soru ayrı sorulur, yanında yalnız son birkaç soru ve cevap gider."
+  elseif not mem then
+    lines[#lines + 1] = L"Sohbet bilgisayarda tek bir Claude oturumu. Bağlamı ilk cevaptan sonra görünür."
+  else
+    if mem.lim > 0 then
+      lines[#lines + 1] = string.format(L"Bağlam: %s / %s token", Feat.kilo(mem.tok), Feat.kilo(mem.lim))
+      lines[#lines + 1] = L"Claude her soruda bütün konuşmayı yeniden okur. Sınıra gelince sohbet arka planda özetlenir."
+    else
+      lines[#lines + 1] = string.format(L"Bağlam: %s token (özet kapalı)", Feat.kilo(mem.tok))
+    end
+    if mem.cmp then
+      lines[#lines + 1] = "|cffffd100" .. L"Şu an özetleniyor." .. "|r"
+    end
+    if (mem.sums or 0) > 0 then
+      lines[#lines + 1] = string.format(L"Bu oturum %d kez özetlendi.", mem.sums)
+    end
+  end
+  lines[#lines + 1] = "|cffaaaaaa" .. L"Sol tık: hafızayı aç / kapat. Sağ tık: sohbeti bilgisayarda aç. Sınır uygulamada: Ayarlar > Hafıza özeti." .. "|r"
+  return table.concat(lines, "\n")
 end
 
 local function findEntry(n)
@@ -2075,7 +2149,9 @@ local function applyInbox(inbox)
           end
         end
       end
+      safe(Feat.memInfo, session, a, true)
       record(session, a.ok == false and "err" or "claude", text, points, quests, nil, macros, bar)
+      safe(Feat.memInfo, session, a)
       toastSession, toastText = session, text
       session.updated = time()
       if session ~= currentSession() then
@@ -2492,6 +2568,11 @@ local function onLink(_, data, _, button)
   if not kind then
     return
   end
+  local dragged = Feat.dragLink
+  if dragged and dragged.data == data and GetTime() - dragged.at < 1 then
+    Feat.dragLink = nil -- bu basış sürüklemede zaten tık sayıldı
+    return
+  end
   if kind == "test" then
     Feat.linkClicked("pencere") -- /ai test
     return
@@ -2548,6 +2629,7 @@ end
 
 local function onLinkEnter(_, data)
   local kind = tostring(data or ""):match("^addon:claudechat:(%a+):")
+  Feat.overLink = kind and data or nil -- sohbet alanındaki sürükleme bunu tık sayar
   if kind == "say" and not sayArmed then
     setStatus(L"Sol tık: gruba / raide yaz. Sağ tık: guild'e yaz.", 0.8, 0.8, 0.8)
   elseif kind == "wp" then
@@ -2564,10 +2646,22 @@ local function onLinkEnter(_, data)
     setStatus(L"Etiket ver (farm, makro, zindan...): Yıldızlılar'da etikete göre süzülür.", 0.8, 0.8, 0.8)
   elseif kind == "copy" then
     setStatus(L"Cevabı seçili hâlde bir kutuda açar: Ctrl+C ile kopyala.", 0.8, 0.8, 0.8)
+  elseif kind == "quest" then
+    setStatus(L"Görevi seçer: takibe alır, görev defterinde açar, yön okunu ona çevirir.", 0.8, 0.8, 0.8)
+  elseif kind == "tts" then
+    setStatus(L"Cevabı bilgisayarda sesli okur.", 0.8, 0.8, 0.8)
+  elseif kind == "help" then
+    setStatus(L"Yardım penceresini açar.", 0.8, 0.8, 0.8)
+  elseif kind == "reload" then
+    setStatus(L"Arayüzü yeniden yükler (/reload).", 0.8, 0.8, 0.8)
   end
 end
 
-local function onLinkLeave()
+local function onLinkLeave(_, data)
+  if data and Feat.overLink and data ~= Feat.overLink then
+    return -- önceki linkten çıkış yenisine girişten sonra geldi: yeni linkin açıklaması kalsın
+  end
+  Feat.overLink = nil
   if not sayArmed then
     readyStatus()
   end
@@ -6234,6 +6328,22 @@ local function createChatHeader()
   memButton:RegisterForClicks("LeftButtonUp", "RightButtonUp")
   memButton:SetPoint("RIGHT", titleButton, "RIGHT", -2, 0)
   memButton:SetFrameLevel(titleButton:GetFrameLevel() + 2)
+  memButton:SetScript("OnEnter", function(self)
+    local hint = Feat.hint
+    if not hint then
+      return
+    end
+    hint.text:SetText(Feat.memHint())
+    hint:SetSize(250, hint.text:GetStringHeight() + 20)
+    hint:ClearAllPoints()
+    hint:SetPoint("TOPRIGHT", self, "BOTTOMRIGHT", 0, -2)
+    hint:Show()
+  end)
+  memButton:SetScript("OnLeave", function()
+    if Feat.hint then
+      Feat.hint:Hide()
+    end
+  end)
 
   renameBox = CreateFrame("EditBox", "ClaudeChatRename", main, "InputBoxTemplate")
   renameBox:SetPoint("TOPLEFT", 8, -2)
@@ -6371,11 +6481,25 @@ local function createChatArea()
   messages:SetScript("OnHyperlinkClick", onLink)
   messages:SetScript("OnHyperlinkEnter", onLinkEnter)
   messages:SetScript("OnHyperlinkLeave", onLinkLeave)
+  -- Link üstünde basıp fare biraz kayınca WoW bunu sürükleme sayar: link çalışmaz, pencere
+  -- kıpırdar. Fare bir linkin üstündeyken sürükleme pencereyi taşımaz, link tıklanmış sayılır;
+  -- aynı basışta asıl tık da gelirse onLink onu bir kez daha çalıştırmaz (Feat.dragLink).
   messages:RegisterForDrag("LeftButton")
   messages:SetScript("OnDragStart", function()
+    local data = Feat.overLink
+    if data then
+      onLink(messages, data, nil, "LeftButton")
+      Feat.dragLink = { data = data, at = GetTime() }
+      return
+    end
+    Feat.chatMoving = true
     frame:StartMoving()
   end)
   messages:SetScript("OnDragStop", function()
+    if not Feat.chatMoving then
+      return
+    end
+    Feat.chatMoving = nil
     frame:StopMovingOrSizing()
     frame:SetUserPlaced(false)
     savePosition()

@@ -100,7 +100,7 @@ static class Compactor
         try
         {
             var c = await ClaudeClient.Compact(cfg, Prompts.System(Locale.Norm(lang)), id);
-            Sessions.Compacted(chat, id, c.SessionId, c.After);
+            Sessions.Compacted(chat, id, c.SessionId, c.Before > 0 ? c.Before : tokens, c.After);
             lock (gate) failedAt.Remove(chat);
             log(Locale.T($"\"{name}\" özetlendi ({c.Seconds:0} sn): {Size(c.Before)} → özet {Size(c.After)} token. Sohbet özetin üstünden devam eder.",
                 $"\"{name}\" summarized ({c.Seconds:0} s): {Size(c.Before)} → a {Size(c.After)}-token summary. The chat goes on from the summary."));

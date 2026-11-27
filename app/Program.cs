@@ -185,6 +185,7 @@ static class Program
     // --session-test: sohbet hafızasını gerçek Claude çağrılarıyla dener (oyuna dokunmaz).
     // 1-2: aynı sohbet anahtarıyla iki soru; ikincisi geçmiş göndermeden ilkini hatırlamalı.
     // 3: eşleşme var ama oturum yok (silinmiş) → yeni oturuma geçip addon geçmişini aktarmalı.
+    // 4-5: hafıza kapatılıp aynı sohbette soru sorulur, açılınca aradaki konuşma oturuma aktarılır.
     // Sonunda sınama eşleşmesi ve Claude Code'daki sınama oturum dosyaları silinir.
     static int SessionTest()
     {
@@ -195,9 +196,9 @@ static class Program
         string chat = "sinama-" + DateTime.UtcNow.Ticks;
         var ids = new HashSet<string>();
         void Log(string s) => Console.WriteLine("  kayıt: " + s);
-        ClaudeClient.Answer Ask(string q, List<Bridge.Turn> history = null)
+        ClaudeClient.Answer Ask(string q, List<Bridge.Turn> history = null, bool memory = true)
         {
-            var req = new Bridge.Request { Id = "s" + ids.Count, Question = q, Chat = chat, Memory = true, History = history, Context = "Sınama: oyun açık değil." };
+            var req = new Bridge.Request { Id = "s" + ids.Count, Question = q, Chat = chat, Memory = memory, History = history, Context = "Sınama: oyun açık değil." };
             var a = Bridge.AskClaude(cfg, req, Log).GetAwaiter().GetResult();
             var k = Sessions.Get(chat);
             if (k != null) ids.Add(k.Id);
@@ -225,9 +226,20 @@ static class Program
             var k3 = Sessions.Get(chat);
             bool recovered = r3.Text.Contains("KARTAL", StringComparison.OrdinalIgnoreCase) && k3?.Turns == 1 && k3?.Id != first;
 
+            Console.WriteLine("4) Hafıza kapalı: aynı sohbette soru (oturuma girmez, not edilir)");
+            Ask("Sınama: köpeğimin adı KARABAŞ-19. Yalnız 'tamam' yaz.", memory: false);
+            var k4 = Sessions.Get(chat);
+            bool noted = k4?.Missed?.Count == 2 && k4.Id == k3?.Id && k4.Turns == 1;
+            Console.WriteLine("5) Hafıza yeniden açık: aradaki konuşma aktarıldı mı");
+            var r5 = Ask("Sınama: köpeğimin adı neydi? Yalnız adı yaz, bilmiyorsan 'bilmiyorum' yaz.");
+            var k5 = Sessions.Get(chat);
+            bool carried = noted && r5.Text.Contains("KARABAŞ", StringComparison.OrdinalIgnoreCase) && k5?.Id == k3?.Id && k5?.Turns == 2
+                && (k5.Missed == null || k5.Missed.Count == 0);
+
             Console.WriteLine(remembered ? "HAFIZA: tamam" : "HAFIZA: SORUN");
             Console.WriteLine(recovered ? "KAYIP OTURUM: tamam" : "KAYIP OTURUM: SORUN");
-            return remembered && recovered ? 0 : 1;
+            Console.WriteLine(carried ? "KAPALIYKEN KONUŞULAN: tamam" : "KAPALIYKEN KONUŞULAN: SORUN");
+            return remembered && recovered && carried ? 0 : 1;
         }
         catch (Exception e)
         {
@@ -289,7 +301,8 @@ static class Program
             bool started = Compactor.Start(cfg, chat, Log, auto: false);
             WaitCompaction();
             var k3 = Sessions.Get(chat);
-            results.Add(("summarized, same session", started && k3?.Compactions == 1 && k3.CompactedAt != null && k3.Id == id && k3.Tokens > 0));
+            results.Add(("summarized, same session", started && k3?.Compactions == 1 && k3.CompactedAt != null && k3.Id == id && k3.Tokens > 0
+                && k3.CompactTo == k3.Tokens && k3.CompactFrom > k3.CompactTo));
 
             Console.WriteLine("4) After the summary");
             var a4 = Ask("Test: what is my hunter's pet called? Only write the name.");
@@ -498,6 +511,21 @@ static class Program
                 !barRest.Contains("@cubuk") && !barRest.Contains("@çubuk") && barRest.Contains("1: Charge ile gir.") && barRest.Contains("Bitti."));
             var barInbox = Bridge.InboxSource(new[] { new Bridge.StoredAnswer { Id = "2", Ok = true, Text = "x", Bar = bar } }, cfg);
             Check("posta kutusunda çubuk", barInbox.Contains("bar = { { slot = 1, name = \"Charge\" }, { slot = 2, name = \"Heroic Strike\" }"));
+            var memInbox = Bridge.InboxSource(new[]
+            {
+                new Bridge.StoredAnswer { Id = "3", Ok = true, Text = "x", Tok = 152000, Lim = 150000, Cmp = true, Sums = 1, SumFrom = 90000, SumTo = 1200 },
+                new Bridge.StoredAnswer { Id = "4", Ok = true, Text = "y" },
+            }, cfg);
+            Check("posta kutusunda hafıza bağlamı (yalnız hafızalı cevapta)",
+                memInbox.Contains("sec = 0, tok = 152000, lim = 150000, cmp = true, sums = 1, sumFrom = 90000, sumTo = 1200")
+                && memInbox.Split("id = \"4\"")[1].Split('\n')[0].Contains("tok") == false);
+            var missedPrompt = Prompts.Prompt(new Bridge.Request { Question = "x" }, cfg, withHistory: false, missed: new List<Bridge.Turn>
+            {
+                new() { Role = "oyuncu", Text = "köpeğimin adı Karabaş" }, new() { Role = "claude", Text = "Tamam" },
+            });
+            Check("hafıza kapalıyken konuşulanlar oturuma aktarılır", missedPrompt.Contains("Hafıza kapalıyken bu sohbette konuşulanlar")
+                && missedPrompt.Contains("Oyuncu: köpeğimin adı Karabaş") && missedPrompt.Contains("Sen: Tamam")
+                && !Prompts.Prompt(new Bridge.Request { Question = "x" }, cfg, withHistory: false).Contains("Hafıza kapalıyken"));
             Check("istemde makro, çubuk ve zindan kuralları", Prompts.Prompt(new Bridge.Request { Question = "x" }, cfg).Contains("@makro-son")
                 && Prompts.Prompt(new Bridge.Request { Question = "x" }, cfg).Contains("@cubuk <tuş, 1-12>")
                 && Prompts.Dungeon(new Bridge.Request { Question = "The Deadmines", Context = context }).Contains("ZİNDAN: The Deadmines"));

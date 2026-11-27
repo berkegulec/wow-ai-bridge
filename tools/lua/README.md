@@ -17,6 +17,7 @@ They need Python 3 and a Lua 5.1 DLL. By default they use the one that ships wit
 | `bartest.py ClaudeChat.lua` | Action bar placement: spells found by name (case and "(Rank N)" ignored), the answer's own macro created and placed, bag items, unknown spells skipped, undo (macros found by name after their numbers shift), combat refusal, stance/form bars and page math, Classic spellbook with ranks. |
 | `trtest.py ClaudeChat.lua` | Chat translation: the [Translate] link with the chat line ID, the request (a Battle.net friend's `\|K...\|k` name is not sent to the app), the answer announced as EventRegistry `ClaudeChat.Translation` (line ID, ok, text) for the Whispers addon, and printed to the chat. |
 | `spelltest.py ClaudeChat.lua` | Spellbook context (`Feat.spellbook`) with a fake spellbook, Classic and `C_SpellBook` APIs: highest rank only, passive / unlearned / flyout entries and guild / off-spec tabs skipped, pet abilities as their own group, the 120-spell cap. |
+| `memtest.py ClaudeChat.lua` | Memory context in game: the `tok`/`lim`/`cmp`/`sums` fields of an answer turn into the Memory button's percentage, its hint, and one chat line when a summary starts and one when it is done (Turkish and English sizes). |
 | `loctest.py ClaudeChat.lua Locale_en.lua` | English interface: every translation key (`L"..."` and the file-level tables, slot and quality names) has an English text in `Locale_en.lua`, no unused keys, `%s`/`%d` and color codes match (a literal `%%` may move), no Turkish letters left in English. `--eksik` prints the missing keys as Lua lines to paste. |
 | `uitest.py ClaudeChat.lua` | Loads the whole addon against a mocked WoW UI (ADDON_LOADED, PLAYER_LOGIN) and drives the window: settings window (one/two columns, every row clicked), help window (not written to the chat), starring and tagging answers and the Starred window (search, tags), the `/ai` command, the game's Options > AddOns page, minimize strip, close-to-strip, an answer arriving while minimized, the chat list in a narrow window. |
 
@@ -34,4 +35,5 @@ python tools\lua\loctest.py ClaudeChat\ClaudeChat.lua ClaudeChat\Locale_en.lua
 python tools\lua\bartest.py ClaudeChat\ClaudeChat.lua
 python tools\lua\trtest.py ClaudeChat\ClaudeChat.lua
 python tools\lua\spelltest.py ClaudeChat\ClaudeChat.lua
+python tools\lua\memtest.py ClaudeChat\ClaudeChat.lua
 ```
