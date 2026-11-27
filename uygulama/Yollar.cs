@@ -1,0 +1,77 @@
+using System.Text.RegularExpressions;
+
+namespace ClaudeWowKoprusu;
+
+// Uygulamanın ve oyunun dosya yolları.
+static class Yollar
+{
+    public static string DataDir => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "ClaudeChat");
+    public static string TtsInbox => Path.Combine(DataDir, "tts-inbox");
+    public static string ConfigFile => Path.Combine(DataDir, "ayarlar.json");
+    public static string SystemPromptFile => Path.Combine(DataDir, "sistem-istemi.txt");
+    public static string AnswersFile => Path.Combine(DataDir, "cevaplar.json");
+    public static string LogFile => Path.Combine(DataDir, "kayit.log");
+    public static string HistoryFile => Path.Combine(DataDir, "gecmis.jsonl"); // her satır bir soru-cevap
+    public static string SessionsFile => Path.Combine(DataDir, "oturumlar.json"); // oyun sohbeti -> Claude oturumu
+    public static string GameTestFile => Path.Combine(DataDir, "oyun-sinama.txt"); // /claude test sonuçları
+    public static string IconFile => Path.Combine(DataDir, "simge.ico");
+    // Claude Code'un okuyup değiştirebileceği hiçbir şey olmayan boş çalışma klasörü.
+    public static string SandboxDir => Path.Combine(Path.GetTempPath(), "claude-wow-koprusu");
+
+    public static string AppDir => AppContext.BaseDirectory;
+    public static string BundledAddonDir => Path.Combine(AppDir, "addon", "ClaudeChat");
+    public static string BundledVoiceDll => Path.Combine(AppDir, "ses", "ClaudeChatSes.dll");
+    // Yalnız yöneticilerin yazabildiği yer: sistem genelindeki ses buradan yüklenir.
+    public static string MachineVoiceDir => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), "ClaudeChat");
+    public static string MachineVoiceDll => Path.Combine(MachineVoiceDir, "ClaudeChatSes.dll");
+
+    public const int Slots = 300; // addon'daki K.SLOTS ile aynı olmalı
+    public const int Signals = 500;
+
+    public static string AddOnsDir(string wow) => Path.Combine(wow, "Interface", "AddOns");
+    public static string AddonDir(string wow) => Path.Combine(AddOnsDir(wow), "ClaudeChat");
+    public static string SigDir(string wow) => Path.Combine(AddonDir(wow), "sig");
+    public static string SlotName(int i) => $"ClaudeChat_S{i:00}";
+    public static string SlotDir(string wow, int i) => Path.Combine(AddOnsDir(wow), SlotName(i));
+    public static string Signal(string wow, int i) => Path.Combine(SigDir(wow), $"{i:000}.wav");
+    public static string StatusFile(string wow, string name) => Path.Combine(SigDir(wow), name + ".wav");
+
+    public static bool IsWowDir(string dir) =>
+        !string.IsNullOrWhiteSpace(dir) && File.Exists(Path.Combine(dir, "Wow.exe"));
+
+    // WoW Forever klasörünü bulur: önce Battle.net'in kayıtları, sonra bilinen yerler.
+    public static string DetectWow()
+    {
+        var roots = new List<string>();
+        try
+        {
+            string db = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData), "Battle.net", "Agent", "product.db");
+            if (File.Exists(db))
+            {
+                string text = System.Text.Encoding.UTF8.GetString(File.ReadAllBytes(db));
+                foreach (Match m in Regex.Matches(text, @"[A-Za-z]:[\\/][^\x00-\x1f""]{0,200}?World of Warcraft"))
+                    roots.Add(m.Value.Replace('/', '\\'));
+            }
+        }
+        catch { /* okunamadı: bilinen yerlere bak */ }
+        foreach (var drive in new[] { "C", "D", "E", "F", "G" })
+        {
+            roots.Add($@"{drive}:\Program Files (x86)\World of Warcraft");
+            roots.Add($@"{drive}:\Program Files\World of Warcraft");
+            roots.Add($@"{drive}:\World of Warcraft");
+            roots.Add($@"{drive}:\Games\World of Warcraft");
+        }
+        foreach (var root in roots.Distinct(StringComparer.OrdinalIgnoreCase))
+        {
+            string forever = Path.Combine(root, "_forever_");
+            if (IsWowDir(forever)) return forever;
+        }
+        return null;
+    }
+
+    public static bool IsWowRunning()
+    {
+        try { return System.Diagnostics.Process.GetProcessesByName("Wow").Length > 0; }
+        catch { return false; }
+    }
+}

@@ -1,0 +1,323 @@
+using System.Diagnostics;
+using System.Text;
+using System.Text.Json;
+using System.Text.RegularExpressions;
+
+namespace ClaudeWowKoprusu;
+
+// Claude Code'u (claude.exe) bulur, giriş durumunu sorar ve soruları sorar.
+// Claude aboneliğiyle çalışır; API anahtarı gerekmez.
+class ClaudeIstemci
+{
+    public record Answer(bool Ok, string Text, string Model, double Seconds, string SessionId = null);
+
+    // --resume ile istenen oturum Claude Code'un klasöründe yok (silinmiş ya da süresi dolmuş).
+    public class SessionMissingException : Exception
+    {
+        public SessionMissingException(string message) : base(message) { }
+    }
+    public record Status(string Path, string Version, bool LoggedIn, string Method, string Error);
+
+    public static string Find(string configured)
+    {
+        var candidates = new List<string>();
+        if (!string.IsNullOrWhiteSpace(configured)) candidates.Add(configured);
+        foreach (var dir in (Environment.GetEnvironmentVariable("PATH") ?? "").Split(';', StringSplitOptions.RemoveEmptyEntries))
+        {
+            candidates.Add(Path.Combine(dir.Trim(), "claude.exe"));
+            candidates.Add(Path.Combine(dir.Trim(), "claude.cmd"));
+        }
+        string home = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
+        candidates.Add(Path.Combine(home, ".local", "bin", "claude.exe"));
+        candidates.Add(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "npm", "claude.cmd"));
+        candidates.AddRange(DesktopAppCopies());
+        return candidates.FirstOrDefault(p => { try { return File.Exists(p); } catch { return false; } });
+    }
+
+    // Claude masaüstü uygulamasının kendi kopyası: %LOCALAPPDATA%\Claude-Data\<profil>\claude-code\<sürüm>\<hash>\claude.exe
+    static IEnumerable<string> DesktopAppCopies()
+    {
+        var found = new List<(Version, string)>();
+        try
+        {
+            string root = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Claude-Data");
+            foreach (var profile in Directory.Exists(root) ? Directory.GetDirectories(root) : Array.Empty<string>())
+            {
+                string cc = Path.Combine(profile, "claude-code");
+                if (!Directory.Exists(cc)) continue;
+                foreach (var verDir in Directory.GetDirectories(cc))
+                {
+                    if (!Version.TryParse(Path.GetFileName(verDir), out var v)) continue;
+                    foreach (var hash in Directory.GetDirectories(verDir))
+                    {
+                        string exe = Path.Combine(hash, "claude.exe");
+                        if (File.Exists(exe)) found.Add((v, exe));
+                    }
+                }
+            }
+        }
+        catch { /* yok */ }
+        return found.OrderByDescending(f => f.Item1).Select(f => f.Item2);
+    }
+
+    static ProcessStartInfo StartInfo(string bin, IEnumerable<string> args)
+    {
+        ProcessStartInfo psi;
+        if (bin.EndsWith(".cmd", StringComparison.OrdinalIgnoreCase))
+        {
+            psi = new ProcessStartInfo("cmd.exe");
+            psi.ArgumentList.Add("/d");
+            psi.ArgumentList.Add("/c");
+            psi.ArgumentList.Add(bin);
+        }
+        else
+        {
+            psi = new ProcessStartInfo(bin);
+        }
+        foreach (var a in args) psi.ArgumentList.Add(a);
+        psi.UseShellExecute = false;
+        psi.CreateNoWindow = true;
+        psi.RedirectStandardInput = true;
+        psi.RedirectStandardOutput = true;
+        psi.RedirectStandardError = true;
+        psi.StandardInputEncoding = new UTF8Encoding(false);
+        psi.StandardOutputEncoding = Encoding.UTF8;
+        psi.StandardErrorEncoding = Encoding.UTF8;
+        Directory.CreateDirectory(Yollar.SandboxDir);
+        psi.WorkingDirectory = Yollar.SandboxDir;
+        // Uygulama bir Claude Code oturumunun içinden açıldıysa iç içe çalışabilsin.
+        psi.Environment.Remove("CLAUDECODE");
+        return psi;
+    }
+
+    // onLine: çıktının her satırı geldiği anda (stream-json ilerlemesi için).
+    // cancel: oyundan iptal; süreç öldürülür, OperationCanceledException fırlar.
+    static async Task<(int Code, string Out, string Err)> Run(string bin, IEnumerable<string> args, string input, int timeoutSeconds,
+        Action<string> onLine = null, CancellationToken cancel = default)
+    {
+        using var p = Process.Start(StartInfo(bin, args));
+        await p.StandardInput.WriteAsync(input ?? "");
+        p.StandardInput.Close();
+        var output = new StringBuilder();
+        var outTask = Task.Run(async () =>
+        {
+            string line;
+            while ((line = await p.StandardOutput.ReadLineAsync()) != null)
+            {
+                output.Append(line).Append('\n');
+                if (onLine != null) try { onLine(line); } catch { }
+            }
+        });
+        var errTask = p.StandardError.ReadToEndAsync();
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(timeoutSeconds));
+        using var either = CancellationTokenSource.CreateLinkedTokenSource(timeout.Token, cancel);
+        try
+        {
+            await p.WaitForExitAsync(either.Token);
+        }
+        catch (OperationCanceledException)
+        {
+            try { p.Kill(true); } catch { }
+            if (cancel.IsCancellationRequested) throw new OperationCanceledException("İptal edildi.", cancel);
+            throw new TimeoutException($"Claude {timeoutSeconds} saniye içinde cevap vermedi.");
+        }
+        await outTask;
+        return (p.ExitCode, output.ToString(), await errTask);
+    }
+
+    static readonly Regex ToolUse = new(@"""type""\s*:\s*""tool_use""", RegexOptions.CultureInvariant);
+    static readonly Regex WebTool = new(@"""name""\s*:\s*""Web(Search|Fetch)""", RegexOptions.CultureInvariant);
+    static readonly Regex ToolResult = new(@"""type""\s*:\s*""tool_result""", RegexOptions.CultureInvariant);
+
+    // stream-json satırından ilerleme: "web" (web'de arıyor), "tool", "think" (yeniden düşünüyor).
+    static string ProgressOf(string line)
+    {
+        if (ToolUse.IsMatch(line)) return WebTool.IsMatch(line) ? "web" : "tool";
+        if (ToolResult.IsMatch(line)) return "think";
+        return null;
+    }
+
+    // Hafızası açık sohbetin oturumunun kopyasını görünür bir pencerede Claude Code'da açar.
+    // --fork-session: kopya yeni bir kimlik alır, oyundaki sohbet kendi oturumunda sürer.
+    public static void OpenSession(Ayarlar cfg, string sessionId)
+    {
+        if (!Guid.TryParse(sessionId, out var id)) throw new ArgumentException("geçersiz oturum kimliği");
+        string bin = Find(cfg.ClaudePath) ?? throw new InvalidOperationException("Claude Code bulunamadı.");
+        Directory.CreateDirectory(Yollar.SandboxDir);
+        var psi = new ProcessStartInfo("cmd.exe")
+        {
+            Arguments = $"/k \"\"{bin}\" --resume {id} --fork-session\"",
+            WorkingDirectory = Yollar.SandboxDir, // oturum bu klasöre kayıtlı
+            UseShellExecute = false,
+            CreateNoWindow = false,
+        };
+        psi.Environment.Remove("CLAUDECODE");
+        Process.Start(psi);
+    }
+
+    public static async Task<Status> GetStatus(string configured)
+    {
+        string bin = Find(configured);
+        if (bin == null) return new Status(null, null, false, null, "Claude Code bulunamadı.");
+        string version = null;
+        try
+        {
+            var v = await Run(bin, new[] { "--version" }, "", 30);
+            version = Regex.Match(v.Out, @"\d+\.\d+\.\d+").Value;
+        }
+        catch { }
+        try
+        {
+            var r = await Run(bin, new[] { "auth", "status", "--json" }, "", 30);
+            using var doc = JsonDocument.Parse(r.Out);
+            var root = doc.RootElement;
+            bool loggedIn = root.TryGetProperty("loggedIn", out var li) && li.ValueKind == JsonValueKind.True;
+            string method = root.TryGetProperty("authMethod", out var am) && am.ValueKind == JsonValueKind.String ? am.GetString() : null;
+            return new Status(bin, version, loggedIn, method, null);
+        }
+        catch (Exception e)
+        {
+            return new Status(bin, version, false, null, "Giriş durumu okunamadı: " + e.Message);
+        }
+    }
+
+    // Görünür bir konsolda Claude girişini açar (tarayıcıyı da açar).
+    public static void OpenLogin(string bin)
+    {
+        Process.Start(new ProcessStartInfo("cmd.exe", $"/k \"\"{bin}\" auth login --claudeai\"") { UseShellExecute = true });
+    }
+
+    // Anthropic'in resmî kurulum betiği, görünür bir PowerShell penceresinde.
+    public static void OpenInstall()
+    {
+        Process.Start(new ProcessStartInfo("powershell.exe",
+            "-NoProfile -ExecutionPolicy Bypass -NoExit -Command \"irm https://claude.ai/install.ps1 | iex\"") { UseShellExecute = true });
+    }
+
+    // claude -p, düz bir sohbet modeli gibi: kendi sistem istemimiz (Claude Code'un
+    // büyük istemi yerine), araç yok (isteğe bağlı yalnız web araması), MCP yok,
+    // kullanıcı ayarları/CLAUDE.md yok.
+    // sessionId null: tek seferlik çağrı, oturum kaydı yok. Değilse gerçek bir Claude
+    // Code oturumu: resume=false o kimlikle yenisini açar, true o oturumdan devam eder.
+    // imagePath: soruyla gidecek resim (ekran görüntüsü). Resim varsa mesaj stream-json
+    // biçiminde gider (metin + base64 resim tek kullanıcı mesajında), cevap da öyle döner.
+    // Çıktı her zaman stream-json: satırlar geldikçe ilerleme (web araması) görülür,
+    // sonuç sondaki {"type":"result"} satırındadır.
+    public static async Task<Answer> Ask(Ayarlar cfg, string systemPrompt, string prompt, string sessionId = null, bool resume = false,
+        string imagePath = null, Action<string> progress = null, CancellationToken cancel = default)
+    {
+        string bin = Find(cfg.ClaudePath) ?? throw new InvalidOperationException("Claude Code bulunamadı. Uygulamada Claude Code satırındaki Kur düğmesine bas.");
+        Directory.CreateDirectory(Yollar.SandboxDir);
+        string systemFile = Path.Combine(Yollar.SandboxDir, $"sistem-{Environment.ProcessId}-{DateTime.UtcNow.Ticks}.txt");
+        File.WriteAllText(systemFile, systemPrompt, new UTF8Encoding(false));
+        var args = new List<string> { "-p", "--output-format", "stream-json", "--verbose" };
+        if (imagePath != null)
+            args.AddRange(new[] { "--input-format", "stream-json" });
+        args.AddRange(new[] { "--system-prompt-file", systemFile });
+        if (sessionId == null)
+            args.Add("--no-session-persistence");
+        else
+            args.AddRange(new[] { resume ? "--resume" : "--session-id", sessionId });
+        if (cfg.Web)
+            args.AddRange(new[] { "--tools", "WebSearch,WebFetch", "--allowedTools", "WebSearch,WebFetch" });
+        else
+            args.AddRange(new[] { "--tools", "" });
+        args.AddRange(new[] { "--strict-mcp-config", "--setting-sources", "", "--disable-slash-commands" });
+        if (!string.IsNullOrEmpty(cfg.Model)) args.AddRange(new[] { "--model", cfg.Model });
+
+        var sw = Stopwatch.StartNew();
+        (int Code, string Out, string Err) r;
+        try
+        {
+            Action<string> onLine = progress == null ? null : line =>
+            {
+                string state = ProgressOf(line);
+                if (state != null) progress(state);
+            };
+            r = await Run(bin, args, imagePath == null ? prompt : ImageMessage(prompt, imagePath), cfg.TimeoutSeconds, onLine, cancel);
+        }
+        finally
+        {
+            try { File.Delete(systemFile); } catch { }
+        }
+        double seconds = sw.Elapsed.TotalSeconds;
+
+        if (resume && Regex.IsMatch(r.Err + " " + r.Out, @"No conversation found", RegexOptions.IgnoreCase))
+            throw new SessionMissingException("Claude oturumu bulunamadı: " + sessionId);
+
+        JsonDocument doc;
+        try
+        {
+            doc = JsonDocument.Parse(ResultLine(r.Out));
+        }
+        catch
+        {
+            string detail = (r.Err + " " + r.Out).Trim();
+            if (detail.Length > 300) detail = detail[..300];
+            throw new InvalidOperationException($"Claude beklenmedik bir çıktı verdi (kod {r.Code}): {detail}");
+        }
+        using (doc)
+        {
+            var root = doc.RootElement;
+            string result = root.TryGetProperty("result", out var res) && res.ValueKind == JsonValueKind.String ? res.GetString() : "";
+            bool isError = root.TryGetProperty("is_error", out var ie) && ie.ValueKind == JsonValueKind.True;
+            if (isError)
+            {
+                if (Regex.IsMatch(result ?? "", @"not logged in|/login|please (sign|log) in", RegexOptions.IgnoreCase))
+                    throw new InvalidOperationException("Claude'a giriş yapılmamış: uygulamada Claude Code satırındaki Giriş yap düğmesine bas.");
+                throw new InvalidOperationException("Claude hata verdi: " + result);
+            }
+            string model = null;
+            if (root.TryGetProperty("modelUsage", out var mu) && mu.ValueKind == JsonValueKind.Object)
+                model = mu.EnumerateObject().Select(p => p.Name).FirstOrDefault();
+            string session = root.TryGetProperty("session_id", out var si) && si.ValueKind == JsonValueKind.String ? si.GetString() : null;
+            return new Answer(true, result ?? "", PrettyModel(model), seconds, session);
+        }
+    }
+
+    // stream-json girdisi: resim + metin tek bir kullanıcı mesajında.
+    static string ImageMessage(string text, string imagePath)
+    {
+        string media = imagePath.EndsWith(".png", StringComparison.OrdinalIgnoreCase) ? "image/png" : "image/jpeg";
+        var message = new
+        {
+            type = "user",
+            message = new
+            {
+                role = "user",
+                content = new object[]
+                {
+                    new { type = "image", source = new { type = "base64", media_type = media, data = Convert.ToBase64String(File.ReadAllBytes(imagePath)) } },
+                    new { type = "text", text },
+                },
+            },
+        };
+        return JsonSerializer.Serialize(message) + "\n";
+    }
+
+    // stream-json çıktısının sonundaki {"type":"result", ...} satırı (json çıktısıyla aynı alanlar).
+    static string ResultLine(string output)
+    {
+        foreach (var line in (output ?? "").Split('\n').Reverse())
+        {
+            string l = line.Trim();
+            if (!l.StartsWith('{')) continue;
+            try
+            {
+                using var d = JsonDocument.Parse(l);
+                if (d.RootElement.TryGetProperty("type", out var t) && t.ValueKind == JsonValueKind.String && t.GetString() == "result") return l;
+            }
+            catch { }
+        }
+        return output; // ayrıştırılamaz: çağıran ayrıntıyı hataya yazar
+    }
+
+    // "claude-sonnet-5-5" -> "Claude Sonnet 5.5"
+    public static string PrettyModel(string id)
+    {
+        var m = Regex.Match(id ?? "", @"^claude-([a-z]+)-(\d+)-(\d+)");
+        if (!m.Success) return id ?? "Claude";
+        string name = m.Groups[1].Value;
+        return $"Claude {char.ToUpper(name[0])}{name[1..]} {m.Groups[2].Value}.{m.Groups[3].Value}";
+    }
+}

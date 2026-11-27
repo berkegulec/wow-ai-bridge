@@ -1,0 +1,11 @@
+## Interface: 16001
+## Title: |cffd97757Claude|r Sohbet
+## Notes: Oyun içinden Claude'a soru sor. Bilgisayarda Claude WoW Köprüsü uygulaması açık olmalı.
+## Version: 0.6.0
+## SavedVariables: ClaudeChatDB
+## OptionalDeps: WoWTR
+## IconTexture: Interface\Icons\INV_Misc_Note_01
+## AddonCompartmentFunc: ClaudeChat_Toggle
+
+Kopru.lua
+ClaudeChat.lua

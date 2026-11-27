@@ -1,0 +1,30 @@
+# .NET derleme çıktısı
+bin/
+obj/
+*.user
+*.suo
+.vs/
+.vscode/
+*.log
+
+# Yayın ve paketler
+publish/
+*.zip
+*.pdb
+
+# Ses motoru dışında derlenmiş dosyalar (ses/ClaudeChatSes.dll uygulamanın
+# derlemesi için gerekli, repoda kalır)
+*.dll
+!ses/ClaudeChatSes.dll
+
+# Fontlar: WoWTR'nin Türkçe fontu lisanslı (ITC Friz Quadrata); uygulama kurulumda
+# oyuncunun kendi WoWTR'sinden kopyalar, repoya girmez.
+*.ttf
+*.otf
+# Addon'la gelen açık lisanslı font (Noto Sans, OFL; lisansı yanında)
+!ClaudeChat/Fonts/NotoSans-Regular.ttf
+
+# Kişisel / yerel dosyalar
+.claude/settings.local.json
+.env
+*.secret

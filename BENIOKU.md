@@ -1,0 +1,81 @@
+# Claude Sohbet (WoW Forever) + Claude WoW Köprüsü
+
+> English: [README.md](README.md)
+
+Oyunun içindeki bir pencereden Claude'a soru sorarsın ("Hogger nerede?", "bu görevi nasıl bitiririm?"). Cevap birkaç saniye içinde aynı pencerede belirir; kopyala-yapıştır gerekmez.
+
+## Parçalar
+
+| Klasör | Ne |
+|---|---|
+| `ClaudeChat/` | Oyun içi addon: sohbet penceresi, sohbetler, minimap simgesi, taşıma katmanı (`Kopru.lua`). |
+| `uygulama/` | Windows uygulaması (C#, .NET 10, WinForms): durum, Claude ayarları, kurulum düğmeleri, etkinlik kaydı, tepsi simgesi. |
+| `ses/` | Görünmez "ClaudeChat" konuşma sesi (SAPI motoru, .NET Framework 4 ile derlenir). |
+
+## Nasıl çalışır
+
+WoW addon'ları internete çıkamaz ve program başlatamaz, bu yüzden bilgisayarda açık duran bir uygulama gerekir:
+
+- **Oyun → uygulama:** Addon soruyu (ve konum, seviye, görev defteri gibi bağlamı) oyunun metin okuma özelliğiyle sessiz "ClaudeChat" sesine okutur. Ses metni `%APPDATA%\ClaudeChat\tts-inbox` klasörüne dosya olarak bırakır. Ses kurulu değilse yedek yol: oyuncu Ctrl+C'ye basar, uygulama panoyu okur.
+- **Claude:** Hafızası açık sohbet bilgisayarda gerçek bir Claude Code oturumudur: ilk soruda açılır (`--session-id`), sonraki sorular aynı oturumdan devam eder (`--resume`), geçmişi Claude'un kendisi tutar. Hangi oyun sohbetinin hangi oturum olduğu `%APPDATA%\ClaudeChat\oturumlar.json` dosyasında; uygulama kapanıp açılınca da devam edilir. Oturum bulunamazsa ya da 40 soruyu geçerse yenisi açılır ve son konuşmalar aktarılır. Hafıza kapalı sohbette her soru tek seferlik bir çağrıdır, yanında son birkaç soru ve cevap gider.
+- **Uygulama → oyun:** Uygulama cevabı `ClaudeChat_S01..S300` posta kutusu addon'larının `Inbox.lua` dosyasına yazar ve `sig\NNN.wav` zilini çalar (boş dosyayı sessiz WAV yapar). Addon saniyede bir sıradaki zili dener; çalınca bir posta kutusunu yükler ve cevabı gösterir.
+- **Uygulama açık mı:** Uygulama `beat1.wav` / `beat2.wav` dosyalarını 3 saniyede bir sırayla açıp kapatır; addon bunu "Uygulama hazır" diye gösterir.
+
+Oyuna tuş gönderilmez, oyunun belleği okunmaz, ekran okunmaz. Blizzard'ın bu tür araçlar hakkında resmî bir görüşü yok; kullanım sorumluluğu oyuncuda.
+
+## Kurulum
+
+1. `Claude WoW Köprüsü` uygulamasını aç (masaüstü kısayolu).
+2. **Addon → Kur/Güncelle.** Sonra oyunu tamamen kapatıp aç (oyun yeni dosyaları yalnız açılışta görür).
+3. **Görünmez gönderim → Kur.** Bir kez Windows yönetici izni ister; sonra oyunu yeniden başlat. (Kurmazsan her soruda Ctrl+C gerekir.)
+4. İstersen **Windows açılınca başlat** kutusunu işaretle.
+
+**Türkçe harfler:** Oyunun kendi fontunda ğ, ş, ı yok. WoWTR kuruluysa uygulama addon'u kurarken WoWTR'nin Türkçe fontunu addon'un `Fonts` klasörüne kopyalar; WoWTR sonradan kapatılsa da sohbet penceresi Türkçe harfleri gösterir. Font lisanslı (ITC Friz Quadrata) olduğu için repoda ve uygulamanın içinde yok, yalnız oyuncunun kendi WoWTR'sinden kopyalanır. WoWTR yoksa addon'la gelen açık lisanslı **Noto Sans** kullanılır (SIL Open Font License, `ClaudeChat/Fonts/OFL.txt`).
+
+## Oyunda
+
+- Minimap'teki not simgesi (sol tık aç/kapat, sağ tık yazmaya başla) ya da `/claude`.
+- Sohbetten doğrudan: `/sor Hogger nerede?`
+- Soldaki listede sohbetler (en son konuşulan üstte): tıkla geç, `+ Yeni sohbet`, üstüne gelince `x` ile sil (iki tık). Cevabı bekleyen sohbette "Claude yazıyor...", başka sohbete gelen cevapta yeşil nokta görünür. Sağdaki başlığa tıklayınca sohbetin adı değişir. `Sohbetler` düğmesi listeyi gizler/açar.
+- **Hafıza (sohbet başına):** başlığın sağındaki **Hafıza: açık / kapalı** düğmesi. Açıkken o sohbet tek bir gerçek Claude oturumunda sürer ve Claude bütün konuşmayı hatırlar; kapalıyken her soru ayrı sorulur. Yeni sohbet, `/claude temizle`, son sohbeti silmek ya da düğmeye basmak yeni bir Claude oturumu başlatır. Yeni sohbetlerin hafızası Ayarlar'daki "Yeni sohbette hafıza" satırından gelir (varsayılan açık).
+- **Ekle:** menüden **Çantanın tamamı** seçilince `[Çanta]` kutuya yazılır; çantadaki bütün eşyalar (aynıları birleşik; kalite, yuva ve tür, eşya seviyesi, gereken seviye, görev eşyası mı, satış fiyatı) soruyla gider. Hazır sorulardaki "Çantamda ne satayım?" ve "Çantamda giyilecek var mı?" çantayı kendiliğinden ekler. **Banka** (`[Banka]`) bankadaki eşyaları gider: banka açıkken canlı okunur, kapalıyken son açtığındaki hâli (hesabın ortak bankası da). **Karakterlerim** (`[Karakterlerim]`) addon'un gördüğü her karakterin seviyesini, parasını, çantasını ve bankasını gönderir (her karakter o karakterle oyuna girince kaydedilir; "Bu eşya hangi karakterimde?" için). Menüden bir görev seçince `[Görev: ad]` yazılır; görevin tam metni ve hedefleri gider. Takip ettiğin görevler listenin başında ve **takip ediliyor** diye işaretli; yön okunun gösterdiği görev sarı "takip ediliyor (ok bunda)" yazar. Çantadaki ya da karakter penceresindeki bir eşyaya Shift+tık yaparsan eşya kutuya düşer; özellikleri ve o yuvada giydiğin eşya kıyas için gider. NPC'nin görev penceresi açıksa o görev de bağlama eklenir.
+- **Akıllı öneriler:** seviye atlayınca, görev alınca, bir görevin hedefleri bitince, ilk kez bir bölgeye ya da zindana girince ve ölünce pencerede sarı bir öneri şeridi çıkar ("Seviye 12 oldun: ne öğrenmeliyim?"). **Sor** tek tıkla sorar, **x** kapatır; kendiliğinden hiçbir şey sorulmaz. Pencere kapalıysa minimap simgesinde sarı nokta yanar. Son olaylar (aldığın/bitirdiğin görevler, girdiğin yerler, seviye, ölüm) her soruyla Claude'a gider. Ayarlar'dan kapatılabilir.
+- **Kaldığın yer:** 15 dakikadan uzun aradan sonra oyuna girince öneri şeridinde "Kaldığın yer: ... Özet ister misin?" çıkar; **Sor** derse önceki oturumun son olayları ve rehberin sıradaki adımı soruyla gider. `/reload`da çıkmaz.
+- **Zindan kartı:** zindana girince öneri şeridi kartı önerir; kart ekranın solunda durur (sürüklenebilir): özet, bosslar ve taktikleri, tuzaklar, sınıfına değerli ganimet, defterindeki zindan görevleri, ipucu. Kart bir kez hazırlanır ve saklanır, sonra hemen açılır; **Yenile** yeniden sorar, **Sohbette sor** ayrıntılı rehberi sohbette ister. `/claude zindan` (bulunduğun zindan), `/claude zindan <ad>`, `/claude zindan yenile`.
+- **Hazır sorular:** tek tıkla sorulan hazır sorular. Kutuya yazdığın bir soruyu menüden kendi hazır sorun yapabilirsin; silmek için üstüne sağ tık.
+- **Cevap altı bağlantılar** (her yer ve her görev kendi satırında; Gruba yaz / Sesli oku en altta): *Haritada göster* (Claude'un verdiği yere harita işareti ve yön oku koyar, haritayı açar; TomTom kuruluysa ona da ekler; cevap bir görevle ilgiliyse o görevi takibe alır ve haritada seçili açar), *Görevi seç* (cevabın ilgili olduğu görev: takibe alır, haritada açar, oyunun yön okunu görevin hedefine çevirir), *Makroyu oluştur* ("bana Charge + Hamstring makrosu yaz" gibi isteklerde: makroyu oluşturur ya da aynı adlısını günceller ve imlecine verir, eylem çubuğuna bırakırsın; satırları bağlantının altında görünür; dövüşte olmaz), *Gruba yaz* (iki tık; sol tık grup/raid, sağ tık guild), *Sesli oku* (uygulama Windows'un Türkçe sesiyle okur; `/claude oku` son cevabı okur), *Kopyala* (cevabı seçili hâlde bir kutuda açar: Ctrl+C, Esc kapatır). Okumayı durdurmak: penceredeki **Sesi durdur** düğmesi, "Sesi durdur" tuş ataması, `/claude dur`, uygulamadaki **Durdur** düğmesi ya da tepsi simgesinin menüsü.
+- **Ekran görüntüsü:** **Ekran ekle** düğmesi (ya da tuş ataması, `/claude ekran`) o an ekranda açık olanın (yetenek ağacı, eşya, harita) görüntüsünü alır; Claude penceresi görüntü alınırken saydamlaşır. Sonraki soru resimle gider. Sağ tık kaldırır. Resim oyunun `Screenshots` klasöründe kalır; uygulama küçültülmüş bir kopyasını Claude'a gönderir. Görüntüde ekrandaki her şey (sohbet penceresi dahil) görünür.
+- **Çeviri:** gelen fısıltı, grup, raid ve guild mesajlarının yanında **[Çevir]** çıkar; tıklayınca Türkçesi aynı sohbet penceresine yazılır (Ayarlar'dan bütün kanallar ya da kapalı seçilebilir). `/cevir <Türkçe metin>` İngilizcesini verir, yanındaki **[Sohbete yaz]** onu yazma kutusuna koyar. `/cevir` tek başına son gelen mesajı çevirir.
+- **Rehber:** "Rehber: 15'e kadar plan" diye sorarsan (ya da `/claude rehber <hedef>`, Hazır sorular'daki "Rehber: 1 saatlik plan") Claude adım listesi verir; liste ekranın sağında durur (sürüklenebilir). Adıma tıklamak haritada gösterir ve görevi seçer, sağ tık yapıldı işaretler; görevli adımlar görev teslim edilince kendiliğinden işaretlenir. `/claude rehber` listeyi açar/kapatır.
+- **Hatırlatıcılar:** "20 olunca bana mount almayı hatırlat", "Stormwind'e girince bankayı hatırlat", "30 dakika sonra hatırlat" gibi isteklerde Claude hatırlatma kurar; zamanı gelince ekranın ortasında, sohbet penceresinde ve sesle hatırlatılır. `/claude hatirlat` listeler, `/claude hatirlat sil` siler.
+- **Ölüm analizi:** ölünce son 12 saniyede gelen hasarlar (oyunun dövüş kaydı addon'lara açıksa), son darbe ve hedefin durumu kaydedilir; "Öldün" önerisine **Sor** dersen ya da "neden öldüm?" diye sorarsan kayıt soruyla gider.
+- **Vazgeç:** bekleyen soru varken durum satırının sağında **Vazgeç** düğmesi çıkar (ya da `/claude vazgec`); uygulama Claude'u durdurur. Durum satırı yalnız açık sohbeti gösterir: başka sohbet beklerken "Hazır. ("X" sohbetinde Claude düşünüyor)" yazar. Claude web'de ararken "Claude web'de arıyor..." görünür (bunun için 0.5 kurulumundan sonra oyunu bir kez tamamen kapatıp aç).
+- **Bilgisayarda aç:** hafızası açık sohbetin Hafıza düğmesine sağ tık (ya da `/claude bilgisayarda`, uygulamada **Oturumlar → Bilgisayarda aç**) o sohbetin Claude oturumunun bir kopyasını bilgisayarda Claude Code'da açar; oyundaki sohbet kendi oturumunda sürer.
+- **Tuş ataması:** Oyun menüsü > Ayarlar > Tuş Atamaları > AddOns > Claude Sohbet ("Pencereyi aç / kapat", "Aç ve soru yaz", "Sesi durdur", "Ekran görüntüsüyle sor").
+- `Ayarlar`: yazı boyutu (sol tık büyüt, sağ tık küçült), minimap simgesi, cevap sesi, cevap gelince pencere / bildirim, ayrıntılı karakter bilgisi (deneyim, para, çanta, yetenek, beceri, ekipman, grup), cevap altı bağlantılar.
+- Cevap 6 dakikada gelmezse sohbete yazılır; geç gelen cevap yine görünür.
+- **Bildirim:** cevap geldiğinde pencere kapalı kalırsa (dövüşteysen ya da Ayarlar'da "Cevap gelince pencere: Açılmaz, bildirim çıkar" seçiliyse) minimap'in altında kısa bir bildirim çıkar; tıklayınca o sohbet açılır, sağ tık kapatır. Ayarlar'daki satır üç durumlu: Açılır (dövüşte bildirim) / Açılmaz, bildirim çıkar / Açılmaz, bildirim yok.
+- `/claude test`: oyunun içinden sınama: görünmez ses, zil, uygulama, posta kutuları, bağlam, görev defteri, çanta, banka, ekran görüntüsü, harita işareti, makro, sohbet filtresi, dövüş kaydı. Sonuç pencereye yazılır ve uygulamaya gider (uygulamanın günlüğü, `%APPDATA%\ClaudeChat\oyun-sinama.txt`); pencerede ve oyunun sohbet penceresinde birer sınama bağlantısı çıkar, tıklanınca onlar da rapora eklenir.
+- `/claude durum`: tanı bilgisi.
+- **Posta kutuları:** oyun her cevabı bir posta kutusu addon'u yükleyerek okur ve her kutu oturumda bir kez kullanılır: bir oturumda 300 cevap (çeviri ve zindan kartı dahil). 10 kutu kalınca pencerede ve oyunun sohbet penceresinde uyarı ve **Yeniden yükle** bağlantısı çıkar; bitince de çıkar. Yeniden yüklemek (`/reload`) hepsini sıfırlar, bekleyen cevaplar kaybolmaz. Kaç kutu kullanıldığını `/claude durum` gösterir. Zil çalışırken emniyet için açılan kutular seyrek (3. ve 7. dakika) ve uygulama web'de ararken hiç açılmaz; oyun sesi kapalıysa zil duyulmaz, bir soru birkaç kutu harcayabilir. Kutu sayısı değiştiyse (0.6'da 150'den 300'e) oyunu bir kez tamamen kapatıp açmak gerekir.
+
+## Geliştirme
+
+```powershell
+dotnet build uygulama\ClaudeWowKoprusu.csproj -c Release
+C:\Windows\Microsoft.NET\Framework64\v4.0.30319\csc.exe /nologo /target:library /optimize+ /codepage:65001 /out:ses\ClaudeChatSes.dll ses\ClaudeChatSes.cs
+```
+
+Sınama modları (pencere açmadan):
+
+- `ClaudeWowKoprusu.exe --addon-kur "<_forever_ klasörü>"`: addon'u kurar.
+- `ClaudeWowKoprusu.exe --sinama "<_forever_ klasörü>"`: `tts-inbox`a bırakılan tek bir soruyu cevaplar ve sonucu yazar.
+- `ClaudeWowKoprusu.exe --resim <dosya.png>`: pencereyi bir resme çizer.
+- `ClaudeWowKoprusu.exe --oturum-sinama`: sohbet hafızasını gerçek Claude çağrılarıyla dener (aynı sohbette iki soru, sonra kaybolmuş oturum), sonunda sınama oturumlarını siler.
+- `ClaudeWowKoprusu.exe --ekran-sinama`: geçici bir klasördeki büyük sınama resmini bulup küçültür ve Claude'a okutur; resim yokken sorunun yine sorulduğunu dener.
+- `ClaudeWowKoprusu.exe --yeni-sinama`: rehber/hatırlatma ayıklayıcıları, iki yönlü çeviri, rehber adımları, hatırlatma, web araması ilerlemesi ve iptal.
+- `ClaudeWowKoprusu.exe --alti-sinama [--cevrimdisi]`: makro ayıklayıcı ve posta kutusundaki makrolar; `--cevrimdisi` yoksa gerçek çağrılarla makro isteyen soru ve zindan kartı.
+
+Claude çağrıları `claude -p --output-format stream-json` ile yapılır: satırlar geldikçe web araması görülür (oyunda `sig\web.wav`), iptal süreci durdurur, ekran görüntüsü `--input-format stream-json` ile mesajın içinde gider.
+
+Uygulama verileri: `%APPDATA%\ClaudeChat` (ayarlar, sistem istemi, son cevaplar, sohbet oturumları, oyun sınaması, kayıt). Addon'un banka/karakter kayıtları ve zindan kartları oyunun `ClaudeChatDB` kayıt dosyasında.

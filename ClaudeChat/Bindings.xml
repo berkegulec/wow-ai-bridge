@@ -1,0 +1,14 @@
+<Bindings>
+  <Binding name="CLAUDECHAT_TOGGLE" header="CLAUDECHAT" category="ADDONS">
+    ClaudeChat_Toggle()
+  </Binding>
+  <Binding name="CLAUDECHAT_FOCUS" category="ADDONS">
+    ClaudeChat_Focus()
+  </Binding>
+  <Binding name="CLAUDECHAT_STOP" category="ADDONS">
+    ClaudeChat_StopSpeech()
+  </Binding>
+  <Binding name="CLAUDECHAT_SHOT" category="ADDONS">
+    ClaudeChat_Shot()
+  </Binding>
+</Bindings>
