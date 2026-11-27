@@ -23,7 +23,6 @@ publish/
 *.otf
 # Addon'la gelen açık lisanslı font (Noto Sans, OFL; lisansı yanında)
 !ClaudeChat/Fonts/NotoSans-Regular.ttf
-!Whispers/Fonts/NotoSans-Regular.ttf
 
 # Kişisel / yerel dosyalar
 .claude/settings.local.json

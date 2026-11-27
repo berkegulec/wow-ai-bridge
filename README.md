@@ -35,21 +35,11 @@ This is an unofficial fan project. It is not affiliated with or endorsed by Bliz
 - **Cancel, progress, notifications.** Cancel a pending question, see "searching the web..." while it happens, and get a small notification when an answer arrives while the window is closed.
 - **Self-test.** `/ai test` checks everything that can only be checked in game and sends the report to the app.
 - **Starred answers.** Star and tag any answer ("farm, macro"); a separate Starred window lets you search, filter by tag and jump back to the chat.
-- **Window.** Help opens in its own window (the **?** button or `/ai yardim`), not in the chat. Flat, resizable chat window (down to 400×260; the chat list hides itself when the window is narrow). Settings open in their own window (one or two columns depending on its width, a short explanation for each setting). The minimize button turns the window into a small draggable strip on screen that shows "thinking...", "New answer" and suggestions; click it to bring the window back.
+- **Window.** Help opens in its own window (the **?** button or `/ai yardim`), not in the chat. Flat, resizable chat window (down to 400×260; the chat list hides itself when the window is narrow). Settings open in their own window (one or two columns depending on its width, a short explanation for each setting); the game's Esc > Options > AddOns list has an AI Chat page with buttons that open it, the chat window and help. The minimize button turns the window into a small draggable strip on screen that shows "thinking...", "New answer" and suggestions; click it to bring the window back.
 
 ## Whispers (separate addon)
 
-`Whispers/` is a small standalone addon in the same repo ("Fısıltılar" in Turkish): Knight Online style private message windows. It has nothing to do with AI and needs neither AI Chat nor the app.
-
-- **One window per person.** An incoming whisper opens that person's small window (in combat only their tab appears, so the keyboard is never taken away). Type in the box at the bottom and press Enter to whisper back. `/w name ...` in the normal chat opens the window too. Battle.net whispers work the same way.
-- **Bubbles, like a phone chat.** Their messages sit on the left in dark grey bubbles, yours on the right in orange-brown ones, each with its time; a day pill (Today, Yesterday, a date) where the day changes, notices (AFK, offline) in the middle. Long messages wrap at three quarters of the width; a few messages sit at the bottom of the window.
-- **Tabs.** The minimize button turns a window into a tab in a strip above the chat box (drag a tab to move the strip). A new message makes the tab blink and shows the unread count, plays the whisper sound and shows a short notice at the top of the screen. Click a tab to open it, right-click to close it.
-- **History and places.** The last 100 lines per person, window positions and sizes, the strip and which windows were open or minimized are saved per character (`WhispersCharDB`) and come back after `/reload` or a relog. Closing a window keeps its history unless you turn that off.
-- **Normal chat.** Whispers are hidden from the normal chat box by default (GM whispers stay; R still replies to the last person). AFK/busy replies and "player not found" go into that person's window.
-- **Optional translation.** When AI Chat is loaded, incoming lines get a [Translate] link; AI Chat translates and the answer is copied into the window.
-- **Commands.** `/pm <name> [message]` opens a window (and sends the message), `/whispers` (or `/fisilti`, `/pm`) opens the settings: incoming mode (open window / tab in combat / always open / only a tab), /w opens a window, hide from chat, blink, sound, notice, keep history, [Translate], text size, language.
-
-Install: copy the `Whispers` folder into `_forever_\Interface\AddOns` and fully restart the game (a new addon is only seen at startup). English and Turkish like AI Chat: the English text is the key, Turkish is in `Whispers/Locale_tr.lua`.
+Knight Online style private message windows ("Fısıltılar" in Turkish) are a separate addon in their own repo: [berkegulec/wow-whispers](https://github.com/berkegulec/wow-whispers). It needs neither AI Chat nor the app; when AI Chat is loaded too, incoming whispers get a [Translate] link.
 
 ## How it works
 
@@ -67,7 +57,6 @@ No keys are sent to the game, game memory is not read, the screen is not read (s
 |---|---|
 | `ClaudeChat/` | In-game addon (Lua): chat window, chats, suggestions, guide, cards, transport (`Kopru.lua`). |
 | `uygulama/` | Windows app (C#, .NET 10, WinForms): status, assistant settings, install buttons, activity log, history, sessions, tray icon. |
-| `Whispers/` | Separate PM addon (Lua): Knight Online style whisper windows and tabs. Standalone. |
 | `ses/` | The silent "ClaudeChat" SAPI voice (built with .NET Framework 4). The small prebuilt `ClaudeChatSes.dll` is kept in the repo because the app build bundles it; it is built from `ClaudeChatSes.cs` next to it. |
 
 ## Requirements

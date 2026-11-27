@@ -431,6 +431,11 @@ ns.EN = {
   ["Ganimet"] = "Loot",
   ["Görev"] = "Quest",
   ["İpucu"] = "Tip",
+  -- Oyunun Ayarlar > AddOns sayfası
+  ["Oyunun içinden yapay zekâ asistanıyla konuş: görevler, yerler, eşyalar, zindanlar. Addon'un ayarları kendi penceresinde; model, web araması ve sesli okuma bilgisayardaki WoW AI Bridge uygulamasında."] = "Talk to an AI assistant from inside the game: quests, places, items, dungeons. The addon's settings are in its own window; model, web search and reading aloud are in the WoW AI Bridge app on your PC.",
+  ["Ayarları aç"] = "Open settings",
+  ["Sohbet penceresini aç"] = "Open the chat window",
+  ["Kısayol: /ai ayarlar, /ai yardım. Tuş atamak için: Ayarlar > Tuş Atamaları > AddOns."] = "Shortcuts: /ai settings, /ai help. To bind keys: Options > Keybindings > AddOns.",
   -- Claude'a giden oyun bağlamı
   [" (tamam)"] = " (done)",
   [" (harita: "] = " (map: ",

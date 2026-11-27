@@ -131,6 +131,15 @@ UIParent = widget("Frame", "UIParent")
 Minimap = widget("Frame", "Minimap")
 Minimap._w = 140
 ChatFontNormal = widget("Font", "ChatFontNormal")
+-- Oyunun Ayarlar paneli (Esc > Ayarlar > AddOns) ve oyun menüsü
+SettingsPanel = widget("Frame", "SettingsPanel")
+GameMenuFrame = widget("Frame", "GameMenuFrame")
+function HideUIPanel(f) f:Hide() end
+addonCategories = {}
+Settings = {
+  RegisterCanvasLayoutCategory = function(frame, name) return { frame = frame, name = name, GetID = function() return 1 end } end,
+  RegisterAddOnCategory = function(c) addonCategories[#addonCategories + 1] = c end,
+}
 
 -- Köprü (Kopru.lua) -------------------------------------------------------
 local K = setmetatable({ SLOTS = 300, SIGNALS = 500 }, { __index = function() return noop end })
@@ -162,6 +171,16 @@ runTimers()
 local DB = ClaudeChatDB
 local frame = ClaudeChatFrame
 check("pencere kuruldu ve açık", frame and frame:IsShown())
+
+-- Oyunun Ayarlar > AddOns sayfası: düğme oyunun menülerini kapatıp kendi penceremizi açar
+local cat = addonCategories[1]
+check("Ayarlar > AddOns: AI Sohbet sayfası kayıtlı", #addonCategories == 1 and cat.name == "AI Sohbet" and cat.frame ~= nil)
+local openSettings = cat and find(cat.frame, function(c) return c._kind == "Button" and c._text == "Ayarları aç" end)
+SettingsPanel:Show() GameMenuFrame:Show()
+if openSettings then openSettings:Click() end
+check("Ayarlar > AddOns: Ayarları aç ayarlar penceresini açar, oyunun menüleri kapanır",
+  ClaudeChatSettings and ClaudeChatSettings:IsShown() and not SettingsPanel:IsShown() and not GameMenuFrame:IsShown())
+if ClaudeChatSettings then ClaudeChatSettings:Hide() end
 
 -- Ayarlar penceresi
 SlashCmdList.CLAUDECHAT("ayarlar")
@@ -407,6 +426,9 @@ runTimers()
 local DB = ClaudeChatDB
 local frame = ClaudeChatFrame
 check("EN: pencere kuruldu ve açık", frame and frame:IsShown())
+local cat = addonCategories[1]
+check("EN: Ayarlar > AddOns sayfası AI Chat adıyla, düğme Open settings", cat and cat.name == "AI Chat"
+  and find(cat.frame, function(c) return c._kind == "Button" and c._text == "Open settings" end))
 local title
 for _, f in ipairs(frames) do if f._text == "AI Chat" then title = f end end
 check("EN: başlık AI Chat", title ~= nil)

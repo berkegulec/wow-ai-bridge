@@ -6745,6 +6745,73 @@ local function loadDB()
   end
 end
 
+-- Oyunun Ayarlar > AddOns listesinde AI Sohbet sayfası (WoWTR'nin yaptığı gibi): kısa
+-- tanıtım ve addon'un kendi pencerelerini açan düğmeler. Ayarların kendisi addon'un
+-- penceresinde; düğme oyunun menülerini kapatıp onu açar.
+do
+  local function closeGameMenus()
+    for _, f in ipairs({ SettingsPanel, InterfaceOptionsFrame, GameMenuFrame }) do
+      if f and f.IsShown and f:IsShown() then
+        pcall(HideUIPanel, f)
+      end
+    end
+  end
+
+  local function panelText(parent, font, anchor, y)
+    local fs = parent:CreateFontString(nil, "OVERLAY")
+    fs:SetFontObject(font)
+    fs:SetPoint("TOPLEFT", anchor, anchor == parent and "TOPLEFT" or "BOTTOMLEFT", anchor == parent and 20 or 0, y)
+    fs:SetPoint("RIGHT", parent, "RIGHT", -20, 0)
+    fs:SetJustifyH("LEFT")
+    fs:SetWordWrap(true)
+    return fs
+  end
+
+  function Feat.optionsPanel()
+    local modern = Settings and Settings.RegisterCanvasLayoutCategory and Settings.RegisterAddOnCategory
+    if Feat.optionsCategory or not (modern or InterfaceOptions_AddCategory) then
+      return
+    end
+    local p = CreateFrame("Frame")
+    p.name = TITLE
+    p:Hide()
+    local title = panelText(p, titleFont, p, -20)
+    title:SetText("|cffd97757" .. TITLE .. "|r  |cff8a8a8a" .. VERSION .. "|r")
+    local intro = panelText(p, chatFont, title, -12)
+    intro:SetText(L"Oyunun içinden yapay zekâ asistanıyla konuş: görevler, yerler, eşyalar, zindanlar. Addon'un ayarları kendi penceresinde; model, web araması ve sesli okuma bilgisayardaki WoW AI Bridge uygulamasında.")
+    local prev
+    for _, b in ipairs({
+      { L"Ayarları aç", 130, function() Feat.openSettings(true) end },
+      { L"Sohbet penceresini aç", 170, function() showChat() end },
+      { L"Yardım", 90, function() Feat.openHelp(true) end },
+    }) do
+      local button = makeButton(p, b[1], b[2], function()
+        closeGameMenus()
+        b[3]()
+      end)
+      button:SetHeight(26)
+      if prev then
+        button:SetPoint("LEFT", prev, "RIGHT", 8, 0)
+      else
+        button:SetPoint("TOPLEFT", intro, "BOTTOMLEFT", 0, -16)
+      end
+      prev = button
+    end
+    local hint = panelText(p, smallFont, intro, -58)
+    hint:SetText(L"Kısayol: /ai ayarlar, /ai yardım. Tuş atamak için: Ayarlar > Tuş Atamaları > AddOns.")
+    local credit = panelText(p, smallFont, hint, -10)
+    credit:SetText("|cff8a8a8a" .. L"Geliştiren: " .. "|r" .. Feat.AUTHOR .. "  ·  " .. Feat.SITE:gsub("^https?://", ""))
+    if modern then
+      local category = Settings.RegisterCanvasLayoutCategory(p, TITLE)
+      Settings.RegisterAddOnCategory(category)
+      Feat.optionsCategory = category
+    else
+      InterfaceOptions_AddCategory(p)
+      Feat.optionsCategory = p
+    end
+  end
+end -- oyunun Ayarlar listesi
+
 -- Pencere ADDON_LOADED'da kurulur; taşıma (ses ve posta kutuları) oyuna
 -- girince (PLAYER_LOGIN) başlar, /reload'da da yeniden başlar.
 local loader = CreateFrame("Frame")
@@ -6761,6 +6828,7 @@ loader:SetScript("OnEvent", function(self, event, name)
     setupFont()
     createUI()
     createMinimapButton()
+    safe(Feat.optionsPanel) -- Esc > Ayarlar > AddOns altında AI Sohbet
     renderSession()
     readyStatus()
     updateAppLabel("checking")
