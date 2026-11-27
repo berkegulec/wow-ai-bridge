@@ -3024,7 +3024,10 @@ function Tr.translate(id)
     return
   end
   line.busy = true
-  Side.ask("tr", clean(line.text), { from = clean(line.author) }, { author = clean(line.author), id = id })
+  -- Battle.net arkadaşının adı addon'lara yalnız |K...|k koduyla gelir: uygulamaya gitmez,
+  -- sohbete kod olarak yazılır (oyun onu adla gösterir).
+  local bn = line.author:find("|K", 1, true)
+  Side.ask("tr", clean(line.text), { from = bn and "" or clean(line.author) }, { author = bn and line.author or clean(line.author), id = id })
 end
 
 function Tr.toEnglish(text)
@@ -3072,6 +3075,11 @@ Side.handlers.tr = function(data, a, text)
   local line = Tr.lines[data.id]
   if line then
     line.busy = nil
+  end
+  -- Başka addon'lar (Whispers) çeviriyi sohbet satırının numarasıyla alır, sohbete yazılanı
+  -- ayrıştırmaları gerekmez: EventRegistry "ClaudeChat.Translation" (numara, başarılı mı, metin).
+  if EventRegistry and EventRegistry.TriggerEvent then
+    pcall(EventRegistry.TriggerEvent, EventRegistry, "ClaudeChat.Translation", data.id, a.ok ~= false, Tr.oneLine(text))
   end
   if a.ok == false then
     Tr.print(L"çeviri olmadı: " .. Tr.oneLine(text))
