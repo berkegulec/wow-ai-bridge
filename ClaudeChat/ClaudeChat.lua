@@ -3914,6 +3914,9 @@ function Feat.selfTest()
   end
   add("info", L"Rehber / hatırlatma", string.format(L"rehber %s, %d hatırlatma", DB.guide and (#DB.guide.steps .. L" adım") or L"yok",
     #(safe(Remind.list) or {})))
+  local blocked = DB.blocked and DB.blocked[#DB.blocked]
+  add(blocked and "info" or true, L"Engellenen eylem", blocked
+    and string.format("%s, %s() · %s", blocked.addon, blocked.fn, date("%d.%m %H:%M", blocked.at)) or L"yok")
 
   display("sys", TITLE .. L" sınaması:")
   local report = {}
@@ -3930,6 +3933,39 @@ function Feat.selfTest()
   else
     display("sys", L"Sonuç uygulamaya gidemedi (görünmez ses kurulu değil); yukarıdaki satırlar yeterli.")
   end
+end
+
+-- Engellenen eylem: oyun "Interface action failed because of an AddOn" satırını oturumda
+-- yalnız bir kez ve addon adı olmadan yazar. ADDON_ACTION_BLOCKED (dövüşte korumalı bir
+-- çerçeveye dokunuldu) ve ADDON_ACTION_FORBIDDEN (yalnız Blizzard arayüzüne açık bir
+-- işlev çağrıldı) olaylarında oyunun suçladığı addon ve işlev DB.blocked'a yazılır (son
+-- 10); sohbete her addon ve işlev için bir satır düşer, /ai test sonuncuyu gösterir.
+function Feat.onBlocked(event, addon, fn)
+  addon, fn = tostring(addon or "?"), tostring(fn or "?")
+  local combat = InCombatLockdown() and true or nil
+  DB.blocked = DB.blocked or {}
+  table.insert(DB.blocked, { at = time(), addon = addon, fn = fn, combat = combat,
+    forbidden = event == "ADDON_ACTION_FORBIDDEN" or nil })
+  while #DB.blocked > 10 do
+    table.remove(DB.blocked, 1)
+  end
+  Feat.blockedSeen = Feat.blockedSeen or {}
+  local key = addon .. "|" .. fn
+  if Feat.blockedSeen[key] then
+    return
+  end
+  Feat.blockedSeen[key] = true
+  display("sys", string.format(L"Oyun bir eylemi engelledi (\"Interface action failed\"): sorumlu addon %s, işlev %s()%s.",
+    addon == ADDON_NAME and TITLE or addon, fn, combat and L", dövüşte" or ""))
+end
+
+function Feat.watchBlocked()
+  local f = CreateFrame("Frame")
+  f:RegisterEvent("ADDON_ACTION_BLOCKED")
+  f:RegisterEvent("ADDON_ACTION_FORBIDDEN")
+  f:SetScript("OnEvent", function(_, event, addon, fn)
+    safe(Feat.onBlocked, event, addon, fn)
+  end)
 end
 
 function Feat.linkClicked(where)
@@ -7054,6 +7090,7 @@ loader:SetScript("OnEvent", function(self, event, name)
     createUI()
     createMinimapButton()
     safe(Feat.optionsPanel) -- Esc > Ayarlar > AddOns altında AI Sohbet
+    safe(Feat.watchBlocked) -- "Interface action failed": hangi addon, hangi işlev
     renderSession()
     readyStatus()
     updateAppLabel("checking")

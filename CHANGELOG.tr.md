@@ -14,6 +14,8 @@ Oyundaki addon'un (**AI Sohbet**) ve Windows uygulamasının (**WoW AI Bridge**)
 - **Ayarlar sayfası.** AI Sohbet oyunun Esc > Ayarlar > AddOns listesinde kendi sayfasıyla görünür; düğmeler ayarları, sohbet penceresini ve yardımı açar.
 - **Fısıltılar.** Fısıltı pencereleri için ayrı bir addon (kişi başına pencere, baloncuklar, sohbet kutusunun üstünde sekme şeridi) kendi reposunda: [berkegulec/wow-whispers](https://github.com/berkegulec/wow-whispers). AI Sohbet kuruluysa mesajların yanında [Çevir] çıkar.
 
+- **Engellenen eylemin sahibi.** Oyun "Interface action failed because of an AddOn" derken hangi addon olduğunu söylemiyor. Artık sohbete oyunun suçladığı addon ve işlevle bir satır düşer (her addon ve işlev için bir kez), `/ai test` sonuncuyu gösterir.
+
 ### Değişen
 
 - **Oyunda yeni görünüm.** Düz pencere; ayarlar ve yardım kendi pencerelerinde açılır; pencere küçülünce "düşünüyor…", yeni cevap ve öneri gösteren sürüklenebilir bir şeride döner; pencere daralınca sohbet listesi kendiliğinden gizlenir (400×260'a kadar).

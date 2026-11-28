@@ -14,6 +14,8 @@ Changes to the in-game addon (**AI Chat**) and the Windows app (**WoW AI Bridge*
 - **Options page.** AI Chat has its own page in the game's Esc > Options > AddOns list, with buttons that open its settings, the chat window and help.
 - **Whispers.** A separate addon for whisper windows (one window per person, chat bubbles, tabs on a strip above the chat box) lives in its own repository: [berkegulec/wow-whispers](https://github.com/berkegulec/wow-whispers). With AI Chat installed it gets a [Translate] link.
 
+- **Blocked actions named.** When the game says "Interface action failed because of an AddOn", it doesn't say which addon. The chat now gets a line with the addon and function the game blamed (once per addon and function), and `/ai test` shows the last one.
+
 ### Changed
 
 - **New look in game.** Flat window; settings and help open in their own windows; the window minimizes to a draggable strip that shows "thinking…", new answers and suggestions; the chat list hides itself when the window is narrow (down to 400×260).
