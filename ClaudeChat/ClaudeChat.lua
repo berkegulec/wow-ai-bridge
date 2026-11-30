@@ -3805,6 +3805,15 @@ local function quickMenu()
       end,
     }
   end
+  if Feat.Phrase then
+    items[#items + 1] = {
+      text = L"İfadeler: hazır İngilizce cümleler ›",
+      color = { 0.55, 0.8, 1 },
+      onClick = function()
+        Feat.Phrase.menu()
+      end,
+    }
+  end
   local typed = state ~= "copy" and clean(input:GetText() or "") or ""
   if typed ~= "" then
     items[#items + 1] = {
@@ -5272,7 +5281,7 @@ function Tr.filter(_, event, msg, author, ...)
     local ok, hits = pcall(P.see, event, msg, author)
     gloss = ok and hits or nil
   end
-  local hint = not linked and gloss and P.hintOn()
+  local hint = gloss and P.hintOn()
   if not linked and not hint then
     return false
   end
@@ -5293,7 +5302,7 @@ function Tr.filter(_, event, msg, author, ...)
     return false, msg .. " " .. Tr.link("gl", id, "?"), author, ...
   end
   Tr.last = id
-  return false, msg .. "  " .. Tr.link("tr", id, L"Çevir"), author, ...
+  return false, msg .. "  " .. Tr.link("tr", id, L"Çevir") .. (hint and (" " .. Tr.link("gl", id, "?")) or ""), author, ...
 end
 
 function Tr.translate(id)
@@ -5422,6 +5431,360 @@ end
 SLASH_CLAUDECEVIR1 = "/cevir"
 SlashCmdList.CLAUDECEVIR = function(msg)
   Tr.toEnglish(msg)
+end
+
+---------------------------------------------------------------------------
+-- Quick English phrases and the abbreviation glossary (Feat.Phrase). The quick menu's
+-- "İfadeler" submenu puts a ready English line into the game's chat box with the right
+-- prefix (/p, /raid, /i, /g or /w <who whispered or posted LFM last>); the player presses
+-- Enter, nothing is sent by the addon. Tr.filter feeds Feat.Phrase.see with every incoming
+-- line (also public ones), so lines with abbreviations get a small [?] link that explains
+-- them. Only addon:claudechat: links are handled (Tr.click); WoWTR and Whispers also touch
+-- the chat, so nothing here replaces a Blizzard function.
+---------------------------------------------------------------------------
+
+-- Categories: cat is the Turkish menu name (L at use), tr is the Turkish meaning shown next
+-- to the English line in the Turkish interface (the English interface shows en only).
+Feat.PHRASES = {
+  { cat = "Grup isteme", items = {
+    { tr = "Grubunuza katılabilir miyim?", en = "Hi, can I join your group?" },
+    { tr = "Davet eder misin?", en = "Could you invite me please?" },
+    { tr = "Bu göreve grup arıyorum", en = "LFG for this quest, anyone want to group?" },
+    { tr = "Hangi görevi yapıyorsunuz?", en = "Which quest are you doing?" },
+    { tr = "Birlikte yapalım mı?", en = "Want to team up for this one?" },
+    { tr = "Hunter'ım, seviyem uygun", en = "I'm a hunter, my level fits. Inv?" },
+    { tr = "Grupta yer var mı?", en = "Do you still need someone?" },
+  } },
+  { cat = "Zindan içi", items = {
+    { tr = "Hazırım", en = "Ready." },
+    { tr = "Bir dakika bekleyin", en = "One sec please, wait for me." },
+    { tr = "Manam bitti, içiyorum", en = "OOM, drinking." },
+    { tr = "Hangi düşmanı vurayım?", en = "Which target should I attack first?" },
+    { tr = "Tuzak kuruyorum, dikkat", en = "I'll trap this one, don't break it please." },
+    { tr = "Pet'im çekebilir", en = "My pet can tank the adds." },
+    { tr = "Yavaş gidelim lütfen", en = "Can we slow down a bit please?" },
+    { tr = "Öldüm, ruhumla geliyorum", en = "I died, running back." },
+    { tr = "Bu eşya bana yarar, need atabilir miyim?", en = "That item is an upgrade for me, ok if I need?" },
+  } },
+  { cat = "Ticaret", items = {
+    { tr = "Fiyatı ne kadar?", en = "How much do you want for it?" },
+    { tr = "Hâlâ satıyor musun?", en = "Still selling it?" },
+    { tr = "Biraz indirim olur mu?", en = "Could you go a bit lower?" },
+    { tr = "Anlaştık, takas açıyorum", en = "Deal, opening trade." },
+    { tr = "Postayla gönderebilir misin?", en = "Can you send it by mail?" },
+    { tr = "İlgilenmiyorum, teşekkürler", en = "No thanks, not interested." },
+  } },
+  { cat = "Vedalaşma", items = {
+    { tr = "Teşekkürler, iyi oyunlar", en = "Thanks for the group, have fun!" },
+    { tr = "Gitmem gerek, hoşça kalın", en = "I have to go, bye all." },
+    { tr = "Hemen dönüyorum", en = "brb" },
+    { tr = "Tekrar görüşelim", en = "Add me, let's group again sometime." },
+    { tr = "İyi geceler", en = "Good night all!" },
+  } },
+}
+
+-- Abbreviations: term = { spelled out, Turkish meaning, English meaning, weak }. A weak term
+-- is also an everyday word: it is explained, but alone it does not add the [?] link.
+Feat.GLOSSARY = {
+  lfm = { "looking for more", "Grup eksik oyuncu arıyor; katılmak için fısılda", "The group needs more players; whisper to join" },
+  lfg = { "looking for group", "Katılacak grup arıyor", "Looking for a group to join" },
+  lf = { "looking for", "... arıyor", "Looking for ..." },
+  inc = { "incoming", "Düşman geliyor (ya da: geliyorum)", "Enemies coming (or: I'm on my way)" },
+  oom = { "out of mana", "Manası bitti, içmesi lazım", "Out of mana, needs to drink" },
+  cc = { "crowd control", "Düşmanı etkisiz bırakma (koyun, tuzak, sap...)", "Keeping a mob out of the fight (sheep, trap, sap...)" },
+  mt = { "main tank", "Ana tank", "Main tank" },
+  ot = { "off tank", "Yedek tank: fazla düşmanları tutar", "Second tank, holds the extra mobs" },
+  sap = { "Sap", "Rogue'un dövüş öncesi uyutması; vurma", "A rogue's out-of-combat stun; don't hit that mob", true },
+  sheep = { "Polymorph", "Mage'in koyuna çevirmesi; vurma, bozulur", "A mage's Polymorph; don't hit it or it breaks", true },
+  poly = { "Polymorph", "Mage'in koyuna çevirmesi; vurma, bozulur", "A mage's Polymorph; don't hit it or it breaks" },
+  trap = { "Freezing Trap", "Hunter'ın donduran tuzağı; tuzaklı düşmana vurma", "A hunter's Freezing Trap; don't hit the trapped mob", true },
+  pull = { "pull", "Düşmanı gruba çekmek (ilk vuruş)", "Bringing a mob to the group (the first hit)", true },
+  puller = { "puller", "Düşmanları çeken kişi", "The one who pulls the mobs" },
+  aggro = { "aggro", "Düşmanın kime saldırdığı; tanktan başkası alırsa tehlike", "Who the mob attacks; dangerous if it is not the tank" },
+  agro = { "aggro", "Düşmanın kime saldırdığı", "Who the mob attacks" },
+  add = { "add", "Dövüşe sonradan katılan düşman", "A mob that joins the fight late", true },
+  adds = { "adds", "Dövüşe sonradan katılan düşmanlar", "Mobs that join the fight late" },
+  ninja = { "ninja", "İzinsiz ganimet kapan kişi", "Someone who takes loot unfairly" },
+  hr = { "hard reserve", "O eşya önceden ayrılmış; zar atma", "That item is reserved; don't roll on it" },
+  sr = { "soft reserve", "Eşyayı önceden isteyenler arasında zar", "Roll only among those who reserved it" },
+  res = { "reserved / resurrect", "Ayrılmış eşya ya da diriltme", "Reserved item, or resurrect" },
+  rez = { "resurrect", "Diriltme", "Resurrect" },
+  brb = { "be right back", "Hemen dönüyorum", "Back in a moment" },
+  afk = { "away from keyboard", "Klavyenin başında değil", "Away from the keyboard" },
+  wts = { "want to sell", "Satıyor", "Selling" },
+  wtb = { "want to buy", "Alıyor", "Buying" },
+  wtt = { "want to trade", "Takas istiyor", "Wants to trade" },
+  pst = { "please send tell", "Fısılda (özel mesaj at)", "Whisper me" },
+  pm = { "private message", "Özel mesaj (fısıltı)", "A whisper" },
+  inv = { "invite", "Gruba davet (et)", "Invite to the group" },
+  lvl = { "level", "Seviye", "Level" },
+  ilvl = { "item level", "Eşya seviyesi", "Item level" },
+  dps = { "damage per second / damage dealer", "Hasar veren oyuncu (ya da saniyedeki hasar)", "A damage dealer (or damage per second)" },
+  heals = { "healer", "İyileştirici", "Healer" },
+  aoe = { "area of effect", "Alan hasarı; birden çok düşmana", "Area damage, hits many mobs" },
+  los = { "line of sight", "Görüş hattı: düşmanı köşeye çekmek", "Line of sight; pull the mob around a corner" },
+  cd = { "cooldown", "Bekleme süresi", "Cooldown" },
+  cds = { "cooldowns", "Güçlü yeteneklerin bekleme süreleri", "Big abilities on cooldown" },
+  buff = { "buff", "Güçlendirme büyüsü", "A helpful spell", true },
+  rdy = { "ready", "Hazır", "Ready" },
+  ty = { "thank you", "Teşekkürler", "Thank you" },
+  thx = { "thanks", "Teşekkürler", "Thanks" },
+  np = { "no problem", "Rica ederim", "No problem" },
+  gg = { "good game", "İyi oyundu", "Good game" },
+  omw = { "on my way", "Yoldayım, geliyorum", "On my way" },
+  otw = { "on the way", "Yoldayım", "On the way" },
+  idk = { "I don't know", "Bilmiyorum", "I don't know" },
+  ofc = { "of course", "Tabii ki", "Of course" },
+  nvm = { "never mind", "Boş ver", "Never mind" },
+  bbl = { "be back later", "Sonra döneceğim", "Back later" },
+  gtg = { "got to go", "Gitmem gerek", "Has to go" },
+  bop = { "bind on pickup", "Alınca bağlanır: satılamaz", "Binds when picked up, can't be sold" },
+  boe = { "bind on equip", "Giyince bağlanır: satılabilir", "Binds when equipped, can be sold" },
+  mob = { "mob", "Düşman yaratık", "An enemy creature", true },
+  pat = { "patrol", "Gezen düşman; dikkat, kendiliğinden gelir", "A patrolling mob; it walks into you" },
+  kos = { "kill on sight", "Görünce öldür", "Kill on sight" },
+  ks = { "kill steal", "Başkasının düşmanını kapmak", "Taking someone else's kill" },
+  gank = { "gank", "Zayıfı ya da meşgulü öldürmek (PvP)", "Killing a weaker or busy player (PvP)" },
+  wipe = { "wipe", "Bütün grup öldü", "The whole group died", true },
+  corpse = { "corpse run", "Ruhla cesede koşmak", "Running back to your body as a ghost", true },
+  summ = { "summon", "Çağırma (warlock taşı)", "Summon (warlock)" },
+  sum = { "summon", "Çağırma (warlock taşı)", "Summon (warlock)", true },
+  dm = { "Deadmines / Dire Maul", "Zindan: Deadmines (ya da Dire Maul)", "Dungeon: Deadmines (or Dire Maul)" },
+  wc = { "Wailing Caverns", "Zindan: Wailing Caverns", "Dungeon: Wailing Caverns" },
+  sfk = { "Shadowfang Keep", "Zindan: Shadowfang Keep", "Dungeon: Shadowfang Keep" },
+  bfd = { "Blackfathom Deeps", "Zindan: Blackfathom Deeps", "Dungeon: Blackfathom Deeps" },
+  rfc = { "Ragefire Chasm", "Zindan: Ragefire Chasm", "Dungeon: Ragefire Chasm" },
+  rfk = { "Razorfen Kraul", "Zindan: Razorfen Kraul", "Dungeon: Razorfen Kraul" },
+  sm = { "Scarlet Monastery", "Zindan: Scarlet Monastery", "Dungeon: Scarlet Monastery" },
+  gy = { "graveyard", "Mezarlık (Scarlet Monastery'nin bir kanadı da)", "Graveyard (also a Scarlet Monastery wing)" },
+}
+
+Feat.Phrase = { MAX_SAVED = 40, RECENT = 15 * 60, MAX_GLOSS = 6 }
+
+-- Words of a chat line, lower case; links, colors and textures are removed first.
+function Feat.Phrase.words(msg)
+  local t = tostring(msg or ""):gsub("|H.-|h.-|h", " "):gsub("|c%x%x%x%x%x%x%x%x", ""):gsub("|r", "")
+    :gsub("|T.-|t", " "):gsub("|K.-|k", " "):lower()
+  return t:gmatch("[%w']+")
+end
+
+-- The glossary terms of a line (in order, each once, at most MAX_GLOSS); nil when only weak
+-- (everyday) terms or none were found. "lf2m" counts as lfm.
+function Feat.Phrase.terms(msg)
+  local P = Feat.Phrase
+  local hits, seen, strong = {}, {}, false
+  for w in P.words(msg) do
+    w = w:gsub("'s$", "")
+    if w:find("^lf%d+m$") then
+      w = "lfm"
+    end
+    local g = Feat.GLOSSARY[w]
+    if g and not seen[w] and #hits < P.MAX_GLOSS then
+      seen[w] = true
+      hits[#hits + 1] = w
+      strong = strong or not g[4]
+    end
+  end
+  return strong and hits or nil
+end
+
+-- Called by Tr.filter for every incoming line: remembers who whispered last and who posted
+-- LFM / LFG last (targets of the phrase menu), returns the line's glossary terms.
+function Feat.Phrase.see(event, msg, author)
+  local P = Feat.Phrase
+  local hits = P.terms(msg)
+  local name = tostring(author or "")
+  -- A Battle.net friend's name is a |K...|k code: /w does not work with it.
+  if name ~= "" and not name:find("|K", 1, true) then
+    if event == "CHAT_MSG_WHISPER" then
+      P.whisper = { name = name, at = GetTime() }
+    elseif hits and (event == "CHAT_MSG_CHANNEL" or event == "CHAT_MSG_SAY" or event == "CHAT_MSG_YELL") then
+      for _, w in ipairs(hits) do
+        if w == "lfm" or w == "lfg" or w == "lf" then
+          P.lfm = { name = name, at = GetTime() }
+          break
+        end
+      end
+    end
+  end
+  return hits
+end
+
+function Feat.Phrase.hintOn()
+  return DB.glossHints ~= false
+end
+
+-- "lfm (looking for more): Grup eksik oyuncu arıyor" in the interface language.
+function Feat.Phrase.describe(term)
+  local g = Feat.GLOSSARY[term]
+  if not g then
+    return nil
+  end
+  local meaning = Feat.lang() == "tr" and g[2] or g[3]
+  if g[1]:lower() == term then
+    return string.format("|cffffd200%s|r: %s", term, meaning)
+  end
+  return string.format("|cffffd200%s|r (%s): %s", term, g[1], meaning)
+end
+
+-- [?] on a chat line: its abbreviations into the chat.
+function Feat.Phrase.explain(id)
+  local line = Tr.lines[id]
+  local terms = line and (line.gloss or Feat.Phrase.terms(line.text))
+  if not terms then
+    Tr.print(L"bu mesaj artık hatırlanmıyor.")
+    return
+  end
+  for _, w in ipairs(terms) do
+    Tr.print(Feat.Phrase.describe(w))
+  end
+end
+
+-- /ai sozluk [term]: one term, or the list of all terms.
+function Feat.Phrase.lookup(word)
+  word = strtrim(tostring(word or "")):lower()
+  if word:find("^lf%d+m$") then
+    word = "lfm"
+  end
+  if word ~= "" and Feat.GLOSSARY[word] then
+    Tr.print(Feat.Phrase.describe(word))
+    return
+  end
+  local all = {}
+  for k in pairs(Feat.GLOSSARY) do
+    all[#all + 1] = k
+  end
+  table.sort(all)
+  if word ~= "" then
+    Tr.print(string.format(L"\"%s\" sözlükte yok.", word))
+  end
+  Tr.print(L"Sözlük: " .. table.concat(all, ", ") .. L". Tek terim için: /ai sozluk <terim>")
+end
+
+-- [İfadelerime ekle] after a /cevir answer: the English line (and its Turkish source) saved.
+function Feat.Phrase.save(src, en)
+  en = strtrim(tostring(en or ""))
+  if en == "" then
+    Tr.print(L"bu çeviri artık hatırlanmıyor.")
+    return
+  end
+  DB.phrases = DB.phrases or {}
+  for _, p in ipairs(DB.phrases) do
+    if p.en == en then
+      Tr.print(L"Bu ifade zaten kayıtlı: Hazır sorular > İfadeler > İfadelerim.")
+      return
+    end
+  end
+  if #DB.phrases >= Feat.Phrase.MAX_SAVED then
+    table.remove(DB.phrases, 1)
+  end
+  DB.phrases[#DB.phrases + 1] = { en = en, tr = src and utf8sub(strtrim(tostring(src)), 80) or nil, at = time() }
+  Tr.print(L"İfadelerine eklendi: Hazır sorular > İfadeler > İfadelerim.")
+end
+
+-- Where a phrase goes: right click guild; otherwise the group (raid, instance, party); out of
+-- a group the last whisperer, or for "Grup isteme" the last LFM poster first (both only if
+-- recent); else no prefix (say). Returns the prefix and a short name for the status line.
+function Feat.Phrase.target(mouse, cat)
+  local P = Feat.Phrase
+  if mouse == "RightButton" then
+    if IsInGuild and IsInGuild() then
+      return "/g ", CHANNEL_NAMES.GUILD
+    end
+    return nil, L"Bir guild'de değilsin."
+  end
+  if IsInRaid and IsInRaid() then
+    return "/raid ", CHANNEL_NAMES.RAID
+  elseif IsInGroup and LE_PARTY_CATEGORY_INSTANCE and IsInGroup(LE_PARTY_CATEGORY_INSTANCE) then
+    return "/i ", CHANNEL_NAMES.INSTANCE_CHAT
+  elseif IsInGroup and IsInGroup() then
+    return "/p ", CHANNEL_NAMES.PARTY
+  end
+  local now = GetTime()
+  local function recent(r)
+    return r and now - r.at <= P.RECENT and r.name or nil
+  end
+  local who = (cat == "Grup isteme" and recent(P.lfm)) or recent(P.whisper)
+  if who then
+    return "/w " .. who .. " ", string.format(L"%s adlı oyuncuya", (who:match("^[^%-]+") or who))
+  end
+  return "", L"yakındakilere (/s)"
+end
+
+-- Puts the line into the game's chat box; the player checks it and presses Enter.
+function Feat.Phrase.put(text, mouse, cat)
+  local prefix, where = Feat.Phrase.target(mouse, cat)
+  if not prefix then
+    setStatus(where, 1, 0.6, 0.2)
+    return false
+  end
+  local open = ChatFrame_OpenChat or (ChatFrameUtil and ChatFrameUtil.OpenChat)
+  if not open or not pcall(open, prefix .. text) then
+    setStatus(L"Oyunun sohbet kutusu açılamadı.", 1, 0.6, 0.2)
+    return false
+  end
+  setStatus(string.format(L"Sohbet kutusunda (%s): göndermek için Enter'a bas.", where), 0.45, 0.9, 0.45)
+  return true
+end
+
+-- One menu row: the English line, and in Turkish its meaning first.
+function Feat.Phrase.rowText(p)
+  if Feat.lang() == "tr" and p.tr and p.tr ~= "" then
+    return p.tr .. "  |cff8a8a8a" .. p.en .. "|r"
+  end
+  return p.en
+end
+
+-- The submenu: categories (index nil), one category (1..n) or the saved phrases ("saved").
+function Feat.Phrase.menu(which)
+  local P = Feat.Phrase
+  local items = {}
+  local hint = { text = L"(Sol tık: grup ya da son fısıldayan; sağ tık: guild. Enter'a sen basarsın.)", color = { 0.6, 0.6, 0.6 } }
+  if not which then
+    for i, c in ipairs(Feat.PHRASES) do
+      items[#items + 1] = { text = L(c.cat) .. " ›", onClick = function() P.menu(i) end }
+    end
+    local n = DB.phrases and #DB.phrases or 0
+    items[#items + 1] = { text = string.format(L"İfadelerim (%d) ›", n), color = COLORS.you, onClick = function() P.menu("saved") end }
+    items[#items + 1] = { text = L"Kısaltma sözlüğü (sohbete yazar)", color = { 0.55, 0.8, 1 }, onClick = function() P.lookup("") end }
+    openMenu(quickButton, items)
+    return
+  end
+  items[1] = { text = L"« Geri", color = { 0.6, 0.6, 0.6 }, onClick = function() P.menu() end }
+  if which == "saved" then
+    DB.phrases = DB.phrases or {}
+    for i, p in ipairs(DB.phrases) do
+      items[#items + 1] = {
+        text = P.rowText(p),
+        color = COLORS.you,
+        onClick = function(mouse)
+          if IsControlKeyDown and IsControlKeyDown() then
+            table.remove(DB.phrases, i)
+            setStatus(L"İfade silindi.")
+          else
+            P.put(p.en, mouse)
+          end
+        end,
+      }
+    end
+    if #DB.phrases == 0 then
+      items[#items + 1] = { text = L"(Boş: /cevir <Türkçe> cevabındaki [İfadelerime ekle] buraya ekler)", color = { 0.6, 0.6, 0.6 } }
+    else
+      items[#items + 1] = { text = L"(Silmek için Ctrl+tık)", color = { 0.6, 0.6, 0.6 } }
+    end
+  else
+    local c = Feat.PHRASES[which]
+    for _, p in ipairs(c and c.items or {}) do
+      items[#items + 1] = {
+        text = P.rowText(p),
+        onClick = function(mouse)
+          P.put(p.en, mouse, c.cat)
+        end,
+      }
+    end
+  end
+  items[#items + 1] = hint
+  openMenu(quickButton, items)
 end
 
 ---------------------------------------------------------------------------
@@ -7145,6 +7508,17 @@ Feat.SETTINGS = {
           DB.translate = mode
         end,
       },
+      {
+        kind = "check",
+        label = "Sohbette kısaltma ipucu [?]",
+        help = "LFM, OOM, CC gibi kısaltma geçen mesajların yanına küçük [?] bağlantısı; tıklayınca anlamları sohbete yazılır. Genel ve ticaret kanallarında da. Sözlüğün tamamı: /ai sozluk",
+        get = function()
+          return DB.glossHints ~= false
+        end,
+        set = function(on)
+          DB.glossHints = on
+        end,
+      },
     },
   },
 }
@@ -7499,6 +7873,7 @@ function Feat.helpSections()
       L"Çantadaki bir eşyaya Shift+tık: eşya kutuya düşer (\"bu bana iyi mi?\").",
       L"Ekran ekle: o an ekranda açık olanın (yetenek ağacı, eşya, harita) görüntüsü soruyla gider; sağ tık kaldırır.",
       L"Hazır sorular: tek tıkla sorulur; kutudaki soruyu oradan kendi hazır sorun yapabilirsin.",
+      L"Hazır sorular > İfadeler: hazır İngilizce cümleler oyunun sohbet kutusuna doğru önekle (/p, /w...) yazılır; Enter'a sen basarsın. Mesajların yanındaki [?] kısaltmaları açıklar.",
     } },
     { L"Cevabın altındaki bağlantılar", {
       L"Haritada göster: işaret ve yön oku koyar. Görevi seç: görevi takibe alır, haritada açar.",
@@ -7525,6 +7900,7 @@ function Feat.helpSections()
       L"/ai rehber <hedef>, hatirlat, zindan [ad], cubuk geri, yildiz, vazgec, bilgisayarda, buton (minimap simgesi).",
       L"/ai başka bir addon'la çakışırsa aynısı: /aisohbet ya da /claude.",
       L"/sor <soru>: oyunun sohbetinden sor. /cevir <metin>: İngilizceye çevir.",
+      L"/ai sozluk [terim]: kısaltma sözlüğü (lfm, oom, cc...).",
     } },
     { L"Bilgisayardaki uygulamada", {
       L"Model, web araması, cevap uzunluğu, sesli okuma ve sistem istemi uygulamanın penceresinde.",
@@ -9102,6 +9478,10 @@ SlashCmdList.CLAUDECHAT = function(msg)
   end
   if word == "cevir" or word == "çevir" or word == "translate" then
     Tr.toEnglish(rest or "")
+    return
+  end
+  if word == "sozluk" or word == "sözlük" or word == "glossary" then
+    Feat.Phrase.lookup(rest or "") -- /ai sozluk lfm
     return
   end
   if (word == "cubuk" or word == "çubuk" or word == "bar") and ((rest or ""):lower():find("^geri") or (rest or ""):lower():find("^undo")) then
