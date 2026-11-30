@@ -313,6 +313,112 @@ local function mapPosition()
   return info and info.name, x, y
 end
 
+-- Quest tags: suggested group size, the game's quest tag (Elite, Dungeon...) and the
+-- difficulty color the game shows for the quest's level. Every API is optional (pcall).
+-- QuestDifficultyColors keys -> color names used in the context and the triage marks.
+Feat.QUEST_COLORS = { impossible = "red", verydifficult = "orange", difficult = "yellow", standard = "green",
+  trivial = "gray" }
+Feat.QUEST_HEX = { red = "ff1a1a", orange = "ff8040", yellow = "ffff00", green = "40bf40", gray = "808080" }
+
+-- tagID, tagName (C_QuestLog.GetQuestTagInfo gives a table, the old global two values).
+function Feat.questTag(questID)
+  if not questID then
+    return nil
+  end
+  if C_QuestLog and type(C_QuestLog.GetQuestTagInfo) == "function" then
+    local ok, info = pcall(C_QuestLog.GetQuestTagInfo, questID)
+    if ok and type(info) == "table" then
+      return info.tagID, info.tagName
+    end
+  end
+  if type(GetQuestTagInfo) == "function" then
+    local ok, id, name = pcall(GetQuestTagInfo, questID)
+    if ok then
+      return id, name
+    end
+  end
+end
+
+-- The game's difficulty color for a quest level: QuestDifficultyColors entry returned by
+-- GetQuestDifficultyColor, else the Classic rule (level difference, GetQuestGreenRange).
+function Feat.questColor(level)
+  level = tonumber(level)
+  if not level or level <= 0 then
+    return nil
+  end
+  if type(GetQuestDifficultyColor) == "function" and type(QuestDifficultyColors) == "table" then
+    local ok, c = pcall(GetQuestDifficultyColor, level)
+    if ok and type(c) == "table" then
+      for key, name in pairs(Feat.QUEST_COLORS) do
+        local d = QuestDifficultyColors[key]
+        if d == c or (type(d) == "table" and d.r and c.r and math.abs(d.r - c.r) < 0.01
+            and math.abs((d.g or 0) - (c.g or 0)) < 0.01 and math.abs((d.b or 0) - (c.b or 0)) < 0.01) then
+          return name
+        end
+      end
+    end
+  end
+  local player = tonumber(UnitLevel and UnitLevel("player"))
+  if not player or player <= 0 then
+    return nil
+  end
+  local diff = level - player
+  if diff >= 5 then
+    return "red"
+  elseif diff >= 3 then
+    return "orange"
+  elseif diff >= -2 then
+    return "yellow"
+  end
+  local range
+  if type(GetQuestGreenRange) == "function" then
+    local ok, v = pcall(GetQuestGreenRange)
+    range = ok and tonumber(v) or nil
+  end
+  if not range then
+    range = player < 40 and math.floor(player / 10) + 5 or player < 60 and math.floor(player / 5) + 1 or 9
+  end
+  return -diff <= range and "green" or "gray"
+end
+
+-- Group size, elite flag, other tag and color for one quest (fills q in place).
+function Feat.questInfo(q, group, tag, colorLevel)
+  group = tonumber(group)
+  q.group = group and group > 1 and group or nil
+  local _, tagName = Feat.questTag(q.id)
+  if type(tag) == "string" and tag ~= "" and not tagName then
+    tagName = tag -- old GetQuestLogTitle: the tag text is its 3rd value
+  end
+  if type(tagName) == "string" and tagName ~= "" then
+    local low = tagName:lower()
+    if low == "elite" or (type(ELITE) == "string" and low == ELITE:lower()) then
+      q.elite = true
+    else
+      q.tag = tagName
+    end
+  end
+  q.color = Feat.questColor(colorLevel or q.level)
+end
+
+-- " [grup 3] [elit] [turuncu]" (the quest's own tags, empty if none).
+function Feat.questTags(q)
+  local out = ""
+  if q.group then
+    out = out .. string.format(L" [grup %d]", q.group)
+  end
+  if q.elite then
+    out = out .. L" [elit]"
+  elseif q.tag then
+    out = out .. " [" .. q.tag .. "]"
+  end
+  local color = q.color == "red" and L"kırmızı" or q.color == "orange" and L"turuncu" or q.color == "yellow" and L"sarı"
+    or q.color == "green" and L"yeşil" or q.color == "gray" and L"gri" or nil
+  if color then
+    out = out .. " [" .. color .. "]"
+  end
+  return out
+end
+
 function questLog()
   local quests = {}
   if C_QuestLog and C_QuestLog.GetNumQuestLogEntries and C_QuestLog.GetInfo then
@@ -327,19 +433,22 @@ function questLog()
             objectives[#objectives + 1] = o.text .. (o.finished and " (tamam)" or "")
           end
         end
-        quests[#quests + 1] = {
+        local q = {
           title = info.title,
           level = info.level,
           id = info.questID,
           done = C_QuestLog.IsComplete and C_QuestLog.IsComplete(info.questID) or false,
           objectives = objectives,
         }
+        pcall(Feat.questInfo, q, info.suggestedGroup, nil, info.difficultyLevel)
+        quests[#quests + 1] = q
       end
     end
   elseif GetNumQuestLogEntries and GetQuestLogTitle then
     local count = GetNumQuestLogEntries() or 0
     for i = 1, count do
-      local title, level, _, isHeader, _, isComplete, _, questID = GetQuestLogTitle(i)
+      -- 3rd value: suggested group size (Classic Era); older clients put the tag text there.
+      local title, level, group, isHeader, _, isComplete, _, questID = GetQuestLogTitle(i)
       if title and not isHeader then
         local objectives = {}
         for j = 1, ((GetNumQuestLeaderBoards and GetNumQuestLeaderBoards(i)) or 0) do
@@ -348,13 +457,15 @@ function questLog()
             objectives[#objectives + 1] = text .. (finished and L" (tamam)" or "")
           end
         end
-        quests[#quests + 1] = {
+        local q = {
           title = title,
           level = level,
           id = questID,
           done = isComplete == 1 or isComplete == true,
           objectives = objectives,
         }
+        pcall(Feat.questInfo, q, type(group) == "number" and group or nil, type(group) == "string" and group or nil)
+        quests[#quests + 1] = q
       end
     end
   end
@@ -419,11 +530,19 @@ local function questText()
     return L"Görev defteri: boş"
   end
   local list = {}
+  local tagged = false
   for i = 1, math.min(#quests, MAX_QUESTS) do
     local q = quests[i]
     local line = string.format("[%s] %s", q.level or "?", q.title)
     if q.id then
       line = line .. " (id " .. q.id .. ")"
+    end
+    local tags = safe(Feat.questTags, q) or ""
+    tagged = tagged or tags ~= ""
+    line = line .. tags
+    local mark = Feat.Triage and safe(Feat.Triage.get, q.id)
+    if mark then
+      line = line .. string.format(L" (ayıklama: %s)", Feat.Triage.label(mark.tag))
     end
     if q.done then
       line = line .. L" - teslime hazır"
@@ -433,7 +552,9 @@ local function questText()
     end
     list[#list + 1] = line
   end
-  return L"Görev defteri: " .. table.concat(list, " ; ")
+  -- The app sends its quest tag rule only when this legend is in the context (Prompts.HasQuestTags).
+  return (tagged and L"Görev defteri (etiketler: [grup N] önerilen kişi sayısı, [elit] elit görev, renk oyunun sana göre zorluk rengi): "
+    or L"Görev defteri: ") .. table.concat(list, " ; ")
 end
 
 -- Gizli değer (Midnight) ya da boşsa nil.
@@ -1583,6 +1704,81 @@ function Feat.trainerContext()
   return text
 end
 
+-- Ulaşım: ocak yeri, ocak taşının bekleme süresi, dinlenme ve bilinen uçuş noktaları. Uçuş
+-- noktaları yalnız uçuş haritası açıkken okunabilir (Feat.Travel.readTaxi, DB.taxi[karakter]):
+-- liste son açılan haritanın tarihiyle gider, sonra "yeni uçuş noktası" mesajıyla açılanlar
+-- ayrıca. Bilinen nokta hiç unutulmadığı için kıtalar birleşir. Yalnız okunur.
+Feat.HEARTHSTONE, Feat.TAXI_MAX = 6948, 40
+
+-- Ocak taşı: çantadaki sayısı (API yoksa nil) ve kalan bekleme saniyesi (0 = hazır, nil = okunamadı).
+function Feat.hearthState()
+  local id = Feat.HEARTHSTONE
+  local count = Feat.api("GetItemCount", id)
+  if type(count) ~= "number" and C_Item and type(C_Item.GetItemCount) == "function" then
+    local ok, n = pcall(C_Item.GetItemCount, id)
+    count = ok and n or nil
+  end
+  count = type(count) == "number" and count or nil
+  local fns = { C_Container and C_Container.GetItemCooldown or false, C_Item and C_Item.GetItemCooldown or false,
+    _G.GetItemCooldown or false }
+  for i = 1, #fns do
+    if type(fns[i]) == "function" then
+      local ok, start, duration = pcall(fns[i], id)
+      if ok and type(start) == "number" and type(duration) == "number" then
+        if start <= 0 or duration <= 1.5 then -- 1.5: genel bekleme süresi, taşın kendi süresi değil
+          return count, 0
+        end
+        local now = type(GetTime) == "function" and GetTime() or start
+        return count, math.max(0, start + duration - now)
+      end
+    end
+  end
+  return count, nil
+end
+
+function Feat.hearthLine()
+  local count, left = Feat.hearthState()
+  if count == 0 then
+    return L"ocak taşı çantada yok"
+  elseif left and left >= 1 then
+    return string.format(L"ocak taşı %d dk sonra hazır", math.ceil(left / 60))
+  elseif left then
+    return L"ocak taşı hazır"
+  end
+end
+
+function Feat.travelText()
+  local parts = {}
+  local bind = plain(Feat.api("GetBindLocation"))
+  bind = type(bind) == "string" and bind ~= "" and bind or nil
+  local stone = Feat.hearthLine()
+  if bind then
+    parts[1] = L"ocak yeri " .. bind .. (stone and (", " .. stone) or "")
+  elseif stone then
+    parts[1] = stone
+  end
+  if Feat.api("IsResting") then
+    parts[#parts + 1] = L"dinleniyor (han ya da şehir)"
+  end
+  local taxi = DB.taxi and DB.taxi[charKey()]
+  local names = taxi and type(taxi.names) == "table" and taxi.names or {}
+  if #names > 0 then
+    local list = {}
+    for i = 1, math.min(#names, Feat.TAXI_MAX) do
+      list[i] = names[i]
+    end
+    parts[#parts + 1] = string.format(L"bilinen uçuş noktaları (%s tarihli uçuş haritasından; sonra açılanlar eksik olabilir): %s",
+      date("%d.%m", taxi.at or 0), table.concat(list, " / "))
+      .. (#names > #list and string.format(L" (+%d nokta daha)", #names - #list) or "")
+  else
+    parts[#parts + 1] = L"uçuş haritası henüz açılmadı: bilinen uçuş noktaları bilinmiyor (bir uçuş ustasıyla konuşunca öğrenilir)"
+  end
+  if taxi and type(taxi.new) == "table" and #taxi.new > 0 then
+    parts[#parts + 1] = L"sonradan açılan uçuş noktaları: " .. table.concat(taxi.new, " / ")
+  end
+  return L"Ulaşım: " .. table.concat(parts, "; ")
+end
+
 -- Banka kapları: karakterin bankası ve (varsa) hesabın ortak bankası ayrı.
 function Feat.bankIDs()
   local own, shared, seen = {}, {}, {}
@@ -1839,6 +2035,9 @@ function buildContext(raw)
   if DB.richContext ~= false then
     -- Karakter değerleri ve eşya statları yalnız gerektiğinde (Feat.gearContext); yoksa yalnız adlar.
     local charLine, gearLine = safe(Feat.gearContext, raw)
+    fns[#fns + 1] = function() -- "Ulaşım:" ocak, dinlenme, bilinen uçuş noktaları
+      return Feat.travelText and Feat.travelText()
+    end
     for _, fn in ipairs({ xpText, moneyText, bagText, talentText, Feat.spellbook, Feat.petText, skillText, function()
       return charLine
     end, function()
@@ -2758,6 +2957,8 @@ local function ask(question)
     -- Takip soruları kapalı ya da cevap altı bağlantılar kapalı (sorular görünmez): uygulama
     -- @sor kuralını göndermez.
     nf = (DB.followUps == false or DB.answerLinks == false) or nil,
+    -- "Görev defterimi ayıkla: ...": the app sends its @gorev (triage) rule.
+    tri = Feat.Triage and safe(Feat.Triage.wanted, question) or nil,
   })
   local pending = { session = session.id, at = time(), raw = raw:find("|H", 1, true) and raw or nil, guide = guide,
     gear = Feat.gearPending } -- cevap gelince session.gear olur (applyInbox)
@@ -2890,6 +3091,9 @@ local function applyInbox(inbox)
         end
         if type(a.reminders) == "table" then
           safe(Remind.add, a.reminders)
+        end
+        if type(a.tri) == "table" and Feat.Triage then
+          safe(Feat.Triage.apply, a.tri) -- quest log triage tags (@gorev)
         end
       end
       got = true
@@ -3073,16 +3277,19 @@ end
 
 -- Görevi takibe alır, haritada seçili açar. focus: yön oku da göreve döner
 -- (oyunun kendi görev odağı). Haritada göster'den gelince ok Claude'un noktasında kalır.
-local function selectQuest(q, focus)
+-- noWatch: only open it in the quest log (triage "drop": the player abandons it there).
+local function selectQuest(q, focus, noWatch)
   local index = questIndex(q.id)
   if not index then
     display("sys", "\"" .. q.title .. L"\" artık görev defterinde değil.")
     return false
   end
-  if C_QuestLog and C_QuestLog.AddQuestWatch then
-    pcall(C_QuestLog.AddQuestWatch, q.id)
-  elseif AddQuestWatch then
-    pcall(AddQuestWatch, index)
+  if not noWatch then
+    if C_QuestLog and C_QuestLog.AddQuestWatch then
+      pcall(C_QuestLog.AddQuestWatch, q.id)
+    elseif AddQuestWatch then
+      pcall(AddQuestWatch, index)
+    end
   end
   if focus and C_SuperTrack and C_SuperTrack.SetSuperTrackedQuestID then
     pcall(C_SuperTrack.SetSuperTrackedQuestID, q.id)
@@ -3539,15 +3746,36 @@ local function questMenu()
     -- İşaret başta: uzun görev adı menüde kesilse de görünsün.
     local mark = q.track == "focus" and L"|cffffd200takip ediliyor (ok bunda):|r "
       or q.track == "watch" and L"|cff59e659takip ediliyor:|r " or ""
+    -- Triage mark first, the level in the game's difficulty color, group / elite after the title.
+    local tri = Feat.Triage and safe(Feat.Triage.mark, q.id) or ""
+    local hex = Feat.QUEST_HEX[q.color or ""]
+    local level = hex and ("|cff" .. hex .. "[" .. (q.level or "?") .. "]|r") or ("[" .. (q.level or "?") .. "]")
+    local tags = (q.group and string.format(L" [grup %d]", q.group) or "")
+      .. (q.elite and L" [elit]" or q.tag and (" [" .. q.tag .. "]") or "")
     items[#items + 1] = {
-      text = string.format("%s[%s] %s%s", mark, q.level or "?", q.title, q.done and L"  (teslime hazır)" or ""),
-      onClick = function()
-        insertQuest(q)
+      text = string.format("%s%s%s %s%s%s", tri, mark, level, q.title, tags, q.done and L"  (teslime hazır)" or ""),
+      onClick = function(mouse)
+        if mouse == "RightButton" then
+          selectQuest(q, false, true) -- only opens it in the quest log; abandoning is the player's
+        else
+          insertQuest(q)
+        end
       end,
     }
   end
   if #quests == 0 then
     items[#items + 1] = { text = L"  (görev defterin boş)", color = GREY }
+  else
+    if #quests >= 2 and Feat.Triage then
+      items[#items + 1] = {
+        text = L"Defterimi ayıkla: şimdi / sonra / grup / bırak",
+        color = { 0.45, 0.9, 0.45 },
+        onClick = function()
+          Feat.Triage.ask()
+        end,
+      }
+    end
+    items[#items + 1] = { text = L"(Sağ tık: görevi oyunun görev defterinde aç)", color = GREY }
   end
   openMenu(questButton, items)
 end
@@ -3722,6 +3950,9 @@ local function snapshotQuests()
   end
   questDone = now
   safe(Feat.batchCheck, initial)
+  if Feat.Triage then
+    safe(Feat.Triage.check, initial) -- quest log nearly full: "triage" suggestion
+  end
 end
 
 -- Toplu teslim: iki ya da daha çok görev teslime hazırsa (ya da biri hazırken çantada en
@@ -3805,6 +4036,234 @@ function Feat.batchCheck(initial)
   question = question
     .. L"Teslimleri en kısa yol sırasına diz, her teslim adımına görevin adını yaz. Yolda satıcı ya da tamirci gerekiyorsa araya koy; teslimden sonra o NPC'lerden alınabilecek sıradaki görevleri de ekle."
   offer("batch", text, question)
+end
+
+-- Quest log triage: when the log is nearly full (FREE_LEFT free slots or fewer) one quiet
+-- "triage" suggestion. Clicked (or "Defterimi ayıkla" in the Add menu), Claude tags every quest
+-- now / later / group / drop (@gorev lines; the app's "tri" list). Tags are kept per character in
+-- DB.triage[charKey()][questID] = { tag, note, at }, shown in the Add menu, the guide and the
+-- context, and dropped when the quest is turned in or removed. "drop" only opens the quest in
+-- the game's quest log (right click in the Add menu): the addon never abandons a quest.
+-- No repeat for the same count; a higher count is offered again at most every AGAIN seconds.
+-- Setting: DB.triageOffer. Offer key "triage".
+Feat.Triage = { FREE_LEFT = 5, AGAIN = 30 * 60, MAX_DEFAULT = 20, MAX_TAGS = 30, KEEP = 14 * 24 * 3600,
+  HEX = { now = "59e659", later = "6fb6ff", group = "ffd200", drop = "ff7060" } }
+
+function Feat.Triage.label(tag)
+  return tag == "now" and L"şimdi" or tag == "later" and L"sonra" or tag == "group" and L"grup"
+    or tag == "drop" and L"bırak" or tostring(tag)
+end
+
+function Feat.Triage.list(create)
+  local key = charKey()
+  if create then
+    DB.triage = DB.triage or {}
+    DB.triage[key] = DB.triage[key] or {}
+  end
+  return DB.triage and DB.triage[key]
+end
+
+function Feat.Triage.get(id)
+  id = tonumber(id)
+  local t = id and Feat.Triage.list()
+  local m = t and t[id]
+  if type(m) == "table" and Feat.Triage.HEX[m.tag] then
+    return m
+  end
+end
+
+-- "|cff..[sonra]|r " in front of a quest name (empty without a tag).
+function Feat.Triage.mark(id)
+  local m = Feat.Triage.get(id)
+  if not m then
+    return ""
+  end
+  return "|cff" .. Feat.Triage.HEX[m.tag] .. "[" .. Feat.Triage.label(m.tag) .. "]|r "
+end
+
+-- Same by quest title (guide steps only know the title).
+function Feat.Triage.markTitle(title)
+  if type(title) ~= "string" or title == "" or not Feat.Triage.list() then
+    return ""
+  end
+  for _, q in ipairs(safe(questLog) or {}) do
+    if q.title == title then
+      return Feat.Triage.mark(q.id)
+    end
+  end
+  return ""
+end
+
+-- Quests in the log (headers not counted) and the most it can hold.
+function Feat.Triage.counts()
+  local n
+  local count = (C_QuestLog and C_QuestLog.GetNumQuestLogEntries) or GetNumQuestLogEntries
+  if type(count) == "function" then
+    local ok, _, quests = pcall(count)
+    n = ok and tonumber(quests) or nil
+  end
+  n = n or #(safe(questLog) or {})
+  local max
+  if C_QuestLog and type(C_QuestLog.GetMaxNumQuestsCanAccept) == "function" then
+    local ok, v = pcall(C_QuestLog.GetMaxNumQuestsCanAccept)
+    max = ok and tonumber(v) or nil
+  end
+  max = max or tonumber(MAX_QUESTLOG_QUESTS) or Feat.Triage.MAX_DEFAULT
+  return n, max
+end
+
+function Feat.Triage.question()
+  return L"Görev defterimi ayıkla: defterimdeki her görevi şimdi / sonra / grup / bırak diye etiketle. Seviyeme, sınıfıma, bulunduğum yere, görevin rengine ve grup ya da elit olup olmadığına bak; bırakmamı önerdiklerinin nedenini kısaca söyle."
+end
+
+-- The question asks for @gorev lines (request field "tri"): it starts like Feat.Triage.question.
+function Feat.Triage.wanted(question)
+  local l = tostring(question or ""):lower()
+  if l:find("^%s*görev defterimi ayıkla") or l:find("^%s*sort my quest log") then
+    return true
+  end
+  return nil
+end
+
+function Feat.Triage.ask()
+  ask(Feat.Triage.question())
+end
+
+-- Tags the game no longer has (abandoned while the events were missed): only with an API that
+-- knows, because quests under a collapsed header are missing from questLog() but still in the
+-- log. Without it, tags older than KEEP seconds go (a quest abandoned and taken again later
+-- would show its old tag otherwise).
+function Feat.Triage.prune()
+  local t = Feat.Triage.list()
+  if not t then
+    return
+  end
+  local onQuest = C_QuestLog and type(C_QuestLog.IsOnQuest) == "function" and C_QuestLog.IsOnQuest
+  local old = time() - Feat.Triage.KEEP
+  for id, m in pairs(t) do
+    local ok, on = false, nil
+    if onQuest then
+      ok, on = pcall(onQuest, id)
+    end
+    local gone
+    if ok and on ~= nil then
+      gone = on == false
+    else
+      gone = type(m) ~= "table" or (tonumber(m.at) or 0) < old
+    end
+    if gone then
+      t[id] = nil
+    end
+  end
+end
+
+function Feat.Triage.forget(id)
+  local t = Feat.Triage.list()
+  id = tonumber(id)
+  if t and id then
+    t[id] = nil
+  end
+end
+
+function Feat.Triage.check(initial)
+  local T = Feat.Triage
+  if not initial then
+    safe(T.prune)
+  end
+  if DB.offers == false or DB.triageOffer == false then
+    return
+  end
+  local n, max = T.counts()
+  if not n or not max or max <= 0 then
+    return
+  end
+  local last = T.shown
+  if n < 2 or n < max - T.FREE_LEFT then
+    dropOffers("triage")
+    if last then
+      last.n = math.min(last.n, n)
+    end
+    return
+  end
+  local now = time()
+  if initial and not last then
+    T.shown = { n = n, at = 0 } -- at login: no offer; the next accepted quest may offer at once
+    return
+  end
+  if last and (n <= last.n or now - (last.at or 0) < T.AGAIN) then
+    last.n = math.min(last.n, n)
+    return
+  end
+  T.shown = { n = n, at = now }
+  offer("triage", string.format(L"Görev defterin dolmak üzere (%d/%d): ayıklayayım mı?", n, max), T.question(),
+    nil, nil, true)
+end
+
+-- The app's "tri" list: { { id, tag, note } }. Only quests in the log now; a later run
+-- overwrites a quest's tag, quests it does not name keep theirs.
+function Feat.Triage.apply(list)
+  if type(list) ~= "table" then
+    return 0
+  end
+  local titles = {}
+  for _, q in ipairs(safe(questLog) or {}) do
+    if q.id then
+      titles[q.id] = q.title
+    end
+  end
+  local t
+  local n, drops = 0, {}
+  for _, e in ipairs(list) do
+    local id = type(e) == "table" and tonumber(e.id)
+    local tag = type(e) == "table" and e.tag
+    if id and titles[id] and Feat.Triage.HEX[tag] and n < Feat.Triage.MAX_TAGS then
+      local note = type(e.note) == "string" and strtrim((e.note:gsub("|", ""):gsub("%s+", " "))) or ""
+      t = t or Feat.Triage.list(true)
+      t[id] = { tag = tag, note = note ~= "" and utf8sub(note, 80) or nil, at = time() }
+      n = n + 1
+      if tag == "drop" then
+        drops[#drops + 1] = titles[id]
+      end
+    end
+  end
+  if n == 0 then
+    return 0
+  end
+  dropOffers("triage")
+  display("sys", string.format(L"Etiketlenen görev: %d. Etiketler Ekle menüsünde, rehberde ve bağlamda görünür.", n))
+  if #drops > 0 then
+    display("sys", string.format(L"Bırakman önerilen görevler: %s. Ekle menüsünde görevin üstüne sağ tıkla: oyunun görev defterinde açılır, bırakmayı (Abandon Quest) sen yaparsın.",
+      table.concat(drops, ", ")))
+  end
+  return n
+end
+
+function Feat.Triage.report(add)
+  local n, max = Feat.Triage.counts()
+  local group, elite, colored = 0, 0, 0
+  for _, q in ipairs(safe(questLog) or {}) do
+    group = group + (q.group and 1 or 0)
+    elite = elite + (q.elite and 1 or 0)
+    colored = colored + (q.color and 1 or 0)
+  end
+  local tagged = 0
+  for _ in pairs(Feat.Triage.list() or {}) do
+    tagged = tagged + 1
+  end
+  -- Which kind the 3rd value of GetQuestLogTitle is on this client (group size or tag text).
+  local third = "-"
+  if type(GetQuestLogTitle) == "function" and type(GetNumQuestLogEntries) == "function" then
+    local ok, entries = pcall(GetNumQuestLogEntries)
+    for i = 1, ok and tonumber(entries) or 0 do
+      local okT, title, _, v, header = pcall(GetQuestLogTitle, i)
+      if okT and title and not header then
+        third = type(v) .. " " .. tostring(v)
+        break
+      end
+    end
+  end
+  add("info", L"Görev etiketleri", string.format(L"defter %d/%d; grup %d, elit %d, renkli %d; ayıklama etiketi %d; GetQuestLogTitle 3. değer: %s",
+    n or 0, max or 0, group, elite, colored, tagged, third))
 end
 
 local lastZone, lastInstance, lastDeathOffer
@@ -3897,6 +4356,14 @@ local function onGameEvent(event, ...)
     dropOffers("done" .. tostring(questID))
     dropOffers("quest" .. tostring(questID))
     dropOffers("batch") -- toplu teslim başladı; sayı azaldıkça yeniden önerilmez
+    if Feat.Triage then
+      safe(Feat.Triage.forget, questID)
+    end
+  elseif event == "QUEST_REMOVED" then
+    -- Abandoned (or turned in): its triage tag goes. Missing on some clients (pcall'd register).
+    if Feat.Triage then
+      safe(Feat.Triage.forget, (...))
+    end
   elseif event == "QUEST_LOG_UPDATE" then
     if not snapshotQueued then
       snapshotQueued = true
@@ -3975,7 +4442,7 @@ end
 local function startOffers()
   local f = CreateFrame("Frame")
   for _, e in ipairs({
-    "PLAYER_LEVEL_UP", "QUEST_ACCEPTED", "QUEST_TURNED_IN", "QUEST_LOG_UPDATE",
+    "PLAYER_LEVEL_UP", "QUEST_ACCEPTED", "QUEST_TURNED_IN", "QUEST_REMOVED", "QUEST_LOG_UPDATE",
     "PLAYER_DEAD", "ZONE_CHANGED_NEW_AREA", "PLAYER_ENTERING_WORLD",
     "QUEST_COMPLETE", "QUEST_FINISHED", -- görev ödülü seçici (Feat.rewardEvent)
   }) do
@@ -4540,6 +5007,204 @@ function Feat.Trainer.start()
 end
 
 ---------------------------------------------------------------------------
+-- Ulaşım önerileri: uçuş haritası açılınca (TAXIMAP_OPENED) bilinen uçuş noktaları kaydedilir
+-- (DB.taxi[karakter] = { names, new, at }) ve oturumda bir kez "nereye uçayım?" önerilir;
+-- harita kapanınca öneri kalkar. "Yeni uçuş noktası" mesajı (UI_INFO_MESSAGE, ERR_NEWTAXIPATH)
+-- günlüğe yazılır, nokta haritada görülene kadar "sonradan açılan" diye bağlama girer. Yeni bir
+-- dinlenme yerine ilk gelişte (PLAYER_UPDATE_RESTING; karakter başına yer bir kez, DB.innSeen)
+-- ocak oraya bağlı değilse sessiz öneri: "ocağı buraya bağlayayım mı?". Dinlenme bitince ya da
+-- ocak bağlanınca (HEARTHSTONE_BOUND) kalkar. Ocağı oyuncu hancıyla konuşarak bağlar; uçuşu
+-- oyuncu seçer. Ayar: DB.travelOffer. Öneri anahtarları "taxi" ve "inn<yer>".
+---------------------------------------------------------------------------
+
+-- READY_AFTER: girişte bulunulan dinlenme yeri öneri doğurmaz, yalnız "görüldü" olur.
+Feat.Travel = { READY_AFTER = 10, NEW_TAXI_EN = "New flight path discovered!" }
+
+function Feat.Travel.store()
+  DB.taxi = DB.taxi or {}
+  local key = charKey()
+  local t = DB.taxi[key] or {}
+  DB.taxi[key] = t
+  t.names = type(t.names) == "table" and t.names or {}
+  t.new = type(t.new) == "table" and t.new or {}
+  return t
+end
+
+-- Haritadaki bilinen noktalar ("CURRENT" ve "REACHABLE"; başka ya da bilinmeyen türler sayılmaz)
+-- kayda eklenir. Dönüş: haritada bilinen nokta sayısı.
+function Feat.Travel.readTaxi()
+  local api = Feat.api
+  local found = {}
+  for i = 1, tonumber((api("NumTaxiNodes"))) or 0 do
+    local name, kind = api("TaxiNodeName", i), api("TaxiNodeGetType", i)
+    if type(name) == "string" and name ~= "" and (kind == "CURRENT" or kind == "REACHABLE") then
+      found[#found + 1] = name
+    end
+  end
+  if #found == 0 then
+    return 0
+  end
+  local t = Feat.Travel.store()
+  local have = {}
+  for _, v in ipairs(t.names) do
+    have[v] = true
+  end
+  for _, v in ipairs(found) do
+    if not have[v] then
+      have[v] = true
+      t.names[#t.names + 1] = v
+    end
+  end
+  table.sort(t.names)
+  for i = #t.new, 1, -1 do -- mesajla öğrenilen nokta artık haritada ("Auberdine" -> "Auberdine, Darkshore")
+    for _, v in ipairs(t.names) do
+      if v:find(t.new[i], 1, true) then
+        table.remove(t.new, i)
+        break
+      end
+    end
+  end
+  t.at = time()
+  return #found
+end
+
+-- UI_INFO_MESSAGE: yeni sürümlerde (tür, mesaj), eskilerde (mesaj). WoWTR oyunun yazısını
+-- çevirmiş olabilir: türün adı (GetGameMessageInfo) ve İngilizcesi de denenir.
+function Feat.Travel.isNewTaxi(a, b)
+  local text = _G.ERR_NEWTAXIPATH
+  for _, v in ipairs({ a or false, b or false }) do
+    if type(v) == "string" and ((text and v == text) or v == Feat.Travel.NEW_TAXI_EN) then
+      return true
+    end
+  end
+  if type(a) == "number" then
+    return Feat.api("GetGameMessageInfo", a) == "ERR_NEWTAXIPATH"
+  end
+  return false
+end
+
+function Feat.Travel.learned()
+  local place = plain(GetSubZoneText and GetSubZoneText()) or ""
+  if place == "" then
+    place = plain(GetRealZoneText and GetRealZoneText()) or ""
+  end
+  if place == "" then
+    return
+  end
+  journal(L"uçuş noktası açtı: " .. place)
+  local t = Feat.Travel.store()
+  for _, v in ipairs(t.names) do
+    if v:find(place, 1, true) then
+      return
+    end
+  end
+  for _, v in ipairs(t.new) do
+    if v == place then
+      return
+    end
+  end
+  t.new[#t.new + 1] = place
+end
+
+-- Dinlenme alanına girince. Ayrıntılı bilgi kapalıyken "Ulaşım:" satırı öneriyle gider.
+function Feat.Travel.checkRest()
+  local T = Feat.Travel
+  if not Feat.api("IsResting") then
+    dropOffers("inn")
+    return
+  end
+  if InCombatLockdown and InCombatLockdown() then
+    return
+  end
+  local zone = plain(GetRealZoneText and GetRealZoneText()) or ""
+  local sub = plain(GetSubZoneText and GetSubZoneText()) or ""
+  local place = sub ~= "" and sub or zone
+  if place == "" then
+    return
+  end
+  DB.innSeen = DB.innSeen or {}
+  local key = charKey()
+  DB.innSeen[key] = DB.innSeen[key] or {}
+  local id = zone .. " > " .. place
+  if DB.innSeen[key][id] then
+    return
+  end
+  DB.innSeen[key][id] = true
+  local bind = plain(Feat.api("GetBindLocation"))
+  bind = type(bind) == "string" and bind ~= "" and bind or nil
+  -- Şehirde dinlenme bütün şehirde: ocak şehre bağlıysa (bind == bölge) sorulmaz.
+  if not T.ready or DB.travelOffer == false or bind == place or bind == zone then
+    return
+  end
+  offer(
+    "inn" .. id,
+    string.format(L"Dinlenme yeri: %s. Ocağı buraya bağlayayım mı?", place),
+    string.format(L"Dinlenme yerine geldim: %s (%s). Ocak yerim şu an: %s. Görevlerime ve sıradaki gideceğim yerlere göre ocağı buraya bağlamalı mıyım, yoksa olduğu yerde mi kalsın? Kısa cevap ver.",
+      place, zone, bind or L"bilinmiyor"),
+    DB.richContext == false and safe(Feat.travelText) or nil,
+    nil,
+    true
+  )
+end
+
+function Feat.Travel.onEvent(event, a, b)
+  local T = Feat.Travel
+  if event == "TAXIMAP_OPENED" then
+    local count = T.readTaxi()
+    if count > 0 and not T.taxiOffered and DB.travelOffer ~= false and DB.offers ~= false then
+      T.taxiOffered = true -- oturumda bir kez
+      offer(
+        "taxi",
+        L"Uçuş haritası: nereye uçayım?",
+        L"Uçuş haritası açık. Görevlerime göre bilinen uçuş noktalarımdan hangisine uçmalıyım? Uçuşla gidilemiyorsa ocak taşını ya da en yakın noktadan yolu söyle.",
+        DB.richContext == false and safe(Feat.travelText) or nil
+      )
+    end
+  elseif event == "TAXIMAP_CLOSED" then
+    dropOffers("taxi")
+  elseif event == "UI_INFO_MESSAGE" then
+    if T.isNewTaxi(a, b) then
+      T.learned()
+    end
+  elseif event == "PLAYER_UPDATE_RESTING" then
+    T.checkRest()
+  elseif event == "HEARTHSTONE_BOUND" then
+    dropOffers("inn")
+    local bind = plain(Feat.api("GetBindLocation"))
+    if type(bind) == "string" and bind ~= "" then
+      journal(L"ocağı bağladı: " .. bind)
+    end
+  end
+end
+
+-- /ai test: ocak yeri, ocak taşı, kayıtlı uçuş noktaları.
+function Feat.Travel.report(add)
+  local bind = plain(Feat.api("GetBindLocation"))
+  local t = DB.taxi and DB.taxi[charKey()]
+  local n = t and type(t.names) == "table" and #t.names or 0
+  add("info", L"Ulaşım", string.format(L"ocak yeri %s; %s; %s",
+    type(bind) == "string" and bind ~= "" and bind or L"bilinmiyor",
+    Feat.hearthLine() or L"ocak taşı okunamadı",
+    n > 0 and string.format(L"uçuş noktaları: %d (%s)", n, date("%d.%m %H:%M", t.at or 0))
+      or L"uçuş haritası henüz açılmadı"))
+end
+
+function Feat.Travel.start()
+  local T = Feat.Travel
+  local f = CreateFrame("Frame")
+  for _, e in ipairs({ "TAXIMAP_OPENED", "TAXIMAP_CLOSED", "UI_INFO_MESSAGE", "PLAYER_UPDATE_RESTING", "HEARTHSTONE_BOUND" }) do
+    pcall(f.RegisterEvent, f, e)
+  end
+  f:SetScript("OnEvent", function(_, event, a, b)
+    safe(T.onEvent, event, a, b)
+  end)
+  C_Timer.After(T.READY_AFTER, function()
+    safe(T.checkRest) -- girişteki dinlenme yeri: yalnız "görüldü"
+    T.ready = true
+  end)
+end
+
+---------------------------------------------------------------------------
 -- Çeviri: gelen sohbet satırlarının yanına [Çevir]; cevap aynı sohbet penceresine
 -- yazılır. /cevir <Türkçe> İngilizcesini verir, [Sohbete yaz] onu yazma kutusuna koyar.
 ---------------------------------------------------------------------------
@@ -4583,9 +5248,13 @@ function Tr.link(kind, n, label)
 end
 
 -- Sohbet süzgeci: false = mesaj gösterilsin; ikinci değer mesajın yeni hâli.
+-- Lines without [Çevir] (public channels, translation off) still feed Feat.Phrase: who
+-- posted LFM or whispered last, and a small [?] link when the line has abbreviations.
 function Tr.filter(_, event, msg, author, ...)
   local mode = Tr.mode()
-  if mode == "off" or not (Tr.GROUP[event] or (mode == "all" and Tr.PUBLIC[event])) then
+  local linked = mode ~= "off" and (Tr.GROUP[event] or (mode == "all" and Tr.PUBLIC[event])) and true or false
+  local P = Feat.Phrase
+  if not linked and not P then
     return false
   end
   if issecretvalue and (issecretvalue(msg) or issecretvalue(author)) then
@@ -4598,6 +5267,15 @@ function Tr.filter(_, event, msg, author, ...)
   if me and (author == me or author:match("^[^%-]+") == me) then
     return false
   end
+  local gloss
+  if P then
+    local ok, hits = pcall(P.see, event, msg, author)
+    gloss = ok and hits or nil
+  end
+  local hint = not linked and gloss and P.hintOn()
+  if not linked and not hint then
+    return false
+  end
   local lineID = select(9, ...)
   local id = not (issecretvalue and issecretvalue(lineID)) and tonumber(lineID) or nil
   if not id then
@@ -4605,11 +5283,14 @@ function Tr.filter(_, event, msg, author, ...)
     id = 900000000 + Tr.seq
   end
   if not Tr.lines[id] then
-    Tr.lines[id] = { text = msg, author = author }
+    Tr.lines[id] = { text = msg, author = author, gloss = gloss }
     Tr.order[#Tr.order + 1] = id
     if #Tr.order > 300 then
       Tr.lines[table.remove(Tr.order, 1)] = nil
     end
+  end
+  if not linked then
+    return false, msg .. " " .. Tr.link("gl", id, "?"), author, ...
   end
   Tr.last = id
   return false, msg .. "  " .. Tr.link("tr", id, L"Çevir"), author, ...
@@ -4642,13 +5323,13 @@ function Tr.toEnglish(text)
     return
   end
   Tr.print(L"|cff8a8a8açevriliyor: " .. text .. "|r")
-  Side.ask("tren", text)
+  Side.ask("tren", text, nil, { src = text })
 end
 
 -- Sohbet penceresindeki bağlantılar (iki kancadan da gelebilir: bir kez işle).
 function Tr.click(link)
   local kind, n = tostring(link or ""):match("^addon:claudechat:(%a+):(%d+)")
-  if kind ~= "tr" and kind ~= "trw" and kind ~= "tt" and kind ~= "rl" then
+  if kind ~= "tr" and kind ~= "trw" and kind ~= "tt" and kind ~= "rl" and kind ~= "gl" and kind ~= "trp" then
     return
   end
   local now = GetTime()
@@ -4663,6 +5344,14 @@ function Tr.click(link)
     Feat.reload() -- posta kutuları bitti
   elseif kind == "tr" then
     Tr.translate(n)
+  elseif kind == "gl" then
+    if Feat.Phrase then
+      Feat.Phrase.explain(n) -- [?]: the line's abbreviations into the chat
+    end
+  elseif kind == "trp" then
+    if Feat.Phrase then
+      Feat.Phrase.save((Tr.sources or {})[n], Tr.results[n]) -- [İfadelerime ekle]
+    end
   else
     local text = Tr.results[n]
     local open = ChatFrame_OpenChat or (ChatFrameUtil and ChatFrameUtil.OpenChat)
@@ -4690,7 +5379,7 @@ Side.handlers.tr = function(data, a, text)
   Tr.print("|cff8a8a8a" .. who .. ":|r " .. Tr.oneLine(text))
 end
 
-Side.handlers.tren = function(_, a, text)
+Side.handlers.tren = function(data, a, text)
   if a.ok == false then
     Tr.print(L"çeviri olmadı: " .. Tr.oneLine(text))
     return
@@ -4698,7 +5387,10 @@ Side.handlers.tren = function(_, a, text)
   text = Tr.oneLine(text)
   Tr.counter = Tr.counter + 1
   Tr.results[Tr.counter] = (text:gsub("||", "|"))
-  Tr.print(L"İngilizcesi: " .. text .. "  " .. Tr.link("trw", Tr.counter, L"Sohbete yaz"))
+  Tr.sources = Tr.sources or {}
+  Tr.sources[Tr.counter] = data and data.src
+  local save = Feat.Phrase and ("  " .. Tr.link("trp", Tr.counter, L"İfadelerime ekle")) or ""
+  Tr.print(L"İngilizcesi: " .. text .. "  " .. Tr.link("trw", Tr.counter, L"Sohbete yaz") .. save)
 end
 
 function Tr.install()
@@ -4855,12 +5547,14 @@ function Guide.refresh()
     local r = Guide.row(i)
     r.index = i
     local where = s.map and string.format("  |cff6fb6ff(%s %.0f, %.0f)|r", s.map, s.x, s.y) or ""
+    -- The step's quest triage tag (sonra / grup...) after the number.
+    local tri = not s.done and s.quest and Feat.Triage and safe(Feat.Triage.markTitle, s.quest) or ""
     if s.done then
       r.text:SetText("|cff777777" .. i .. ". " .. s.t .. L"  (yapıldı)|r")
     elseif i == nextIndex then
-      r.text:SetText("|cffffd200» " .. i .. ". " .. s.t .. "|r" .. where)
+      r.text:SetText("|cffffd200» " .. i .. ".|r " .. tri .. "|cffffd200" .. s.t .. "|r" .. where)
     else
-      r.text:SetText(i .. ". " .. s.t .. where)
+      r.text:SetText(i .. ". " .. tri .. s.t .. where)
     end
     r:ClearAllPoints()
     r:SetPoint("TOPLEFT", 12, y)
@@ -5321,6 +6015,12 @@ function Feat.selfTest()
   end
   if Feat.Trainer then
     safe(Feat.Trainer.report, add) -- eğitmen danışmanı
+  end
+  if Feat.Travel then
+    safe(Feat.Travel.report, add) -- ulaşım: ocak, uçuş noktaları
+  end
+  if Feat.Triage then
+    safe(Feat.Triage.report, add) -- quest tags (group, elite, color) and triage tags
   end
   local own, shared = Feat.bankIDs()
   local inv = (DB.inv or {})[charKey()]
@@ -6107,6 +6807,9 @@ function Feat.start()
   if Feat.Trainer then
     safe(Feat.Trainer.start) -- eğitmen danışmanı: eğitmen ve Beast Training pencereleri
   end
+  if Feat.Travel then
+    safe(Feat.Travel.start) -- ulaşım: uçuş haritası, yeni uçuş noktası, dinlenme yeri
+  end
 end
 
 end -- 0.6 özellikleri
@@ -6330,7 +7033,7 @@ Feat.SETTINGS = {
       {
         kind = "check",
         label = "Ayrıntılı karakter bilgisi",
-        help = "Deneyim, para, çanta özeti, yetenekler, yetenek kitabındaki büyüler, pet durumu, beceriler, karakter değerleri, statlarıyla ekipman ve grup her soruyla gider. Kapalıyken yalnız yer, seviye, sınıf, hedef ve görev defteri gider.",
+        help = "Deneyim, para, çanta özeti, yetenekler, yetenek kitabındaki büyüler, pet durumu, beceriler, karakter değerleri, statlarıyla ekipman, grup ve ulaşım (ocak, bilinen uçuş noktaları) her soruyla gider. Kapalıyken yalnız yer, seviye, sınıf, hedef ve görev defteri gider.",
         get = function()
           return DB.richContext ~= false
         end,
@@ -6341,7 +7044,7 @@ Feat.SETTINGS = {
       {
         kind = "check",
         label = "Akıllı öneriler",
-        help = "Seviye atlayınca, görev alınca, yeni bölgeye ya da zindana girince, görev ödülü seçerken ve eğitmen penceresi açılınca sohbetin altında soru önerisi. Bekçiler ve toplu teslim de bu açıkken çalışır. Kendiliğinden hiçbir şey sorulmaz.",
+        help = "Seviye atlayınca, görev alınca, yeni bölgeye ya da zindana girince, görev ödülü seçerken ve eğitmen penceresi açılınca sohbetin altında soru önerisi. Bekçiler, toplu teslim ve ulaşım önerileri de bu açıkken çalışır. Kendiliğinden hiçbir şey sorulmaz.",
         get = function()
           return DB.offers ~= false
         end,
@@ -6382,6 +7085,37 @@ Feat.SETTINGS = {
             safe(Feat.batchCheck)
           else
             dropOffers("batch")
+          end
+        end,
+      },
+      {
+        kind = "check",
+        label = "Ulaşım önerileri",
+        help = "Uçuş haritası açılınca (oturumda bir kez) \"nereye uçayım?\", ocağın bağlı olmadığı yeni bir dinlenme yerine ilk gelişte \"ocağı buraya bağlayayım mı?\" önerisi. Bilinen uçuş noktaları bu ayardan bağımsız kaydedilir. Akıllı öneriler açıkken çalışır.",
+        get = function()
+          return DB.travelOffer ~= false
+        end,
+        set = function(on)
+          DB.travelOffer = on
+          if not on then
+            dropOffers("taxi")
+            dropOffers("inn")
+          end
+        end,
+      },
+      {
+        kind = "check",
+        label = "Defter ayıklama önerisi",
+        help = "Görev defterinde en fazla beş boş yer kalınca \"Görev defterin dolmak üzere: ayıklayayım mı?\" çıkar. Tıklarsan Claude her görevi şimdi / sonra / grup / bırak diye etiketler; etiketler Ekle menüsünde ve rehberde renkli görünür. Görevi bırakmayı sen yaparsın. Akıllı öneriler açıkken çalışır.",
+        get = function()
+          return DB.triageOffer ~= false
+        end,
+        set = function(on)
+          DB.triageOffer = on
+          if on then
+            safe(Feat.Triage.check)
+          else
+            dropOffers("triage")
           end
         end,
       },
@@ -6775,7 +7509,7 @@ function Feat.helpSections()
       L"Gruba yaz (sağ tık: guild), Sesli oku, Kopyala.",
     } },
     { L"Kendiliğinden gelenler", {
-      L"Akıllı öneriler: seviye atlayınca, görev alınca, yeni bölgeye ya da zindana girince, görev ödülü seçerken, eğitmen penceresi açılınca, bekçiler (pet, cephane, dayanıklılık, çanta, yetenek puanı) ve toplu teslim için sohbetin altında soru önerisi; hiçbir şey kendiliğinden sorulmaz.",
+      L"Akıllı öneriler: seviye atlayınca, görev alınca, yeni bölgeye ya da zindana girince, görev ödülü seçerken, eğitmen penceresi ya da uçuş haritası açılınca, yeni bir hana gelince, bekçiler (pet, cephane, dayanıklılık, çanta, yetenek puanı) ve toplu teslim için sohbetin altında soru önerisi; hiçbir şey kendiliğinden sorulmaz.",
       L"Zindan kartı: zindana girince önerilir (bosslar, tuzaklar, ganimet); /ai zindan <ad> ile de açılır.",
       L"Rehber: \"Rehber: ...\" diye sorarsan adımlar ekranın sağında liste olur (/ai rehber <hedef>).",
       L"Hatırlatıcı: \"20 olunca bana mount almayı hatırlat\" dersen zamanı gelince hatırlatır (/ai hatirlat).",

@@ -555,6 +555,54 @@ static class Program
             Check("eğitmen kuralı yalnız eğitmen listesi varken, iki dilde",
                 trainerTr.Contains("EĞİTMEN: OYUN BAĞLAMI'nda Eğitmen listesi") && trainerEn.Contains("TRAINER: If the GAME CONTEXT has a Trainer list")
                 && !trainerEn.Contains("EĞİTMEN") && !Prompts.Prompt(new Bridge.Request { Question = "x", Context = context }, cfg).Contains("EĞİTMEN:"));
+            string travelTr = Prompts.Prompt(new Bridge.Request { Question = "Darnassus'a nasıl giderim?", Context = context + "\nUlaşım: ocak yeri Dolanaar, ocak taşı hazır; uçuş haritası henüz açılmadı: bilinen uçuş noktaları bilinmiyor" }, cfg);
+            string travelEn = Prompts.Prompt(new Bridge.Request { Question = "x", Context = "Zone: Darkshore\nTravel: hearth set to Dolanaar, Hearthstone ready in 12 min; known flight points (from the flight map seen on 01.12; ones learned later may be missing): Auberdine, Darkshore", Lang = "en" }, cfg);
+            Check("ulaşım kuralı yalnız Ulaşım satırı varken, iki dilde, bilinmeyen noktaya uçuş yok",
+                travelTr.Contains("ULAŞIM: OYUN BAĞLAMI'nda Ulaşım satırı") && travelTr.Contains("listede olmayan bir noktaya uçmayı önerme")
+                && travelEn.Contains("TRAVEL: If the GAME CONTEXT has a Travel line") && travelEn.Contains("never suggest flying to a point that is not on the list")
+                && !travelEn.Contains("ULAŞIM") && travelEn.IndexOfAny("çğıöşüÇĞİÖŞÜ".ToCharArray()) < 0
+                && !Prompts.Prompt(new Bridge.Request { Question = "x", Context = context }, cfg).Contains("ULAŞIM:")
+                && !Prompts.Prompt(new Bridge.Request { Question = "x", Context = "Zone: Darkshore", Lang = "en" }, cfg).Contains("TRAVEL:"));
+
+            Console.WriteLine("   Quest tags and triage (@gorev)");
+            const string triageSample = "Önce Grove'u bitir.\n@gorev 4812 | grup | Elit, 3 kişiyle git\n- @görev: 4813 | Şimdi | yakında\n@gorev 4814 | BIRAK | `gri` ve **uzak**\n@gorev 4815 | later\n@gorev 4812 | birak | tekrar: ilki kalır\n@gorev abc | simdi | id yok\n@gorev 4816 | belki | bilinmeyen etiket\n@gorevler bu satır işaret değil\nBitti.";
+            var triage = Bridge.ExtractTriage(triageSample, out string triageRest);
+            foreach (var t in triage) Console.WriteLine($"  triage: {t.Id} {t.Tag} [{t.Note}]");
+            Console.WriteLine("  rest: " + triageRest.Replace("\n", " / "));
+            Check("4 triage tags: Turkish and English words, Turkish letters and case, first one kept, bad id / tag dropped",
+                triage.Count == 4 && triage[0].Id == 4812 && triage[0].Tag == "group" && triage[0].Note == "Elit, 3 kişiyle git"
+                && triage[1].Id == 4813 && triage[1].Tag == "now" && triage[2].Tag == "drop" && triage[2].Note == "gri ve uzak"
+                && triage[3].Id == 4815 && triage[3].Tag == "later" && triage[3].Note == "");
+            Check("@gorev lines (broken ones too) removed, plain text kept",
+                !triageRest.Contains("@gorev ") && !triageRest.Contains("@görev") && !triageRest.Contains("belki") && triageRest.StartsWith("Önce Grove'u bitir.")
+                && triageRest.Contains("@gorevler bu satır işaret değil") && triageRest.EndsWith("Bitti."));
+            var longTriage = Bridge.ExtractTriage("@gorev 1 | sonra | " + new string('a', 120) + " | x", out _);
+            Check("triage reason at most 80 characters, no |", longTriage.Count == 1 && longTriage[0].Note.Length <= 80 && !longTriage[0].Note.Contains('|'));
+            var manyTriage = Bridge.ExtractTriage(string.Join("\n", Enumerable.Range(1, 40).Select(i => $"@gorev {i} | simdi | x")), out string manyRest);
+            Check("at most 30 triage tags, the rest removed too", manyTriage.Count == Bridge.MaxTriage && manyRest.Trim() == "");
+            var triageInbox = Bridge.InboxSource(new[] { new Bridge.StoredAnswer { Id = "6", Ok = true, Text = "x", Triage = triage } }, cfg);
+            Check("triage tags in the mailbox", triageInbox.Contains("tri = { { id = 4812, tag = \"group\", note = \"Elit, 3 kişiyle git\" }, { id = 4813, tag = \"now\", note = \"yakında\" }, ")
+                && triageInbox.Contains("{ id = 4815, tag = \"later\", note = \"\" }, }"));
+            Check("no triage field without tags", !Bridge.InboxSource(new[] { new Bridge.StoredAnswer { Id = "7", Ok = true, Text = "x" } }, cfg).Contains("tri ="));
+            var triJson = System.Text.Json.JsonSerializer.Deserialize<Bridge.Request>("{\"q\":\"Görev defterimi ayıkla: x\",\"tri\":true,\"ctx\":\"Görev defteri (etiketler: [grup N] önerilen kişi sayısı, [elit] elit görev, renk oyunun sana göre zorluk rengi): [12] Grove (id 4812) [grup 3] [elit] [turuncu]\"}");
+            string triTr = Prompts.Prompt(triJson, cfg);
+            string triEn = Prompts.Prompt(new Bridge.Request { Question = "Sort my quest log: x", Triage = true, Lang = "en",
+                Context = "Quest log (tags: [group N] suggested group size, [elite] elite quest, color the game's difficulty color for you): [12] Grove (id 4812) [group 3] [elite] [orange]" }, cfg);
+            Check("triage rule only with tri, in both languages, keywords unchanged",
+                triJson.Triage && triTr.Contains("GÖREV DEFTERİ AYIKLAMA (") && triTr.Contains("@gorev <görev id> | <simdi, sonra, grup ya da birak>")
+                && triEn.Contains("QUEST LOG TRIAGE (") && triEn.Contains("@gorev <quest id> | <simdi, sonra, grup or birak>")
+                && triEn.Contains("Write @gorev and the words simdi, sonra, grup and birak exactly") && !triEn.Contains("AYIKLAMA")
+                && !Prompts.Prompt(new Bridge.Request { Question = "x", Context = context }, cfg).Contains("@gorev"));
+            static string Example(string p) { string l = p.Split('\n').First(x => x.Contains("@gorev 4812")); return l[l.IndexOf("@gorev")..]; }
+            Check("the rule's own example parses, the template line does not", Bridge.ExtractTriage(Example(triTr), out _).Count == 1
+                && Bridge.ExtractTriage(Example(triEn), out _).Count == 1 && Bridge.ExtractTriage(Example(triEn), out _)[0].Tag == "group"
+                && Bridge.ExtractTriage(triTr, out _).Count == 0 && Bridge.ExtractTriage(triEn, out _).Count == 0);
+            Check("quest tag rule only with the quest log legend, in both languages",
+                triTr.Contains("GÖREV ETİKETLERİ: ") && triEn.Contains("QUEST TAGS: ") && triEn.Contains("Do not send the player alone to an [elite]")
+                && !Prompts.Prompt(new Bridge.Request { Question = "x", Context = context }, cfg).Contains("GÖREV ETİKETLERİ")
+                && !Prompts.Prompt(new Bridge.Request { Question = "x", Context = "Quest log: [12] Grove (id 4812)", Lang = "en" }, cfg).Contains("QUEST TAGS"));
+            Check("Lang en: the triage and quest tag rules have no Turkish letters",
+                triEn.Substring(triEn.IndexOf("QUEST TAGS: ")).IndexOfAny("çğıöşüÇĞİÖŞÜ".ToCharArray()) < 0);
 
             Console.WriteLine("   Cevap dili (lang)");
             var json = System.Text.Json.JsonSerializer.Deserialize<Bridge.Request>("{\"q\":\"Where is Hogger?\",\"lang\":\"en\"}");

@@ -39,6 +39,7 @@ class Bridge : IDisposable
         [JsonPropertyName("cn")] public string ChatName { get; set; }      // oyundaki sohbetin adı (oturum listesi için)
         [JsonPropertyName("death")] public string Death { get; set; }      // son ölümün kaydı ("neden öldüm?")
         [JsonPropertyName("nf")] public bool NoFollow { get; set; }        // oyunda "Takip soruları" kapalı: @sor kuralı gitmez
+        [JsonPropertyName("tri")] public bool Triage { get; set; }         // "Görev defterimi ayıkla": the @gorev (triage) rule is sent
         // Komut (Claude'a sorulmaz): "oku" = Text'i sesli oku, "sus" = okumayı durdur.
         [JsonPropertyName("cmd")] public string Command { get; set; }
         [JsonPropertyName("t")] public string Text { get; set; }
@@ -64,6 +65,7 @@ class Bridge : IDisposable
         public List<Macro> Macros { get; set; }    // tek tıkla oluşturulacak makrolar (yoksa null)
         public List<BarSlot> Bar { get; set; }     // eylem çubuğuna dizilecek yetenekler (yoksa null)
         public List<string> Follow { get; set; }   // cevabın altında tek tıkla sorulacak takip soruları (yoksa null)
+        public List<TriageTag> Triage { get; set; } // quest log triage tags (@gorev; null if none)
         // Hafızası açık sohbette oturumun durumu (oyundaki Hafıza düğmesi): bağlam, özet sınırı
         // (0 = kapalı), bu cevaptan sonra özet başladı mı, oturumun özet sayısı ve son özetin
         // önceki/sonraki boyu (token). Tok 0 ise hiçbiri oyuna yazılmaz.
@@ -73,6 +75,14 @@ class Bridge : IDisposable
         public int Sums { get; set; }
         public int SumFrom { get; set; }
         public int SumTo { get; set; }
+    }
+
+    // Quest log triage: the quest's ID, its tag (now, later, group, drop) and a short reason.
+    public class TriageTag
+    {
+        public int Id { get; set; }
+        public string Tag { get; set; }
+        public string Note { get; set; }
     }
 
     // Eylem çubuğu yuvası: ana çubuktaki tuş (1-12) ve oraya konacak büyü, eşya ya da
@@ -314,6 +324,7 @@ class Bridge : IDisposable
                 var bar = ExtractBar(clean, out clean);
                 // Yan isteklerde (çeviri, zindan kartı) @sor yok: çevrilen mesajdaki satıra dokunulmaz.
                 var follow = string.IsNullOrEmpty(req.Kind) ? ExtractFollow(clean, out clean) : new List<string>();
+                var triage = string.IsNullOrEmpty(req.Kind) ? ExtractTriage(clean, out clean) : new List<TriageTag>();
                 stored = new StoredAnswer
                 {
                     Id = req.Id, Ok = true, Text = Format(clean, cfg.Ascii),
@@ -324,6 +335,7 @@ class Bridge : IDisposable
                     Macros = macros.Count > 0 ? macros : null,
                     Bar = bar.Count > 0 ? bar : null,
                     Follow = follow.Count > 0 ? follow : null,
+                    Triage = triage.Count > 0 ? triage : null,
                 };
                 spoken = string.IsNullOrEmpty(req.Kind) ? Format(clean, false) : null; // çeviri sesli okunmaz
                 string memoryChat = req.Memory && string.IsNullOrEmpty(req.Kind) && !string.IsNullOrWhiteSpace(req.Chat) ? req.Chat.Trim() : null;
@@ -786,6 +798,53 @@ class Bridge : IDisposable
         return list;
     }
 
+    // ---- Quest log triage -----------------------------------------------------------
+
+    // "@gorev 4812 | grup | Elite; take 3 people", "- @görev: 4812 | later | too far"
+    static readonly Regex TriageLine = new(@"^[ \t>*•`-]*@(?:gorev|görev)\b[ \t]*:?[ \t]*(?<rest>.*)$", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+    public const int MaxTriage = 30, TriageNote = 80;
+
+    // simdi / sonra / grup / birak (Turkish letters too) and the English words -> now / later / group / drop.
+    static string TriageTagName(string s)
+    {
+        string t = (s ?? "").Trim().Trim('[', ']', '"', '\'', '.', '*', '`').ToLowerInvariant()
+            .Replace("ş", "s").Replace("ı", "i").Replace("i̇", "i");
+        return t switch
+        {
+            "simdi" or "now" => "now",
+            "sonra" or "later" => "later",
+            "grup" or "group" => "group",
+            "birak" or "drop" or "abandon" => "drop",
+            _ => null,
+        };
+    }
+
+    // Triage lines are taken out of the answer (broken ones too); the addon shows the tags in its
+    // quest menu, guide and context. The quest ID must be a number and the tag one of the four;
+    // a quest named twice keeps its first tag. At most 30, the reason at most 80 characters.
+    public static List<TriageTag> ExtractTriage(string text, out string clean)
+    {
+        var list = new List<TriageTag>();
+        var keep = new List<string>();
+        foreach (var line in (text ?? "").Replace("\r", "").Split('\n'))
+        {
+            var m = TriageLine.Match(line);
+            if (!m.Success)
+            {
+                keep.Add(line);
+                continue;
+            }
+            var parts = m.Groups["rest"].Value.Split('|');
+            if (parts.Length < 2 || !int.TryParse(parts[0].Trim().Trim('[', ']', '#', '`', '*'), out int id) || id <= 0) continue;
+            string tag = TriageTagName(parts[1]);
+            if (tag == null || list.Count >= MaxTriage || list.Any(x => x.Id == id)) continue;
+            string note = parts.Length > 2 ? LineText(string.Join(" ", parts.Skip(2)), TriageNote) : "";
+            list.Add(new TriageTag { Id = id, Tag = tag, Note = note });
+        }
+        clean = Tidy(string.Join("\n", keep));
+        return list;
+    }
+
     // Satır içi metin: | ve biçim işaretleri olmadan, tek boşluklu, kısaltılmış.
     static string LineText(string s, int max)
     {
@@ -923,6 +982,15 @@ class Bridge : IDisposable
                 sb.Append(", bar = { ");
                 foreach (var b in a.Bar)
                     sb.Append("{ slot = ").Append(b.Slot).Append(", name = ").Append(Lua(b.Name)).Append(" }, ");
+                sb.Append('}');
+            }
+            if (a.Triage is { Count: > 0 })
+            {
+                // Quest log triage tags: quest ID, now / later / group / drop, short reason.
+                sb.Append(", tri = { ");
+                foreach (var t in a.Triage.Take(MaxTriage))
+                    sb.Append("{ id = ").Append(t.Id).Append(", tag = ").Append(Lua(t.Tag))
+                      .Append(", note = ").Append(Lua(cfg.Ascii ? ToAscii(t.Note ?? "") : t.Note ?? "")).Append(" }, ");
                 sb.Append('}');
             }
             if (a.Follow is { Count: > 0 })
@@ -1187,6 +1255,21 @@ Writing rules:
             sb.AppendLine();
             sb.AppendLine(T(TrainerRule, TrainerRuleEn));
         }
+        if (HasTravelLine(req.Context))
+        {
+            sb.AppendLine();
+            sb.AppendLine(T(TravelRule, TravelRuleEn));
+        }
+        if (HasQuestTags(req.Context))
+        {
+            sb.AppendLine();
+            sb.AppendLine(T(QuestTagRule, QuestTagRuleEn));
+        }
+        if (req.Triage)
+        {
+            sb.AppendLine();
+            sb.AppendLine(T(TriageRule, TriageRuleEn));
+        }
         // Rehber modunda adımlar yeter; oyunda "Takip soruları" kapalıysa (nf) da gitmez.
         if (!req.Guide && !req.NoFollow)
         {
@@ -1227,6 +1310,48 @@ Example (under an answer about feeding the pet):
 
     const string TrainerRuleEn =
 @"TRAINER: If the GAME CONTEXT has a Trainer list or a Pet training list, recommend only from that list: first what the player can afford (for the pet: its free training points) and what helps their class and level most, then what they cannot afford yet and what can wait; the player buys it themselves.";
+
+    // Ayrıntılı bilgi açıkken addon ocak yerini, ocak taşını ve bilinen uçuş noktalarını bağlama
+    // koyar (ClaudeChat.lua Feat.travelText; satır başı iki dilde). Başlık değişirse ikisi birlikte.
+    public static bool HasTravelLine(string context) => !string.IsNullOrEmpty(context)
+        && (context.Contains("Ulaşım: ") || context.Contains("Travel: "));
+
+    const string TravelRule =
+@"ULAŞIM: OYUN BAĞLAMI'nda Ulaşım satırı varsa yol tarif ederken onu kullan. Ocak taşı hazırsa ve ocak yeri hedefe yakınsa ocağı öner; hazır değilse kalan süreyi söyle. Uçuşu yalnız bilinen uçuş noktaları arasında öner; listede olmayan bir noktaya uçmayı önerme, oraya yürüyerek gidip uçuş ustasıyla konuşması gerektiğini söyle. Liste son açılan uçuş haritasından: uçuş haritası henüz açılmadıysa bilinen noktaları bilmediğini söyle, uydurma.";
+
+    const string TravelRuleEn =
+@"TRAVEL: If the GAME CONTEXT has a Travel line, use it when giving directions. If the Hearthstone is ready and the hearth is close to the destination, suggest hearthing; if it is not ready, say how long is left. Suggest flying only between known flight points; never suggest flying to a point that is not on the list, say the player has to walk there and talk to the flight master first. The list comes from the last flight map the player opened: if the flight map has not been opened yet, say you do not know the known points; do not make them up.";
+
+    // The addon writes this legend in front of its quest log line when a quest has a group size,
+    // elite tag or difficulty color (ClaudeChat.lua questText; both languages). Change together.
+    public static bool HasQuestTags(string context) => !string.IsNullOrEmpty(context)
+        && (context.Contains("Görev defteri (etiketler:") || context.Contains("Quest log (tags:"));
+
+    const string QuestTagRule =
+@"GÖREV ETİKETLERİ: Görev defterindeki [grup N] önerilen kişi sayısıdır, [elit] elit görevdir, renk oyunun oyuncuya göre zorluk rengidir (gri: çok kolay, deneyimi az; yeşil, sarı: uygun; turuncu: zor; kırmızı: çok zor). Oyuncuyu tek başına [elit] ya da [grup N] görevine, turuncu ya da kırmızı göreve gönderme; grup bulmasını, önce seviye atlamasını ya da sonraya bırakmasını öner. Gri görevleri öne koyma.";
+
+    const string QuestTagRuleEn =
+@"QUEST TAGS: In the quest log, [group N] is the suggested group size, [elite] is an elite quest and the color is the game's difficulty color for the player (gray: trivial, little experience; green, yellow: fine; orange: hard; red: very hard). Do not send the player alone to an [elite] or [group N] quest, or to an orange or red one; suggest finding a group, leveling up first or leaving it for later. Do not put gray quests first.";
+
+    // Only when the player asked to sort the quest log (request field "tri"): one @gorev line per
+    // quest, Bridge.ExtractTriage. The keyword and the four tag words stay the same in every language.
+    const string TriageRule =
+@"GÖREV DEFTERİ AYIKLAMA (oyuncu defterini ayıklamanı istedi; oyuncu bu satırları metin olarak görmez, addon her görevin etiketini görev menüsünde, rehberde ve bağlamda renkli gösterir):
+OYUN BAĞLAMI'ndaki Görev defteri satırında (id N) yazan her görev için cevabın en sonuna bir satır ekle:
+@gorev <görev id> | <simdi, sonra, grup ya da birak> | <cevap dilinde kısa neden, en fazla 60 harf>
+Örnek: @gorev 4812 | grup | Elit, 3 kişiyle git
+- simdi: seviyesine uygun ve yapılabilir; sonra: şimdilik zor (turuncu, kırmızı) ya da yolu uzak; grup: [grup N] ya da [elit] ve tek başına zor; birak: gri ve değmez, çok zor ya da gereksiz yere yer tutuyor.
+- Görev id'sini bağlamdan aynen al; id'si olmayan göreve @gorev yazma. @gorev, simdi, sonra, grup ve birak kelimeleri her dilde aynen kalır.
+- Cevabında kısa bir özet yaz: önce yapılacaklar, bırakılması önerilenler ve nedeni. Görevi bırakmayı oyuncu kendisi yapar.";
+
+    const string TriageRuleEn =
+@"QUEST LOG TRIAGE (the player asked you to sort their quest log; the player does not see these lines as text, the addon shows each quest's tag in color in its quest menu, its guide and the context):
+For every quest in the Quest log line of the GAME CONTEXT that has an (id N), add one line at the very end of your answer:
+@gorev <quest id> | <simdi, sonra, grup or birak> | <short reason in the answer language, at most 60 characters>
+Example: @gorev 4812 | grup | Elite, go with 3 people
+- simdi (now): fits the player's level and can be done; sonra (later): too hard for now (orange, red) or far away; grup (group): [group N] or [elite] and hard alone; birak (drop): gray and not worth it, far too hard, or taking a slot for nothing.
+- Take the quest id exactly from the context; write no @gorev for a quest without an id. Write @gorev and the words simdi, sonra, grup and birak exactly like this in every language (fixed keywords, do not translate them).
+- In your answer write a short summary: what to do first, which ones to drop and why. The player abandons quests themselves.";
 
     // Her soruda: yetenek dizilimi önerilirse oyunda tek tıkla eylem çubuğuna dizilir.
     const string BarRule =
