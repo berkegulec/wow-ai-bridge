@@ -92,6 +92,20 @@ check("C_SpellBook: off-spec, passive, unlearned and flyout skipped, pet bank", 
   HEAD .. "General: Auto Attack, Shadowmeld (Racial); Marksmanship: Steady Shot; Pet: Claw, Dash", text)
 check("C_SpellBook: count", n == 5, n)
 
+-- WoW Forever: pet book entries are PetAction (3) and Flyout is 4; pet commands are skipped.
+Enum.SpellBookItemType = { None = 0, Spell = 1, FutureSpell = 2, PetAction = 3, Flyout = 4 }
+PET_MODE_AGGRESSIVE = "Aggressive"
+items[0][6].itemType = 4
+items[1] = {
+  { name = "Aggressive", itemType = 3 }, { name = "Attack", itemType = 3 }, { name = "Bite", subName = "Rank 2", itemType = 3 },
+  { name = "Claw", subName = "Rank 2", itemType = 3 }, { name = "Growl", subName = "Rank 1", itemType = 3 },
+  { name = "Cobra Reflexes", itemType = 3, isPassive = true },
+}
+C_SpellBook.HasPetSpells = function() return #items[1], "PET" end
+text, n = Feat.spellbook()
+check("Forever: pet abilities with ranks, commands and passives skipped", text ==
+  HEAD .. "General: Auto Attack, Shadowmeld (Racial); Marksmanship: Steady Shot; Pet: Bite (Rank 2), Claw (Rank 2), Growl (Rank 1)", text)
+
 -- No spellbook API at all.
 C_SpellBook = nil
 text, n = Feat.spellbook()
