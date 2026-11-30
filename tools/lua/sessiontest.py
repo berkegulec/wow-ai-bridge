@@ -40,6 +40,14 @@ local t = since(n)
 check("/ai ozet: this session", t:find("Bu oturum: ", 1, true) and t:find(", 2 sa 15 dk: seviye 11 -> 12, 1100 XP, teslim edilen görev: 2, para +1a 20g, ölüm: 1", 1, true), t)
 check("/ai ozet: no last session yet", t:find("Geçen oturumun kaydı yok.", 1, true))
 
+-- leveling pace: 1100 XP in 2 h 15 min -> 489 XP/hour; 1000 XP left -> about 2 h 3 min
+rested = 300
+GetXPExhaustion = function() return rested end
+ask("Seviye ne zaman?")
+check("pace in the context", ctx():find("Seviye hızı: bu oturumda saatte yaklaşık 489 XP; sıradaki seviyeye 1000 XP, bu hızla yaklaşık 2 sa 3 dk (dinlenme bonusu bitene kadar daha hızlı)", 1, true), ctx():match("Seviye hızı[^\n]*"))
+local pn = #printed
+SlashCmdList.CLAUDECHAT("durum")
+check("pace in /ai durum", table.concat(printed, "\n", pn + 1):find("Seviye hızı: bu oturumda saatte yaklaşık 489 XP", 1, true))
 -- a /reload soon after: same session
 clock = clock + 60
 fire(frameFor("ADDON_LOADED"), "OnEvent", "PLAYER_LOGIN") -- the addon's own login handler again
@@ -61,6 +69,8 @@ check("click asks with the numbers as extra", ctx():find("GEÇEN OTURUM: ", 1, t
 clock = clock + 3600
 fire(frameFor("ADDON_LOADED"), "OnEvent", "PLAYER_LOGIN")
 runTimers()
+ask("x")
+check("new session under 10 minutes: no pace line", not ctx():find("Seviye hızı", 1, true))
 check("empty session: not kept as last, nothing offered", DB.lastSess[key] == s and not (offerShown() or ""):find("Geçen oturum", 1, true))
 return finish()
 '''
@@ -68,6 +78,9 @@ return finish()
 tests_en = r'''
 local f = frameFor("PLAYER_XP_UPDATE")
 xp = 500 fire(f, "OnEvent", "PLAYER_XP_UPDATE")
+local pn = #printed
+SlashCmdList.CLAUDECHAT("status")
+check("EN: pace not measured yet", table.concat(printed, "\n", pn + 1):find("leveling pace: not measured yet", 1, true))
 local n = #lines()
 SlashCmdList.CLAUDECHAT("summary")
 check("EN: /ai summary", since(n):find("This session: ", 1, true) and since(n):find("400 XP, quests turned in: 0, money 0, deaths: 0", 1, true), since(n))

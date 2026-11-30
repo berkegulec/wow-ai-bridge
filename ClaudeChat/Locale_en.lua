@@ -867,4 +867,7 @@ ns.EN = {
   ["nadir"] = "rare",
   ["Hedef: %s %s, seviye %s: kesebilir miyim?"] = "Target: %s %s, level %s: can I kill it?",
   ["Hedefimdeki %s (%s, seviye %s): tek başıma kesebilir miyim, yoksa uzak mı durayım? Sınıfıma, seviyeme ve varsa petime göre kısa söyle; kesilecekse nasıl."] = "My target %s (%s, level %s): can I kill it alone, or should I keep away? Answer briefly for my class, level and pet if I have one; if it can be done, how.",
+  ["Seviye hızı: bu oturumda saatte yaklaşık %d XP; sıradaki seviyeye %d XP, bu hızla yaklaşık %d sa %d dk"] = "Leveling pace: about %d XP per hour this session; %d XP to the next level, about %d h %d min at this pace",
+  [" (dinlenme bonusu bitene kadar daha hızlı)"] = " (faster while rested XP lasts)",
+  ["seviye hızı: henüz ölçülmedi (bu oturumda 10 dakika ve biraz XP gerekir)"] = "leveling pace: not measured yet (needs 10 minutes and some XP this session)",
 }

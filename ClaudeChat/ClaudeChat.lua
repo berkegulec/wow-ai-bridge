@@ -2321,7 +2321,9 @@ function buildContext(raw)
     fns[#fns + 1] = function() -- "Ulaşım:" ocak, dinlenme, bilinen uçuş noktaları
       return Feat.travelText and Feat.travelText()
     end
-    for _, fn in ipairs({ xpText, moneyText, function()
+    for _, fn in ipairs({ xpText, function()
+      return Feat.Sess and Feat.Sess.paceText and Feat.Sess.paceText() -- "Seviye hızı:" XP/hour, time to level
+    end, moneyText, function()
       return Remind and Remind.moneyText and Remind.moneyText() -- "Para defteri:" and money goals
     end, bagText, talentText, Feat.spellbook, Feat.petText, skillText, function()
       return charLine
@@ -5760,6 +5762,27 @@ function Feat.Sess.onEvent(event)
     Feat.Sess.xpAt, Feat.Sess.xpMax = xp, max
     s.lv = UnitLevel("player") or s.lv
   end
+end
+
+-- Leveling pace (context and /ai durum): XP per hour this session and the time to the next level
+-- at that pace. Needs 10 minutes and some XP in this session; nil at the level cap.
+Feat.Sess.PACE_AFTER = 10 * 60
+function Feat.Sess.paceText()
+  local s = Feat.Sess.now()
+  local max = UnitXPMax and UnitXPMax("player")
+  if not s or type(max) ~= "number" or max <= 0 then
+    return nil
+  end
+  local elapsed = (time() - (s.at or time()))
+  if elapsed < Feat.Sess.PACE_AFTER or (s.xp or 0) <= 0 then
+    return nil
+  end
+  local perHour = math.floor(s.xp * 3600 / elapsed + 0.5)
+  local left = max - (UnitXP("player") or 0)
+  local mins = math.max(1, math.floor(left / perHour * 60 + 0.5))
+  local rested = GetXPExhaustion and GetXPExhaustion()
+  return string.format(L"Seviye hızı: bu oturumda saatte yaklaşık %d XP; sıradaki seviyeye %d XP, bu hızla yaklaşık %d sa %d dk",
+    perHour, left, math.floor(mins / 60), mins % 60) .. ((type(rested) == "number" and rested > 0) and L" (dinlenme bonusu bitene kadar daha hızlı)" or "")
 end
 
 -- Login: the last session's comment as a quiet suggestion, once per session record.
@@ -10520,6 +10543,7 @@ local function printStatus()
     count = count + 1
   end
   p(L"cevap bekleyen soru: " .. count)
+  p(safe(Feat.Sess.paceText) or L"seviye hızı: henüz ölçülmedi (bu oturumda 10 dakika ve biraz XP gerekir)")
 end
 
 -- /ai sağlayıcıdan bağımsız ana komut; /claude eski alışkanlık için, /sor doğrudan soru için.

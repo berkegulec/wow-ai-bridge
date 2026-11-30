@@ -6,6 +6,8 @@ Changes to the in-game addon (**AI Chat**) and the Windows app (**WoW AI Bridge*
 
 ### Added
 
+- **Leveling pace.** After 10 minutes and some XP in a session, a "Leveling pace" line goes with *Detailed character info*: about how much XP per hour you made this session, how much is left to the next level and how long that takes at this pace (with a note while rested XP lasts). So "when will I hit 20?" gets a real estimate. `/ai status` shows the same line.
+
 - **Dangerous target warning.** Targeting a hostile elite, rare elite or world boss at about your level or above ("??" included), or a rare two or more levels above you, gives a quiet suggestion: "Target: elite Mor'Ladim, level 13: can I kill it?". Click it and Claude says whether you can take it alone with your class, level and pet, and how. Never in combat, once per name every 10 minutes, gone when you change target. The addon only reads the target.
 
 - **Group role note.** Joining a party (not a raid) gives one quiet suggestion: "You joined a group (members: 3): what is my role here?". Click it and Claude tells you, from the group's classes and levels, whether to deal damage, tank, heal, crowd-control or pull, and what to watch out for. Not at login or after a `/reload` while in a group, not again for the same group, gone when you leave.
