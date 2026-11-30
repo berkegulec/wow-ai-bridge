@@ -32,9 +32,12 @@ class Bridge : IDisposable
         // yazdığı hata metinleri de. Boşsa Türkçe (eski addon sürümleri göndermez).
         [JsonPropertyName("lang")] public string Lang { get; set; }
         // Yan istek türü (sohbete yazılmaz): "tr" = gelen mesajı oyuncunun diline (Lang),
-        // "tren" = oyuncunun yazdığını İngilizce sohbete çevir.
+        // "tren" = oyuncunun yazdığını İngilizce sohbete çevir, "cevap" = translate an incoming
+        // message and suggest up to three English replies (@yanit).
         [JsonPropertyName("kind")] public string Kind { get; set; }
         [JsonPropertyName("from")] public string From { get; set; }        // çevrilecek mesajı yazan
+        // "cevap": the chat the message came from (whisper, party, raid, instance, guild, officer, say, yell, channel).
+        [JsonPropertyName("ch")] public string Channel { get; set; }
         [JsonPropertyName("g")] public bool Guide { get; set; }            // rehber modu: @adim satırları istenir
         [JsonPropertyName("cn")] public string ChatName { get; set; }      // oyundaki sohbetin adı (oturum listesi için)
         [JsonPropertyName("death")] public string Death { get; set; }      // son ölümün kaydı ("neden öldüm?")
@@ -66,6 +69,7 @@ class Bridge : IDisposable
         public List<BarSlot> Bar { get; set; }     // eylem çubuğuna dizilecek yetenekler (yoksa null)
         public List<string> Follow { get; set; }   // cevabın altında tek tıkla sorulacak takip soruları (yoksa null)
         public List<TriageTag> Triage { get; set; } // quest log triage tags (@gorev; null if none)
+        public List<Reply> Replies { get; set; }   // "cevap": suggested English replies (@yanit; null if none)
         // Hafızası açık sohbette oturumun durumu (oyundaki Hafıza düğmesi): bağlam, özet sınırı
         // (0 = kapalı), bu cevaptan sonra özet başladı mı, oturumun özet sayısı ve son özetin
         // önceki/sonraki boyu (token). Tok 0 ise hiçbiri oyuna yazılmaz.
@@ -78,6 +82,13 @@ class Bridge : IDisposable
     }
 
     // Quest log triage: the quest's ID, its tag (now, later, group, drop) and a short reason.
+    // A suggested reply for the chat: the English line and, for a Turkish player, its meaning.
+    public class Reply
+    {
+        public string Text { get; set; }
+        public string Meaning { get; set; }
+    }
+
     public class TriageTag
     {
         public int Id { get; set; }
@@ -325,6 +336,7 @@ class Bridge : IDisposable
                 // Yan isteklerde (çeviri, zindan kartı) @sor yok: çevrilen mesajdaki satıra dokunulmaz.
                 var follow = string.IsNullOrEmpty(req.Kind) ? ExtractFollow(clean, out clean) : new List<string>();
                 var triage = string.IsNullOrEmpty(req.Kind) ? ExtractTriage(clean, out clean) : new List<TriageTag>();
+                var replies = req.Kind == "cevap" ? ExtractReplies(clean, out clean) : new List<Reply>();
                 stored = new StoredAnswer
                 {
                     Id = req.Id, Ok = true, Text = Format(clean, cfg.Ascii),
@@ -336,6 +348,7 @@ class Bridge : IDisposable
                     Bar = bar.Count > 0 ? bar : null,
                     Follow = follow.Count > 0 ? follow : null,
                     Triage = triage.Count > 0 ? triage : null,
+                    Replies = replies.Count > 0 ? replies : null,
                 };
                 spoken = string.IsNullOrEmpty(req.Kind) ? Format(clean, false) : null; // çeviri sesli okunmaz
                 string memoryChat = req.Memory && string.IsNullOrEmpty(req.Kind) && !string.IsNullOrWhiteSpace(req.Chat) ? req.Chat.Trim() : null;
@@ -512,6 +525,12 @@ class Bridge : IDisposable
             var quick = cfg.Copy();
             quick.Web = false; // çeviri için arama gerekmez, hızlı olsun
             return await ClaudeClient.Ask(quick, Prompts.TranslateSystemFor(lang), Prompts.Translate(req), progress: progress, cancel: cancel, lang: lang);
+        }
+        if (req.Kind == "cevap") // translate + suggest replies: quick, no web, no session
+        {
+            var quick = cfg.Copy();
+            quick.Web = false;
+            return await ClaudeClient.Ask(quick, Prompts.ReplySystemFor(lang), Prompts.Reply(req), progress: progress, cancel: cancel, lang: lang);
         }
         if (req.Kind == "zindan") // zindan kartı: oturumsuz, web araması ayara göre
             return await ClaudeClient.Ask(cfg, Prompts.System(lang), Prompts.Dungeon(req), progress: progress, cancel: cancel, lang: lang);
@@ -845,6 +864,39 @@ class Bridge : IDisposable
         return list;
     }
 
+    // ---- Suggested replies ("cevap") -------------------------------------------------
+
+    // "@yanit Sure, inv me | Tabii, davet et", "- @yanıt: `On my way!`"
+    static readonly Regex ReplyLine = new(@"^[ \t>*•`-]*@yan[ıi]t\b[ \t]*:?[ \t]*(?<r>.*)$", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+    // A WoW chat line is at most 255 bytes; the addon adds "/w Name " in front.
+    public const int MaxReplies = 3, ReplyChars = 180, ReplyMeaning = 100;
+
+    // Reply lines are taken out of the answer (extra ones too); what is left is the translation.
+    // The English text is before the first |, the optional meaning after it. Quotes and format
+    // marks are dropped, the same reply twice counts once.
+    public static List<Reply> ExtractReplies(string text, out string clean)
+    {
+        var list = new List<Reply>();
+        var keep = new List<string>();
+        foreach (var line in (text ?? "").Replace("\r", "").Split('\n'))
+        {
+            var m = ReplyLine.Match(line);
+            if (!m.Success)
+            {
+                keep.Add(line);
+                continue;
+            }
+            var parts = m.Groups["r"].Value.Split('|', 2);
+            string t = LineText(parts[0], 400).Trim('"', '“', '”', ' ');
+            if (t.Length > ReplyChars) t = t[..ReplyChars].TrimEnd();
+            string meaning = parts.Length > 1 ? LineText(parts[1], ReplyMeaning).Trim('"', '“', '”', '(', ')', ' ') : "";
+            if (t != "" && list.Count < MaxReplies && !list.Any(x => string.Equals(x.Text, t, StringComparison.OrdinalIgnoreCase)))
+                list.Add(new Reply { Text = t, Meaning = meaning == "" ? null : meaning });
+        }
+        clean = Tidy(string.Join("\n", keep));
+        return list;
+    }
+
     // Satır içi metin: | ve biçim işaretleri olmadan, tek boşluklu, kısaltılmış.
     static string LineText(string s, int max)
     {
@@ -991,6 +1043,18 @@ class Bridge : IDisposable
                 foreach (var t in a.Triage.Take(MaxTriage))
                     sb.Append("{ id = ").Append(t.Id).Append(", tag = ").Append(Lua(t.Tag))
                       .Append(", note = ").Append(Lua(cfg.Ascii ? ToAscii(t.Note ?? "") : t.Note ?? "")).Append(" }, ");
+                sb.Append('}');
+            }
+            if (a.Replies is { Count: > 0 })
+            {
+                // Suggested replies: the addon puts the English text into the chat box on a click.
+                sb.Append(", rp = { ");
+                foreach (var r in a.Replies.Take(MaxReplies))
+                {
+                    sb.Append("{ t = ").Append(Lua(cfg.Ascii ? ToAscii(r.Text) : r.Text));
+                    if (!string.IsNullOrEmpty(r.Meaning)) sb.Append(", m = ").Append(Lua(cfg.Ascii ? ToAscii(r.Meaning) : r.Meaning));
+                    sb.Append(" }, ");
+                }
                 sb.Append('}');
             }
             if (a.Follow is { Count: > 0 })
@@ -1514,6 +1578,73 @@ You know the game terms and abbreviations (such as LF, LFG, LFM, WTS, WTB, inc, 
             return $"Translate the following in-game chat message into English{(who == null ? "" : $" (from: {who})")}. Write abbreviations so that they are clear in English, and expand them very briefly in parentheses if needed. If the message is already in English, briefly write what it means.\n\nMESSAGE: " + req.Question;
         string from = who == null ? "" : $" (yazan: {who})";
         return $"Şu oyun içi sohbet mesajını Türkçeye çevir{from}. Kısaltmaları Türkçede anlaşılır yaz, gerekirse parantez içinde çok kısa aç. Mesaj zaten Türkçeyse anlamını kısaca yaz.\n\nMESAJ: " + req.Question;
+    }
+
+    // "cevap": translate an incoming chat message and suggest replies the player can send.
+    public const string ReplySystem =
+@"Sen World of Warcraft oyuncularına oyun içi sohbette yardım eden bir çevirmensin.
+Gelen mesajı çevirir ve oyuncunun gönderebileceği kısa İngilizce cevaplar önerirsin. Yalnız istenen biçimde yazarsın: önsöz, açıklama, tırnak yok.
+Oyun terimlerini ve kısaltmalarını (LF, LFG, LFM, WTS, WTB, inc, oom, brb, afk, ty, np, gz, CC, DPS, tank, heal, pull, wipe, ninja gibi) bilirsin.";
+
+    public const string ReplySystemEn =
+@"You are a translator who helps World of Warcraft players in in-game chat.
+You translate an incoming message and suggest short English replies the player can send. You write only the requested format: no preface, explanation or quotes.
+You know the game terms and abbreviations (such as LF, LFG, LFM, WTS, WTB, inc, oom, brb, afk, ty, np, gz, CC, DPS, tank, heal, pull, wipe, ninja).";
+
+    public static string ReplySystemFor(string lang) => Locale.IsEn(lang) ? ReplySystemEn : ReplySystem;
+
+    // Channel names the addon sends in "ch".
+    static string ChannelName(string ch, bool en) => (ch ?? "").ToLowerInvariant() switch
+    {
+        "whisper" => en ? "whisper" : "fısıltı",
+        "party" => en ? "party" : "grup",
+        "raid" => "raid",
+        "instance" => en ? "instance group" : "zindan grubu",
+        "guild" => "guild",
+        "officer" => en ? "guild officers" : "guild subayları",
+        "say" => en ? "say (nearby)" : "yakındakiler (say)",
+        "yell" => en ? "yell" : "bağırma (yell)",
+        "channel" => en ? "public channel (the reply goes as a whisper)" : "genel kanal (cevap fısıltıyla gider)",
+        _ => en ? "chat" : "sohbet",
+    };
+
+    // First line: the translation into the player's language; then at most 3 "@yanit" lines.
+    // The keyword is the same in both languages (Bridge.ExtractReplies).
+    public static string Reply(Bridge.Request req)
+    {
+        bool en = Locale.IsEn(req.Lang);
+        string who = string.IsNullOrWhiteSpace(req.From) ? null : req.From.Trim();
+        string me = string.IsNullOrWhiteSpace(req.Context) ? null : req.Context.Trim();
+        var sb = new StringBuilder();
+        if (en)
+        {
+            sb.AppendLine("A message came to the player in the game's chat. Translate it and suggest replies the player can send.");
+            sb.AppendLine($"From: {who ?? "unknown"}. Chat: {ChannelName(req.Channel, true)}.");
+            if (me != null) sb.AppendLine("The player: " + me);
+            sb.AppendLine("Format (write nothing else):");
+            sb.AppendLine("Line 1: the message in English, one line (abbreviations spelled out briefly in parentheses if needed; if it is already English, what it means).");
+            sb.AppendLine("Then at most 3 lines: @yanit <a short, natural English reply the player could type in chat>");
+            sb.AppendLine("- Make the replies different (for example yes / no / a question back) and fit them to the player (level, class, zone, group).");
+            sb.AppendLine("- At most 120 characters each, the way WoW players write in chat; common abbreviations are fine. No | character.");
+            sb.AppendLine("- Write @yanit exactly like this (a fixed keyword, do not translate it). If no reply makes sense (an advert, a system text), write none.");
+            sb.AppendLine("Example: @yanit Sure, inv me please");
+            sb.AppendLine();
+            sb.Append("MESSAGE: ").Append(req.Question);
+            return sb.ToString();
+        }
+        sb.AppendLine("Oyuncuya oyunun sohbetinde bir mesaj geldi. Mesajı çevir ve oyuncunun gönderebileceği cevaplar öner.");
+        sb.AppendLine($"Yazan: {who ?? "bilinmiyor"}. Kanal: {ChannelName(req.Channel, false)}.");
+        if (me != null) sb.AppendLine("Oyuncu: " + me);
+        sb.AppendLine("Biçim (başka hiçbir şey yazma):");
+        sb.AppendLine("1. satır: mesajın Türkçesi, tek satır (kısaltmalar gerekirse parantez içinde kısaca açık; mesaj zaten Türkçeyse anlamı).");
+        sb.AppendLine("Sonra en fazla 3 satır: @yanit <oyuncunun sohbete yazabileceği kısa, doğal İngilizce cevap> | <Türkçe anlamı>");
+        sb.AppendLine("- Cevaplar birbirinden farklı olsun (ör. evet / hayır / karşı soru) ve oyuncuya uysun (seviye, sınıf, bölge, grup).");
+        sb.AppendLine("- Her İngilizce cevap en fazla 120 harf, WoW oyuncularının sohbette yazdığı gibi; yaygın kısaltmalar olur. Cevabın içinde | olmasın.");
+        sb.AppendLine("- Anahtar kelimeyi (@yanit) aynen böyle yaz, çevirme. Cevap anlamsızsa (reklam, sistem yazısı) hiç yazma.");
+        sb.AppendLine("Örnek: @yanit Sure, inv me please | Tabii, davet et lütfen");
+        sb.AppendLine();
+        sb.Append("MESAJ: ").Append(req.Question);
+        return sb.ToString();
     }
 
     // Sistem istemi kullanıcı tarafından değiştirilebilir; bu kural her soruda gider.

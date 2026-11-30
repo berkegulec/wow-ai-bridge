@@ -778,4 +778,13 @@ ns.EN = {
   ["Vedalaşma"] = "Saying goodbye",
   ["Hazır sorular > İfadeler: hazır İngilizce cümleler oyunun sohbet kutusuna doğru önekle (/p, /w...) yazılır; Enter'a sen basarsın. Mesajların yanındaki [?] kısaltmaları açıklar."] = "Quick questions > Phrases: ready English lines go into the game's chat box with the right prefix (/p, /w...); you press Enter. The [?] next to a message explains its abbreviations.",
   ["/ai sozluk [terim]: kısaltma sözlüğü (lfm, oom, cc...)."] = "/ai glossary [term]: the abbreviation glossary (lfm, oom, cc...).",
+  ["Cevapla"] = "Reply",
+  ["grupta değil"] = "not in a group",
+  ["bölge: %s"] = "zone: %s",
+  ["|cff8a8a8acevap önerileri hazırlanıyor...|r"] = "|cff8a8a8apreparing reply suggestions...|r",
+  ["cevap önerisi olmadı: "] = "no reply suggestions: ",
+  ["Claude bu mesaja cevap önermedi."] = "Claude suggested no reply to this message.",
+  ["|cff8a8a8aTıkla: cevap sohbet kutusuna yazılır, Enter'a sen basarsın.|r"] = "|cff8a8a8aClick one: it goes into the chat box, you press Enter.|r",
+  ["bu cevap artık hatırlanmıyor."] = "this reply is no longer remembered.",
+  ["Çevirinin yanındaki [Cevapla]: Claude en fazla 3 kısa İngilizce cevap önerir; tıklayınca sohbet kutusuna doğru önekle yazılır, Enter'a sen basarsın."] = "[Reply] next to a translation: Claude suggests up to 3 short English replies; click one and it goes into the chat box with the right prefix, you press Enter.",
 }

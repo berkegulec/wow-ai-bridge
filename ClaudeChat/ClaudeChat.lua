@@ -5292,7 +5292,7 @@ function Tr.filter(_, event, msg, author, ...)
     id = 900000000 + Tr.seq
   end
   if not Tr.lines[id] then
-    Tr.lines[id] = { text = msg, author = author, gloss = gloss }
+    Tr.lines[id] = { text = msg, author = author, gloss = gloss, event = event }
     Tr.order[#Tr.order + 1] = id
     if #Tr.order > 300 then
       Tr.lines[table.remove(Tr.order, 1)] = nil
@@ -5338,7 +5338,8 @@ end
 -- Sohbet penceresindeki bağlantılar (iki kancadan da gelebilir: bir kez işle).
 function Tr.click(link)
   local kind, n = tostring(link or ""):match("^addon:claudechat:(%a+):(%d+)")
-  if kind ~= "tr" and kind ~= "trw" and kind ~= "tt" and kind ~= "rl" and kind ~= "gl" and kind ~= "trp" then
+  if kind ~= "tr" and kind ~= "trw" and kind ~= "tt" and kind ~= "rl" and kind ~= "gl" and kind ~= "trp"
+    and kind ~= "rp" and kind ~= "ry" then
     return
   end
   local now = GetTime()
@@ -5361,6 +5362,10 @@ function Tr.click(link)
     if Feat.Phrase then
       Feat.Phrase.save((Tr.sources or {})[n], Tr.results[n]) -- [İfadelerime ekle]
     end
+  elseif kind == "rp" then
+    Tr.reply(n) -- [Cevapla] under a translation
+  elseif kind == "ry" then
+    Tr.putReply(n) -- one suggested reply into the chat box
   else
     local text = Tr.results[n]
     local open = ChatFrame_OpenChat or (ChatFrameUtil and ChatFrameUtil.OpenChat)
@@ -5385,7 +5390,127 @@ Side.handlers.tr = function(data, a, text)
     return
   end
   local who = tostring(data.author or ""):match("^[^%-]+") or "?"
-  Tr.print("|cff8a8a8a" .. who .. ":|r " .. Tr.oneLine(text))
+  local reply = Tr.lines[data.id] and ("  " .. Tr.link("rp", data.id, L"Cevapla")) or ""
+  Tr.print("|cff8a8a8a" .. who .. ":|r " .. Tr.oneLine(text) .. reply)
+end
+
+-- [Cevapla]: Claude translates the line again and suggests up to three English replies. Where a
+-- reply goes follows the line's chat: a whisper back (also for public channels, so an answer to
+-- a trade post is not posted to everyone), /p, /raid, /i, /g, /o, /s, /y.
+Tr.CHANNEL = {
+  CHAT_MSG_WHISPER = "whisper", CHAT_MSG_BN_WHISPER = "whisper",
+  CHAT_MSG_PARTY = "party", CHAT_MSG_PARTY_LEADER = "party",
+  CHAT_MSG_RAID = "raid", CHAT_MSG_RAID_LEADER = "raid", CHAT_MSG_RAID_WARNING = "raid",
+  CHAT_MSG_INSTANCE_CHAT = "instance", CHAT_MSG_INSTANCE_CHAT_LEADER = "instance",
+  CHAT_MSG_GUILD = "guild", CHAT_MSG_OFFICER = "officer",
+  CHAT_MSG_SAY = "say", CHAT_MSG_YELL = "yell", CHAT_MSG_CHANNEL = "channel",
+}
+Tr.PREFIX = { party = "/p ", raid = "/raid ", instance = "/i ", guild = "/g ", officer = "/o ", say = "/s ", yell = "/y " }
+
+-- Who the player is, in one short line (no names of other players, no chat).
+function Tr.shortContext()
+  local zone = (GetRealZoneText and GetRealZoneText()) or ""
+  local group = safe(groupText) or L"grupta değil"
+  return (safe(characterText) or "") .. "; " .. string.format(L"bölge: %s", zone) .. "; " .. group
+end
+
+function Tr.reply(id)
+  local line = Tr.lines[id]
+  if not line then
+    Tr.print(L"bu mesaj artık hatırlanmıyor.")
+    return
+  end
+  if line.replyBusy then
+    return
+  end
+  line.replyBusy = true
+  -- Same guard as Tr.translate: a Battle.net friend's |K...|k name never goes to the app.
+  local bn = line.author:find("|K", 1, true)
+  Tr.print(L"|cff8a8a8acevap önerileri hazırlanıyor...|r")
+  Side.ask("cevap", clean(line.text), {
+    from = bn and "" or clean(line.author),
+    ch = Tr.CHANNEL[line.event or ""] or "whisper",
+    ctx = Tr.shortContext(),
+  }, { id = id, author = line.author, event = line.event })
+end
+
+-- The suggested replies of a "cevap" answer: {t, m} tables (plain strings are accepted too).
+function Tr.replyList(rp)
+  local out = {}
+  for _, r in ipairs(type(rp) == "table" and rp or {}) do
+    local t = type(r) == "table" and r.t or r
+    if type(t) == "string" then
+      t = strtrim((t:gsub("|", "")))
+      if t ~= "" and #out < 3 then
+        local m = type(r) == "table" and type(r.m) == "string" and strtrim((r.m:gsub("|", ""))) or nil
+        out[#out + 1] = { t = t, m = m ~= "" and m or nil }
+      end
+    end
+  end
+  return out
+end
+
+Side.handlers.cevap = function(data, a, text)
+  local line = Tr.lines[data.id]
+  if line then
+    line.replyBusy = nil
+  end
+  local replies = a.ok ~= false and Tr.replyList(a.rp) or {}
+  local first = Tr.oneLine((tostring(text or "")):match("^[^\n]*") or "")
+  -- Other addons get the result by line ID; "ClaudeChat.Translation" stays as it was.
+  if EventRegistry and EventRegistry.TriggerEvent then
+    local texts = {}
+    for i, r in ipairs(replies) do
+      texts[i] = r.t
+    end
+    pcall(EventRegistry.TriggerEvent, EventRegistry, "ClaudeChat.Reply", data.id, a.ok ~= false, first, texts)
+  end
+  if a.ok == false then
+    Tr.print(L"cevap önerisi olmadı: " .. Tr.oneLine(text))
+    return
+  end
+  local who = tostring(data.author or ""):match("^[^%-]+") or "?"
+  if first ~= "" then
+    Tr.print("|cff8a8a8a" .. who .. ":|r " .. first)
+  end
+  if #replies == 0 then
+    Tr.print(L"Claude bu mesaja cevap önermedi.")
+    return
+  end
+  Tr.replies = Tr.replies or {}
+  for _, r in ipairs(replies) do
+    Tr.counter = Tr.counter + 1
+    Tr.replies[Tr.counter] = { t = r.t, author = data.author, event = data.event }
+    local meaning = r.m and Feat.lang() == "tr" and ("  |cff8a8a8a(" .. r.m .. ")|r") or ""
+    Tr.print("» " .. Tr.link("ry", Tr.counter, r.t) .. meaning)
+  end
+  Tr.print(L"|cff8a8a8aTıkla: cevap sohbet kutusuna yazılır, Enter'a sen basarsın.|r")
+end
+
+-- A clicked reply: into the game's chat box with the line's prefix; the player presses Enter.
+function Tr.putReply(n)
+  local r = Tr.replies and Tr.replies[n]
+  if not r then
+    Tr.print(L"bu cevap artık hatırlanmıyor.")
+    return
+  end
+  local open = ChatFrame_OpenChat or (ChatFrameUtil and ChatFrameUtil.OpenChat)
+  local ch = Tr.CHANNEL[r.event or ""] or "whisper"
+  local author = tostring(r.author or "")
+  if ch == "whisper" or ch == "channel" then
+    if author:find("|K", 1, true) then
+      -- Battle.net friend: the game's own BN whisper box with the name code, then the text;
+      -- if that is not there, /r (reply to the last whisper).
+      local tell = ChatFrame_SendBNetTell or (ChatFrameUtil and ChatFrameUtil.SendBNetTell)
+      local box = tell and pcall(tell, author) and ChatEdit_GetActiveWindow and ChatEdit_GetActiveWindow()
+      if box and pcall(box.Insert, box, r.t) then
+        return true
+      end
+      return open and pcall(open, "/r " .. r.t) or false
+    end
+    return open and pcall(open, "/w " .. author .. " " .. r.t) or false
+  end
+  return open and pcall(open, (Tr.PREFIX[ch] or "") .. r.t) or false
 end
 
 Side.handlers.tren = function(data, a, text)
@@ -7889,6 +8014,7 @@ function Feat.helpSections()
       L"Rehber: \"Rehber: ...\" diye sorarsan adımlar ekranın sağında liste olur (/ai rehber <hedef>).",
       L"Hatırlatıcı: \"20 olunca bana mount almayı hatırlat\" dersen zamanı gelince hatırlatır (/ai hatirlat).",
       L"Çeviri: gelen mesajların yanındaki [Çevir] Türkçeye çevirir; /cevir <Türkçe> İngilizcesini verir.",
+      L"Çevirinin yanındaki [Cevapla]: Claude en fazla 3 kısa İngilizce cevap önerir; tıklayınca sohbet kutusuna doğru önekle yazılır, Enter'a sen basarsın.",
     } },
     { L"Pencere", {
       L"Sağ üstteki - pencereyi ekranda küçük bir şeride çevirir; şeride tıklayınca geri gelir. Esc ya da x kapatır.",

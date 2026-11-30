@@ -604,6 +604,38 @@ static class Program
             Check("Lang en: the triage and quest tag rules have no Turkish letters",
                 triEn.Substring(triEn.IndexOf("QUEST TAGS: ")).IndexOfAny("çğıöşüÇĞİÖŞÜ".ToCharArray()) < 0);
 
+            Console.WriteLine("   Translate + reply (cevap, @yanit)");
+            const string replySample = "Nerede olduğunu soruyor.\n@yanit In Darkshore, omw | Darkshore'dayım, geliyorum\n- @yanıt: `Busy rn, sorry`\n@yanit \"in darkshore, omw\"\n@yanit\n@yanit Why? | (Neden?)\n@yanit Fourth one too many\n@yanitlar not a marker";
+            var replies = Bridge.ExtractReplies(replySample, out string replyRest);
+            foreach (var rp in replies) Console.WriteLine($"  reply: [{rp.Text}] ({rp.Meaning})");
+            Console.WriteLine("  rest: " + replyRest.Replace("\n", " / "));
+            Check("3 replies with their meanings, repeat and empty line dropped, format marks removed",
+                replies.Count == 3 && replies[0].Text == "In Darkshore, omw" && replies[0].Meaning == "Darkshore'dayım, geliyorum"
+                && replies[1].Text == "Busy rn, sorry" && replies[1].Meaning == null && replies[2].Text == "Why?" && replies[2].Meaning == "Neden?");
+            Check("@yanit lines (extra ones too) removed, the translation kept",
+                replyRest == "Nerede olduğunu soruyor.\n@yanitlar not a marker");
+            var longReply = Bridge.ExtractReplies("@yanit " + new string('a', 300) + " | " + new string('b', 300), out _);
+            Check("reply at most 180 characters, meaning at most 100, no |", longReply.Count == 1 && longReply[0].Text.Length <= Bridge.ReplyChars
+                && longReply[0].Meaning.Length <= Bridge.ReplyMeaning && !longReply[0].Text.Contains('|'));
+            var replyInbox = Bridge.InboxSource(new[] { new Bridge.StoredAnswer { Id = "8", Ok = true, Text = "Nerede olduğunu soruyor.", Replies = replies } }, cfg);
+            Check("replies in the mailbox", replyInbox.Contains("rp = { { t = \"In Darkshore, omw\", m = \"Darkshore'dayım, geliyorum\" }, { t = \"Busy rn, sorry\" }, { t = \"Why?\", m = \"Neden?\" }, }"));
+            Check("no rp field without replies", !Bridge.InboxSource(new[] { new Bridge.StoredAnswer { Id = "9", Ok = true, Text = "x" } }, cfg).Contains("rp ="));
+            var replyJson = System.Text.Json.JsonSerializer.Deserialize<Bridge.Request>("{\"kind\":\"cevap\",\"q\":\"where r u\",\"from\":\"Thrall-Forever\",\"ch\":\"whisper\",\"ctx\":\"Karakter: seviye 12 Gece Elfi Avcı, Alliance; bölge: Darkshore; grupta değil\"}");
+            string replyTr = Prompts.Reply(replyJson);
+            var replyEnReq = new Bridge.Request { Kind = "cevap", Question = "where r u", From = "Thrall-Forever", Channel = "channel", Context = "Character: level 12 Night Elf Hunter, Alliance; zone: Darkshore; not in a group", Lang = "en" };
+            string replyEn = Prompts.Reply(replyEnReq);
+            Check("cevap request: ch read, prompt in both languages with the author, chat and player",
+                replyJson.Channel == "whisper" && replyTr.Contains("Yazan: Thrall-Forever. Kanal: fısıltı.") && replyTr.Contains("Oyuncu: Karakter: seviye 12")
+                && replyTr.Contains("@yanit <oyuncunun sohbete yazabileceği kısa, doğal İngilizce cevap> | <Türkçe anlamı>") && replyTr.EndsWith("MESAJ: where r u")
+                && replyEn.Contains("From: Thrall-Forever. Chat: public channel (the reply goes as a whisper).") && replyEn.Contains("@yanit <a short, natural English reply")
+                && replyEn.Contains("Write @yanit exactly like this") && replyEn.EndsWith("MESSAGE: where r u"));
+            Check("Lang en: the reply prompt and system have no Turkish letters",
+                (Prompts.ReplySystemFor("en") + replyEn).IndexOfAny("çğıöşüÇĞİÖŞÜ".ToCharArray()) < 0 && Prompts.ReplySystemFor("tr") == Prompts.ReplySystem);
+            Check("the reply prompt's template lines do not parse, its example does",
+                Bridge.ExtractReplies(replyTr, out _).Count == 0 && Bridge.ExtractReplies(replyEn, out _).Count == 0
+                && Bridge.ExtractReplies(replyTr.Split('\n').First(l => l.StartsWith("Örnek: ")).Substring(7), out _).Count == 1
+                && Bridge.ExtractReplies(replyEn.Split('\n').First(l => l.StartsWith("Example: ")).Substring(9), out _)[0].Text == "Sure, inv me please");
+
             Console.WriteLine("   Cevap dili (lang)");
             var json = System.Text.Json.JsonSerializer.Deserialize<Bridge.Request>("{\"q\":\"Where is Hogger?\",\"lang\":\"en\"}");
             Check("lang alanı okunuyor", json.Lang == "en");
