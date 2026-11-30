@@ -6,6 +6,8 @@ Oyundaki addon'un (**AI Sohbet**) ve Windows uygulamasının (**WoW AI Bridge**)
 
 ### Yeni
 
+- **Grup rol notu.** Bir gruba (raid değil) katılınca sessiz tek bir öneri çıkar: "Gruba katıldın (3 kişi): bu grupta rolüm ne?". Tıklarsan Claude grubun sınıf ve seviyelerine göre hasar mı, tank mı, iyileştirme mi, CC mi, pull mu yapacağını ve neye dikkat edeceğini söyler. Girişte ya da gruptayken `/reload`'da çıkmaz, aynı grup için yeniden çıkmaz, gruptan ayrılınca kalkar.
+
 - **Zar danışmanı.** Grupta yeşil ya da daha iyi bir eşya için zar başlayınca öneri şeridinde "Zar: <eşya>. Need mi Greed mi?" görünür. Tıklarsan Claude eşyayı giydiğinle kıyaslayıp (eşya soruyla gider), Need açık mı ve alınca bağlanıyor mu bilerek tek cümleyle söyler. Zar bitince öneri kalkar. Addon zar atmaz: Need ya da Greed'e sen basarsın.
 
 - **İpucunda görev hedefi.** Fareyle üstüne geldiğin yaratık görev defterindeki bir görevin öldürme hedefiyse oyunun ipucuna tek satır eklenir: "Görev: Kobold Camp Cleanup (3/10)" (görev başına bir satır, biten hedefler yok). Satır yalnız eklenir (oyunun ipucu veri kancasıyla, o yoksa ipucunun birim kancasıyla), dövüşte de güvenlidir; oyuncular ve gizli değerler atlanır. Ayarlar → *Fare ipucunda görev hedefi*. Claude'a bir şey gitmez.

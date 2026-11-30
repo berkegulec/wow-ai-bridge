@@ -5946,6 +5946,49 @@ function Feat.Roll.start()
   end)
 end
 
+---------------------------------------------------------------------------
+-- Group role note: joining a party (not a raid) gives one quiet suggestion "You joined a group
+-- (3): what is my role here?"; the context already carries the group's classes and levels
+-- (groupText, also as extra when rich context is off). Gone when the group is left. Not at
+-- login or after a /reload in a group.
+---------------------------------------------------------------------------
+
+Feat.Group = { READY_AFTER = 10 }
+
+function Feat.Group.check()
+  local G = Feat.Group
+  local inGroup = IsInGroup and IsInGroup() or false
+  local raid = IsInRaid and IsInRaid() or false
+  local was = G.was
+  G.was = inGroup
+  if not inGroup then
+    dropOffers("grouprole")
+    return
+  end
+  if was or not G.ready or raid then
+    return
+  end
+  local n = tonumber(GetNumGroupMembers and GetNumGroupMembers()) or 0
+  local extra = DB.richContext == false and safe(groupText) or nil
+  offer("grouprole", string.format(L"Gruba katıldın (%d kişi): bu grupta rolüm ne?", n),
+    L"Gruba katıldım. Grubun sınıf ve seviyelerine göre benim rolüm ne olmalı (hasar, tank, iyileştirme, CC, pull), neye dikkat edeyim? Kısa söyle.",
+    extra, nil, true)
+end
+
+function Feat.Group.start()
+  local G = Feat.Group
+  G.was = IsInGroup and IsInGroup() or false
+  local f = CreateFrame("Frame")
+  pcall(f.RegisterEvent, f, "GROUP_ROSTER_UPDATE")
+  f:SetScript("OnEvent", function()
+    safe(G.check)
+  end)
+  C_Timer.After(G.READY_AFTER, function()
+    G.was = IsInGroup and IsInGroup() or false
+    G.ready = true
+  end)
+end
+
 function Feat.Sess.start()
   local S = Feat.Sess
   S.begin()
@@ -8168,6 +8211,9 @@ function Feat.start()
   end
   if Feat.Roll then
     safe(Feat.Roll.start) -- loot roll advisor (suggestion only, never rolls)
+  end
+  if Feat.Group then
+    safe(Feat.Group.start) -- group role note when joining a party
   end
 end
 

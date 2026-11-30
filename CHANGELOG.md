@@ -6,6 +6,8 @@ Changes to the in-game addon (**AI Chat**) and the Windows app (**WoW AI Bridge*
 
 ### Added
 
+- **Group role note.** Joining a party (not a raid) gives one quiet suggestion: "You joined a group (members: 3): what is my role here?". Click it and Claude tells you, from the group's classes and levels, whether to deal damage, tank, heal, crowd-control or pull, and what to watch out for. Not at login or after a `/reload` while in a group, not again for the same group, gone when you leave.
+
 - **Loot roll advisor.** When a group loot roll starts for a green or better item, the suggestion bar shows "Roll: <item>. Need or Greed?". Click it and Claude answers in one sentence, comparing the item with what you wear (the item goes with the question) and knowing whether Need is open and whether it binds on pickup. The suggestion goes away when the roll ends. The addon never rolls: you click Need or Greed yourself.
 
 - **Quest targets in tooltips.** When the creature under your mouse is a kill target of a quest in your log, the game's tooltip gets one line: "Quest: Kobold Camp Cleanup (3/10)" (one per quest, finished objectives left out). The line is only added (through the game's tooltip data post-call, or the tooltip's unit hook on clients without it), so it is safe in combat; players and hidden values are skipped. Settings → *Quest target in tooltips*. Nothing goes to Claude.

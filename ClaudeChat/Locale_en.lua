@@ -859,4 +859,6 @@ ns.EN = {
   ["; alınca bağlanır (BoP)"] = "; binds when picked up (BoP)",
   ["Zar penceresindeki bu eşya için Need mi Greed mi atayım? Sınıfıma ve şu an giydiğime göre tek cümleyle söyle, gruptakileri de düşün."] = "Should I roll Need or Greed on this item in the roll window? Say it in one sentence for my class and what I wear, and think of the group too.",
   ["Zar: %s. Need mi Greed mi?"] = "Roll: %s. Need or Greed?",
+  ["Gruba katıldın (%d kişi): bu grupta rolüm ne?"] = "You joined a group (members: %d): what is my role here?",
+  ["Gruba katıldım. Grubun sınıf ve seviyelerine göre benim rolüm ne olmalı (hasar, tank, iyileştirme, CC, pull), neye dikkat edeyim? Kısa söyle."] = "I joined a group. From the group's classes and levels, what should my role be (damage, tank, healing, CC, pulling) and what should I watch out for? Keep it short.",
 }

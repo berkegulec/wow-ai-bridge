@@ -34,6 +34,7 @@ They need Python 3 and a Lua 5.1 DLL. By default they use the one that ships wit
 | `plantest.py ClaudeChat.lua` | `/ai plan <time>` (`Feat.planMinutes`, `Feat.planFor`) on `addonharness.py`: hours, decimals with a dot or comma, minutes, the 15 minutes - 8 hours range, a usage line otherwise, guide mode (`g = true`), `/ai planla ...` stays a question; English. |
 | `mobhinttest.py ClaudeChat.lua` | Quest targets in tooltips (`Feat.MobHint`) on `addonharness.py`: kill objectives (slain / killed / öldürüldü) become "Görev: <title> (a/b)" lines, case ignored, one per quest; finished objectives, other creatures, players, other tooltips, secret values and the setting give nothing; `QUEST_LOG_UPDATE` rebuilds; both hook paths (`TooltipDataProcessor.AddTooltipPostCall` and the `GameTooltip` `OnTooltipSetUnit` fallback); English. |
 | `rolltest.py ClaudeChat.lua` | Loot roll advisor (`Feat.Roll`) on `addonharness.py`: `START_LOOT_ROLL` for green+ gives one suggestion per roll, white items none; the click asks with the item link (worn item in the context) and the Need / Greed / BoP extra; `CANCEL_LOOT_ROLL` and the roll time drop it (roll 1 does not drop roll 12); offers off and a missing API give nothing; no `RollOnLoot` / `ConfirmLootRoll` anywhere; English. |
+| `grouptest.py ClaudeChat.lua` | Group role note (`Feat.Group`) on `addonharness.py`: joining a party gives one quiet suggestion (not at login, not again for the same group, not for a raid), the click asks the role question, leaving drops it, offers off; English. |
 | `memtest.py ClaudeChat.lua` | Memory context in game: the `tok`/`lim`/`cmp`/`sums` fields of an answer turn into the Memory button's percentage, its hint, and one chat line when a summary starts and one when it is done (Turkish and English sizes); a finished summary drops the chat's sent-gear mark (`session.gear`). |
 | `blockedtest.py ClaudeChat.lua` | Blocked actions ("Interface action failed"): the addon and function the game blames go into `DB.blocked` (last 10) and one chat line per addon and function. |
 | `loctest.py ClaudeChat.lua Locale_en.lua` | English interface: every translation key (`L"..."` and the file-level tables, slot and quality names) has an English text in `Locale_en.lua`, no unused keys, `%s`/`%d` and color codes match (a literal `%%` may move), no Turkish letters left in English. `--eksik` prints the missing keys as Lua lines to paste. |
@@ -72,4 +73,5 @@ python tools\lua\sessiontest.py ClaudeChat\ClaudeChat.lua
 python tools\lua\plantest.py ClaudeChat\ClaudeChat.lua
 python tools\lua\mobhinttest.py ClaudeChat\ClaudeChat.lua
 python tools\lua\rolltest.py ClaudeChat\ClaudeChat.lua
+python tools\lua\grouptest.py ClaudeChat\ClaudeChat.lua
 ```
