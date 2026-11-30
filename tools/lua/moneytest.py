@@ -45,10 +45,11 @@ fire(loader, "OnEvent", "ADDON_LOADED", "ClaudeChat")
 fire(loader, "OnEvent", "PLAYER_LOGIN")
 runTimers()
 local DB = ClaudeChatDB
-local moneyFrame
-for _, f in ipairs(frames) do if f._events and f._events.PLAYER_MONEY then moneyFrame = f end end
-check("PLAYER_MONEY registered", moneyFrame ~= nil)
-local function setMoney(c) money = c fire(moneyFrame, "OnEvent", "PLAYER_MONEY") end
+local moneyFrames = {}
+for _, f in ipairs(frames) do if f._events and f._events.PLAYER_MONEY then moneyFrames[#moneyFrames + 1] = f end end
+check("PLAYER_MONEY registered", #moneyFrames > 0)
+-- every frame that listens (the money goals' one and the session summary's)
+local function setMoney(c) money = c for _, f in ipairs(moneyFrames) do fire(f, "OnEvent", "PLAYER_MONEY") end end
 local function pendingQuestion()
   for id, p in pairs(DB.pending) do if not p.kind then return id, p end end
 end

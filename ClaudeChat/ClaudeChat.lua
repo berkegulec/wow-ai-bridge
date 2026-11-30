@@ -5676,6 +5676,138 @@ function Feat.Travel.start()
 end
 
 ---------------------------------------------------------------------------
+-- Session summary: per character, what this play session brought (levels, XP, quests turned
+-- in, net money, deaths). A /reload or a relog within RELOG minutes goes on with the same
+-- session. At login the previous session becomes "last" and, if anything happened in it, a
+-- quiet suggestion offers Claude's comment on it (the numbers go as the question's extra).
+-- /ai ozet shows both. Nothing is sent at logout (the game cannot send then).
+---------------------------------------------------------------------------
+
+Feat.Sess = { RELOG = 5 * 60 }
+
+function Feat.Sess.now()
+  return DB.sess and DB.sess[charKey()]
+end
+
+-- Starts (or, after a /reload, continues) this character's session record.
+function Feat.Sess.begin()
+  DB.sess = DB.sess or {}
+  DB.lastSess = DB.lastSess or {}
+  local key, now = charKey(), time()
+  local old = DB.sess[key]
+  if old and now - (old.last or 0) <= Feat.Sess.RELOG then
+    old.last = now
+    return old, false
+  end
+  if old and Feat.Sess.busy(old) then
+    DB.lastSess[key] = old
+  end
+  local money = GetMoney and GetMoney() or 0
+  local s = { at = now, last = now, lv0 = UnitLevel("player") or 0, money0 = money, xp = 0, quests = 0, deaths = 0 }
+  s.lv, s.money = s.lv0, money
+  DB.sess[key] = s
+  Feat.Sess.xpAt, Feat.Sess.xpMax = UnitXP and UnitXP("player"), UnitXPMax and UnitXPMax("player")
+  return s, true
+end
+
+function Feat.Sess.busy(s)
+  return (s.lv or 0) ~= (s.lv0 or 0) or (s.xp or 0) > 0 or (s.quests or 0) > 0 or (s.deaths or 0) > 0
+    or (s.money or 0) ~= (s.money0 or 0)
+end
+
+-- "01.12 20:10, 2 sa 15 dk: seviye 11 -> 12, 4300 XP, 3 görev, para +1a 20g, 1 ölüm"
+function Feat.Sess.text(s)
+  local mins = math.max(0, math.floor(((s.last or s.at) - s.at) / 60))
+  local parts = {}
+  if (s.lv or 0) ~= (s.lv0 or 0) then
+    parts[#parts + 1] = string.format(L"seviye %d -> %d", s.lv0 or 0, s.lv or 0)
+  end
+  if (s.xp or 0) > 0 then
+    parts[#parts + 1] = string.format(L"%d XP", s.xp)
+  end
+  parts[#parts + 1] = string.format(L"teslim edilen görev: %d", s.quests or 0)
+  parts[#parts + 1] = L"para " .. Remind.signed((s.money or 0) - (s.money0 or 0))
+  parts[#parts + 1] = string.format(L"ölüm: %d", s.deaths or 0)
+  return string.format(L"%s, %d sa %d dk: ", date("%d.%m %H:%M", s.at), math.floor(mins / 60), mins % 60) .. table.concat(parts, ", ")
+end
+
+function Feat.Sess.onEvent(event)
+  local s = Feat.Sess.now()
+  if not s then
+    return
+  end
+  s.last = time()
+  if event == "PLAYER_LEVEL_UP" then
+    s.lv = (UnitLevel("player") or s.lv) -- may still be the old level: PLAYER_XP_UPDATE follows
+  elseif event == "QUEST_TURNED_IN" then
+    s.quests = (s.quests or 0) + 1
+  elseif event == "PLAYER_DEAD" then
+    s.deaths = (s.deaths or 0) + 1
+  elseif event == "PLAYER_MONEY" then
+    s.money = GetMoney and GetMoney() or s.money
+  elseif event == "PLAYER_XP_UPDATE" then
+    local xp, max = UnitXP and UnitXP("player"), UnitXPMax and UnitXPMax("player")
+    local before, beforeMax = Feat.Sess.xpAt, Feat.Sess.xpMax
+    if type(xp) == "number" and type(before) == "number" then
+      local gained = xp - before
+      if gained < 0 and type(beforeMax) == "number" then
+        gained = (beforeMax - before) + xp -- a level-up in between
+      end
+      if gained > 0 then
+        s.xp = (s.xp or 0) + gained
+      end
+    end
+    Feat.Sess.xpAt, Feat.Sess.xpMax = xp, max
+    s.lv = UnitLevel("player") or s.lv
+  end
+end
+
+-- Login: the last session's comment as a quiet suggestion, once per session record.
+function Feat.Sess.offer()
+  local key = charKey()
+  local last = DB.lastSess and DB.lastSess[key]
+  DB.lastSessShown = DB.lastSessShown or {}
+  if not last or DB.lastSessShown[key] == last.at or not Feat.Sess.busy(last) then
+    return
+  end
+  DB.lastSessShown[key] = last.at
+  local short = {}
+  if (last.lv or 0) > (last.lv0 or 0) then
+    short[#short + 1] = string.format(L"+%d seviye", last.lv - last.lv0)
+  end
+  short[#short + 1] = string.format(L"görev %d", last.quests or 0)
+  short[#short + 1] = Remind.signed((last.money or 0) - (last.money0 or 0))
+  offer("lastsess", L"Geçen oturum: " .. table.concat(short, ", ") .. L". Yorumlasın mı?",
+    L"Geçen oturumumu kısaca yorumla: neyi iyi yaptım, nerede vakit kaybettim, bu oturumda neye odaklanayım?",
+    L"GEÇEN OTURUM: " .. Feat.Sess.text(last), nil, true)
+end
+
+-- /ai ozet: this session and the last one.
+function Feat.Sess.command()
+  frame:Show()
+  showChat()
+  local s = Feat.Sess.now()
+  display("sys", s and (L"Bu oturum: " .. Feat.Sess.text(s)) or L"Bu oturumun kaydı yok.")
+  local last = DB.lastSess and DB.lastSess[charKey()]
+  display("sys", last and (L"Geçen oturum: " .. Feat.Sess.text(last)) or L"Geçen oturumun kaydı yok.")
+end
+
+function Feat.Sess.start()
+  local S = Feat.Sess
+  S.begin()
+  local f = CreateFrame("Frame")
+  for _, e in ipairs({ "PLAYER_LEVEL_UP", "PLAYER_XP_UPDATE", "QUEST_TURNED_IN", "PLAYER_DEAD", "PLAYER_MONEY", "PLAYER_LOGOUT" }) do
+    pcall(f.RegisterEvent, f, e)
+  end
+  f:SetScript("OnEvent", function(_, event)
+    safe(S.onEvent, event)
+  end)
+  C_Timer.After(9, function()
+    safe(S.offer) -- after the recap (8 s), quiet: it goes behind it
+  end)
+end
+
+---------------------------------------------------------------------------
 -- Çeviri: gelen sohbet satırlarının yanına [Çevir]; cevap aynı sohbet penceresine
 -- yazılır. /cevir <Türkçe> İngilizcesini verir, [Sohbete yaz] onu yazma kutusuna koyar.
 ---------------------------------------------------------------------------
@@ -7874,6 +8006,9 @@ function Feat.start()
   if Feat.AH then
     safe(Feat.AH.start) -- auction house: open / closed, prices of the player's own searches
   end
+  if Feat.Sess then
+    safe(Feat.Sess.start) -- session summary: levels, XP, quests, money, deaths
+  end
 end
 
 end -- 0.6 özellikleri
@@ -8606,6 +8741,7 @@ function Feat.helpSections()
       L"/sor <soru>: oyunun sohbetinden sor. /cevir <metin>: İngilizceye çevir.",
       L"/ai sozluk [terim]: kısaltma sözlüğü (lfm, oom, cc...).",
       L"/ai yetenek: Claude'un yazdığı yetenek planı (yapılanlar, sıradaki); /ai yetenek sil siler.",
+      L"/ai ozet: bu ve geçen oyun oturumunun özeti (seviye, XP, görev, para, ölüm).",
     } },
     { L"Bilgisayardaki uygulamada", {
       L"Model, web araması, cevap uzunluğu, sesli okuma ve sistem istemi uygulamanın penceresinde.",
@@ -10189,6 +10325,10 @@ SlashCmdList.CLAUDECHAT = function(msg)
   if (word == "yetenek" or word == "talent" or word == "talents")
     and (sub == "" or sub == "sil" or sub == "delete" or sub == "clear") then
     Feat.TalentPlan.command(sub) -- /ai yetenek [sil]; "/ai yetenek planı ..." is a question
+    return
+  end
+  if lower == "ozet" or lower == "özet" or lower == "summary" or lower == "session" then
+    Feat.Sess.command() -- /ai ozet: this and the last play session
     return
   end
   if word == "sozluk" or word == "sözlük" or word == "glossary" then
