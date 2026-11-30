@@ -6,6 +6,8 @@ Changes to the in-game addon (**AI Chat**) and the Windows app (**WoW AI Bridge*
 
 ### Added
 
+- **Quest targets in tooltips.** When the creature under your mouse is a kill target of a quest in your log, the game's tooltip gets one line: "Quest: Kobold Camp Cleanup (3/10)" (one per quest, finished objectives left out). The line is only added (through the game's tooltip data post-call, or the tooltip's unit hook on clients without it), so it is safe in combat; players and hidden values are skipped. Settings → *Quest target in tooltips*. Nothing goes to Claude.
+
 - **A plan for the time you have.** `/ai plan 2` (or `1.5`, `90m`; 15 minutes to 8 hours) asks Claude for a guide plan that fits that time: from your quest log, level, location and guide steps, in the most efficient order with travel and vendor stops, and where and at what level you will be at the end. The steps go into the guide list like any guide.
 
 - **Session summary.** The addon keeps a small record of each play session per character: levels and XP gained (also across a level-up), quests turned in, net money and deaths. A `/reload` or a relog within 5 minutes goes on with the same session. At the next login a quiet suggestion offers "Last session: levels +1, quests 4, +1g 20s. Want a comment?" (once, only if something happened); click it and Claude comments on it with the numbers. `/ai summary` (`/ai ozet`) shows this session and the last one. Nothing is sent at logout.

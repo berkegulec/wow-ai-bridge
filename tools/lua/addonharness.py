@@ -8,7 +8,7 @@ WoW UI of uitest.py in the Lua 5.1 DLL, logs in, and gives the tests a few helpe
 after PLAYER_LOGIN with: check(label, ok, got), DB, frames, fire, runTimers, chatLines (the
 game's chat frame), lines() / since(n) (the addon's chat window), ask(q) (a fresh question,
 returns its id), body() (the last request table sent), ctx(), button(text), menuRows(),
-row(pattern), frameFor(event), clock (time()), money (GetMoney()). End the tests with
+row(pattern), frameFor(event), fireAll(event, ...), offerShown(), clock (time()), money (GetMoney()). End the tests with
 `return finish()`.
 """
 import ctypes
@@ -79,6 +79,12 @@ function row(pattern)
 end
 function frameFor(event)
   for _, f in ipairs(frames) do if f._events and f._events[event] and f._scripts.OnEvent then return f end end
+end
+-- Fires an event on every frame that registered it (several modules listen to the same events).
+function fireAll(event, ...)
+  for _, f in ipairs(frames) do
+    if f._events and f._events[event] and f._scripts.OnEvent then f._scripts.OnEvent(f, event, ...) end
+  end
 end
 -- The text on the suggestion bar (nil when it is hidden).
 function offerShown()

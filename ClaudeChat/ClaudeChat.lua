@@ -5822,6 +5822,79 @@ function Feat.planFor(arg)
   ask(string.format(L"Rehber: bugün %s vaktim var. Görev defterime, seviyeme, konumuma ve rehberdeki adımlara göre bu süreye sığan bir plan çıkar: en verimli sırayla, yol ve satıcı molaları dahil; sürenin sonunda nerede ve hangi seviyede olacağımı söyle.", span))
 end
 
+---------------------------------------------------------------------------
+-- Mob hint: the mouseover tooltip of a creature that a quest in the log asks for gets one line
+-- "Quest: <title> (3/10)". Kill objectives are read from the quest log ("Kobold Vermin slain:
+-- 3/10"; also "... killed" and the Turkish "öldürüldü"), rebuilt on QUEST_LOG_UPDATE. The hook
+-- only adds a line (TooltipDataProcessor.AddTooltipPostCall, else GameTooltip:HookScript), so it
+-- is safe in combat too; players, unknown names and secret values are skipped.
+---------------------------------------------------------------------------
+
+Feat.MobHint = { index = {}, SUFFIXES = { " slain", " killed", " öldürüldü", " öldürülen" } }
+
+function Feat.MobHint.rebuild()
+  local index = {}
+  for _, q in ipairs(safe(questLog) or {}) do
+    for _, o in ipairs(q.objectives or {}) do
+      local name, a, b = tostring(o):gsub("%s*%(tamam%)$", ""):match("^(.-):%s*(%d+)%s*/%s*(%d+)%s*$")
+      a, b = tonumber(a), tonumber(b)
+      if name and a and b and a < b then
+        name = strtrim(name):lower()
+        for _, suffix in ipairs(Feat.MobHint.SUFFIXES) do
+          if name:sub(-#suffix) == suffix then
+            name = name:sub(1, -#suffix - 1)
+          end
+        end
+        index[name] = index[name] or {}
+        table.insert(index[name], { title = q.title, a = a, b = b })
+      end
+    end
+  end
+  Feat.MobHint.index = index
+end
+
+function Feat.MobHint.onTooltip(tt)
+  if DB.mobHints == false or tt ~= GameTooltip or type(tt.GetUnit) ~= "function" then
+    return
+  end
+  local _, unit = tt:GetUnit()
+  if not unit or (issecretvalue and issecretvalue(unit)) or UnitIsPlayer(unit) then
+    return
+  end
+  local name = UnitName(unit)
+  if type(name) ~= "string" or (issecretvalue and issecretvalue(name)) then
+    return
+  end
+  for _, h in ipairs(Feat.MobHint.index[name:lower()] or {}) do
+    tt:AddLine(string.format(L"Görev: %s (%d/%d)", h.title or "?", h.a, h.b), 1, 0.82, 0)
+  end
+end
+
+function Feat.MobHint.start()
+  local M = Feat.MobHint
+  local f = CreateFrame("Frame")
+  for _, e in ipairs({ "QUEST_LOG_UPDATE", "UNIT_QUEST_LOG_CHANGED" }) do
+    pcall(f.RegisterEvent, f, e)
+  end
+  f:SetScript("OnEvent", function()
+    Feat.later("mobhint", 1, M.rebuild)
+  end)
+  safe(M.rebuild)
+  local hook = function(tt)
+    safe(M.onTooltip, tt)
+  end
+  local processor = TooltipDataProcessor
+  local types = Enum and Enum.TooltipDataType
+  if type(processor) == "table" and type(processor.AddTooltipPostCall) == "function" and type(types) == "table" and types.Unit then
+    if pcall(processor.AddTooltipPostCall, types.Unit, hook) then
+      return
+    end
+  end
+  if GameTooltip and GameTooltip.HookScript then
+    pcall(GameTooltip.HookScript, GameTooltip, "OnTooltipSetUnit", hook)
+  end
+end
+
 function Feat.Sess.start()
   local S = Feat.Sess
   S.begin()
@@ -8039,6 +8112,9 @@ function Feat.start()
   if Feat.Sess then
     safe(Feat.Sess.start) -- session summary: levels, XP, quests, money, deaths
   end
+  if Feat.MobHint then
+    safe(Feat.MobHint.start) -- "Quest: ... (3/10)" on quest mobs' tooltips
+  end
 end
 
 end -- 0.6 özellikleri
@@ -8207,6 +8283,17 @@ Feat.SETTINGS = {
         set = function(on)
           DB.answerLinks = on
           renderSession()
+        end,
+      },
+      {
+        kind = "check",
+        label = "Fare ipucunda görev hedefi",
+        help = "Fareyle üstüne geldiğin yaratık görev defterindeki bir görevin hedefiyse oyunun ipucuna tek satır eklenir: \"Görev: Kobold Kovun (3/10)\". Claude'a bir şey gitmez.",
+        get = function()
+          return DB.mobHints ~= false
+        end,
+        set = function(on)
+          DB.mobHints = on
         end,
       },
       {

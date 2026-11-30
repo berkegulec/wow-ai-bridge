@@ -6,6 +6,8 @@ Oyundaki addon'un (**AI Sohbet**) ve Windows uygulamasının (**WoW AI Bridge**)
 
 ### Yeni
 
+- **İpucunda görev hedefi.** Fareyle üstüne geldiğin yaratık görev defterindeki bir görevin öldürme hedefiyse oyunun ipucuna tek satır eklenir: "Görev: Kobold Camp Cleanup (3/10)" (görev başına bir satır, biten hedefler yok). Satır yalnız eklenir (oyunun ipucu veri kancasıyla, o yoksa ipucunun birim kancasıyla), dövüşte de güvenlidir; oyuncular ve gizli değerler atlanır. Ayarlar → *Fare ipucunda görev hedefi*. Claude'a bir şey gitmez.
+
 - **Vaktine göre plan.** `/ai plan 2` (ya da `1,5`, `90dk`; 15 dakika ile 8 saat arası) Claude'dan o süreye sığan bir rehber planı ister: görev defterine, seviyene, konumuna ve rehber adımlarına göre, yol ve satıcı molaları dahil en verimli sırayla; sürenin sonunda nerede ve hangi seviyede olacağınla. Adımlar her rehber gibi rehber listesine düşer.
 
 - **Oturum özeti.** Addon her oyun oturumunun küçük bir kaydını karakter başına tutar: kazanılan seviye ve XP (seviye atlanınca da), teslim edilen görevler, net para ve ölümler. `/reload` ya da 5 dakika içinde yeniden giriş aynı oturumu sürdürür. Sonraki girişte sessiz bir öneri "Geçen oturum: +1 seviye, görev 4, +1a 20g. Yorumlasın mı?" çıkar (bir kez, yalnız bir şey olduysa); tıklarsan Claude sayılarla yorumlar. `/ai ozet` bu ve geçen oturumu gösterir. Çıkışta hiçbir şey gönderilmez.

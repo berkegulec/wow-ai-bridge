@@ -852,4 +852,7 @@ ns.EN = {
   ["%d dakika"] = "%d min",
   ["Rehber: bugün %s vaktim var. Görev defterime, seviyeme, konumuma ve rehberdeki adımlara göre bu süreye sığan bir plan çıkar: en verimli sırayla, yol ve satıcı molaları dahil; sürenin sonunda nerede ve hangi seviyede olacağımı söyle."] = "Guide: today I have %s to play. Make a plan that fits this time from my quest log, level, location and the guide steps: in the most efficient order, with travel and vendor stops; tell me where and at what level I will be at the end.",
   ["/ai plan <süre>: o süreye sığan rehber planı (ör. /ai plan 2, /ai plan 90dk)."] = "/ai plan <time>: a guide plan that fits that time (e.g. /ai plan 2, /ai plan 90m).",
+  ["Görev: %s (%d/%d)"] = "Quest: %s (%d/%d)",
+  ["Fare ipucunda görev hedefi"] = "Quest target in tooltips",
+  ["Fareyle üstüne geldiğin yaratık görev defterindeki bir görevin hedefiyse oyunun ipucuna tek satır eklenir: \"Görev: Kobold Kovun (3/10)\". Claude'a bir şey gitmez."] = "When the creature under your mouse is a target of a quest in your log, the game's tooltip gets one line: \"Quest: Kobold Camp Cleanup (3/10)\". Nothing goes to Claude.",
 }
