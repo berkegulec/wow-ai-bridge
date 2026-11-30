@@ -858,7 +858,8 @@ Feat.GEAR_WORDS = { "eşya", "esya", "ekipman", "item", "gear", "upgrade", "stat
   "tüfek", "gun", "dps", "saldırı gücü", "attack power", "agility", "çeviklik", "daha iyi", "better", "kıyas", "compare" }
 function Feat.gearWanted(raw)
   raw = tostring(raw or "")
-  if raw:find("|Hitem:", 1, true) or raw:find("[Çanta]", 1, true) or raw:find("[Banka]", 1, true) or Feat.rewardOpen then
+  if raw:find("|Hitem:", 1, true) or raw:find("[Çanta]", 1, true) or raw:find("[Banka]", 1, true) or Feat.rewardOpen
+    or raw:find("[Müzayede]", 1, true) or raw:find("[Auction]", 1, true) then
     return true
   end
   local q = " " .. clean(raw):lower()
@@ -1416,6 +1417,216 @@ local function fullBagText()
   end
   return string.format(L"ÇANTA (tamamı, %d çeşit eşya; %s; satış fiyatı tanesi için, a = altın, g = gümüş, b = bakır):\n%s",
     kinds, ((bagText() or ""):gsub("^[^:]+: ", "")), table.concat(lines, "\n"))
+end
+
+-- Auction house (WoW Forever has the modern C_AuctionHouse, not QueryAuctionItems). The addon only
+-- reads what the player's own search in the Blizzard auction window shows: it never searches,
+-- buys, bids or posts. (a) "[Müzayede]" in a question adds the open search's results (top
+-- Feat.AH.MAX, with stats and what is worn in that slot); (b) an item link in a question gets
+-- its auction price when the window is open (or the last price seen); (c) every browse result
+-- seen is remembered per realm (lowest price, when), and "[Çanta]" questions get the remembered
+-- prices of bag items, for "vendor or auction?". Every API is called through pcall; missing
+-- ones give nothing. Events: Feat.AH.start (from Feat.start).
+Feat.AH = { MAX = 20, STATS_MAX = 160, KEEP = 300, OLD = 7 * 24 * 3600 }
+
+function Feat.AH.call(name, ...)
+  local api = C_AuctionHouse
+  local fn = type(api) == "table" and api[name]
+  if type(fn) ~= "function" then
+    return nil
+  end
+  local function pass(ok, ...)
+    if ok then
+      return ...
+    end
+    return nil
+  end
+  return pass(pcall(fn, ...))
+end
+
+-- The open search's results: GetBrowseResults, else GetNumBrowseResults + GetBrowseResultInfo.
+function Feat.AH.results()
+  local A = Feat.AH
+  local list = A.call("GetBrowseResults")
+  if type(list) ~= "table" then
+    list = {}
+    local n = tonumber(A.call("GetNumBrowseResults")) or 0
+    for i = 1, math.min(n, 500) do
+      local info = A.call("GetBrowseResultInfo", i)
+      if type(info) == "table" then
+        list[#list + 1] = info
+      end
+    end
+  end
+  local out = {}
+  for _, info in ipairs(list) do
+    local key = type(info) == "table" and info.itemKey
+    local id = type(key) == "table" and tonumber(key.itemID)
+    if id then
+      out[#out + 1] = { id = id, key = key, ilvl = tonumber(key.itemLevel), price = tonumber(info.minPrice), qty = tonumber(info.totalQuantity) }
+    end
+  end
+  return out
+end
+
+-- Name, quality, link and slot of a result (GetItemKeyInfo, else the item cache).
+function Feat.AH.itemInfo(r)
+  local k = Feat.AH.call("GetItemKeyInfo", r.key)
+  local name, link, quality, _, _, _, _, _, equipLoc = GetItemInfoAny(r.id)
+  if type(k) == "table" then
+    name = name or k.itemName
+    quality = quality or k.quality
+  end
+  return name, link, quality, equipLoc
+end
+
+-- (c) Remembers the lowest price of every browse result seen (per realm, at most KEEP items).
+function Feat.AH.remember()
+  local results = Feat.AH.results()
+  if #results == 0 then
+    return 0
+  end
+  DB.ahPrices = DB.ahPrices or {}
+  local realm = (GetRealmName and GetRealmName()) or "?"
+  local book = DB.ahPrices[realm] or {}
+  DB.ahPrices[realm] = book
+  local now, n = time(), 0
+  for _, r in ipairs(results) do
+    if r.price and r.price > 0 then
+      book[r.id] = { p = r.price, q = r.qty, at = now }
+      n = n + 1
+    end
+  end
+  local ids = {}
+  for id in pairs(book) do
+    ids[#ids + 1] = id
+  end
+  if #ids > Feat.AH.KEEP then
+    table.sort(ids, function(a, b)
+      return (book[a].at or 0) < (book[b].at or 0)
+    end)
+    for i = 1, #ids - Feat.AH.KEEP do
+      book[ids[i]] = nil
+    end
+  end
+  return n
+end
+
+function Feat.AH.seen(id)
+  local book = DB.ahPrices and DB.ahPrices[(GetRealmName and GetRealmName()) or "?"]
+  return book and book[tonumber(id) or 0]
+end
+
+-- (a) "[Müzayede]": the open search's results with stats, and the worn item of each slot once.
+function Feat.AH.browseText()
+  local A = Feat.AH
+  if type(C_AuctionHouse) ~= "table" then
+    return L"MÜZAYEDE: bu oyun sürümünde müzayede bilgisi addon'lara açık değil."
+  end
+  if not A.open then
+    return L"MÜZAYEDE: müzayede penceresi açık değil (sonuçlar yalnız pencere açıkken, oyuncunun yaptığı aramadan okunur)."
+  end
+  local results = A.results()
+  if #results == 0 then
+    return L"MÜZAYEDE: açık bir arama sonucu yok (oyuncu müzayede penceresinde henüz arama yapmamış ya da sonuç boş)."
+  end
+  local lines, slots = {}, {}
+  for i = 1, math.min(#results, A.MAX) do
+    local r = results[i]
+    local name, _, quality, equipLoc = A.itemInfo(r)
+    local stats = safe(Feat.itemStats, "link", "item:" .. r.id)
+    local q = QUALITY_NAMES[quality or -1]
+    local line = string.format(L"%d. %s (%s%s): en ucuz %s, %s adet", i, name or ("item " .. r.id),
+      r.ilvl and r.ilvl > 0 and ("ilvl " .. r.ilvl) or "?", q and (", " .. L(q)) or "", coins(r.price) or "?", tostring(r.qty or "?"))
+    if stats and stats ~= "" then
+      line = line .. " | " .. utf8sub(stats, A.STATS_MAX)
+    end
+    lines[#lines + 1] = line
+    for _, slot in ipairs((equipLoc and INV_SLOTS[equipLoc]) or {}) do
+      slots[slot] = true
+    end
+  end
+  local worn = {}
+  for slot = 1, 19 do
+    if slots[slot] then
+      local label = SLOT_NAMES[slot] and L(SLOT_NAMES[slot]) or tostring(slot)
+      local link = GetInventoryItemLink("player", slot)
+      local stats = link and safe(Feat.itemStats, "inv", "player", slot)
+      worn[#worn + 1] = string.format(L"ŞU AN GİYİLİ (%s): %s", label,
+        link and ((link:match("%[(.-)%]") or "?") .. (stats and (" | " .. utf8sub(stats, A.STATS_MAX)) or "")) or L"boş")
+    end
+  end
+  local money = GetMoney and coins(GetMoney()) or nil
+  local head = string.format(L"MÜZAYEDE (oyuncunun açık aramasının sonuçları, ilk %d / %d; fiyat en ucuz tanesinin; paran %s; addon satın alamaz, oyuncu kendisi alır):",
+    #lines, #results, money or "0")
+  return head .. "\n" .. table.concat(lines, "\n") .. (#worn > 0 and ("\n" .. table.concat(worn, "\n")) or "")
+end
+
+-- (b) An item link in a question: its auction price from the open search, else the last seen.
+function Feat.AH.priceNote(itemString)
+  local id = tonumber(tostring(itemString or ""):match("item:(%d+)"))
+  if not id then
+    return nil
+  end
+  if Feat.AH.open then
+    for _, r in ipairs(Feat.AH.results()) do
+      if r.id == id and r.price then
+        return string.format(L" | MÜZAYEDE (açık arama): en ucuz %s, %s adet", coins(r.price) or "?", tostring(r.qty or "?"))
+      end
+    end
+  end
+  local s = Feat.AH.seen(id)
+  if s and s.p then
+    return string.format(L" | MÜZAYEDE: en son %s tarihinde en ucuz %s görüldü", date("%d.%m", s.at or 0), coins(s.p) or "?")
+  end
+  return nil
+end
+
+-- (c) "[Çanta]": the remembered auction prices of the bag items (for "vendor or auction?").
+function Feat.AH.bagMemory()
+  local getSlots = (C_Container and C_Container.GetContainerNumSlots) or GetContainerNumSlots
+  if not getSlots or not DB.ahPrices then
+    return nil
+  end
+  local parts, done = {}, {}
+  for _, bag in ipairs(Feat.bagIDs()) do
+    for slot = 1, (getSlots(bag) or 0) do
+      local link, _, _, itemID = bagSlot(bag, slot)
+      itemID = itemID or (link and tonumber(link:match("item:(%d+)")))
+      local s = itemID and not done[itemID] and Feat.AH.seen(itemID)
+      if s and s.p and time() - (s.at or 0) <= Feat.AH.OLD then
+        done[itemID] = true
+        parts[#parts + 1] = string.format("%s %s (%s)", link and link:match("%[(.-)%]") or ("item " .. itemID), coins(s.p) or "?", date("%d.%m", s.at or 0))
+      end
+    end
+  end
+  if #parts == 0 then
+    return nil
+  end
+  return L"MÜZAYEDE FİYAT HAFIZASI (çantadaki eşyalardan oyuncunun müzayede aramalarında görülen en ucuz fiyat, tanesi; son 7 gün; satıcıya satış fiyatıyla kıyasla, müzayedenin kesintisini unutma): "
+    .. table.concat(parts, ", ")
+end
+
+function Feat.AH.onEvent(event)
+  local A = Feat.AH
+  if event == "AUCTION_HOUSE_SHOW" then
+    A.open = true
+  elseif event == "AUCTION_HOUSE_CLOSED" then
+    A.open = nil
+  else
+    Feat.later("ah", 0.5, A.remember) -- browse results updated / added: remember the prices
+  end
+end
+
+function Feat.AH.start()
+  local f = CreateFrame("Frame")
+  for _, e in ipairs({ "AUCTION_HOUSE_SHOW", "AUCTION_HOUSE_CLOSED", "AUCTION_HOUSE_BROWSE_RESULTS_UPDATED",
+    "AUCTION_HOUSE_BROWSE_RESULTS_ADDED" }) do
+    pcall(f.RegisterEvent, f, e)
+  end
+  f:SetScript("OnEvent", function(_, event)
+    safe(Feat.AH.onEvent, event)
+  end)
 end
 
 -- Pet durumu: tür, seviye, mutluluk, sadakat, eğitim puanı, deneyim, yediği yemek türleri ve
@@ -1976,11 +2187,12 @@ local function attachedText(raw)
   for itemString in raw:gmatch("|H(item:[%-%d:]+)|h") do
     if not done[itemString] then
       done[itemString] = true
-      out[#out + 1] = itemText(itemString)
+      out[#out + 1] = itemText(itemString) .. (safe(Feat.AH.priceNote, itemString) or "") -- (b) auction price
     end
   end
   if raw:find("[Çanta]", 1, true) then
     out[#out + 1] = safe(fullBagText) or L"ÇANTA: okunamadı"
+    out[#out + 1] = safe(Feat.AH.bagMemory) -- (c) remembered auction prices of bag items
     if DB.richContext == false then
       out[#out + 1] = safe(gearText, true) -- "giyebileceğim var mı?" için kıyas (ayrıntılı bilgi kapalıyken)
     end
@@ -1990,6 +2202,9 @@ local function attachedText(raw)
   end
   if raw:find("[Karakterlerim]", 1, true) then
     out[#out + 1] = Feat.altsText and safe(Feat.altsText) or L"KARAKTERLER: okunamadı"
+  end
+  if raw:find("[Müzayede]", 1, true) then
+    out[#out + 1] = safe(Feat.AH.browseText) or L"MÜZAYEDE: okunamadı" -- (a) the open search's results
   end
   return out
 end
@@ -3694,7 +3909,7 @@ local GREY = { 0.6, 0.6, 0.6 }
 -- İngilizce arayüzün işaretleri ("[Quest: ad]", "[Bags]"...) bağlamda Türkçeleriyle aynı.
 function Feat.trTokens(raw)
   return (tostring(raw or ""):gsub("%[Quest: ", "[Görev: "):gsub("%[Bags%]", "[Çanta]")
-    :gsub("%[Bank%]", "[Banka]"):gsub("%[My characters%]", "[Karakterlerim]"))
+    :gsub("%[Bank%]", "[Banka]"):gsub("%[My characters%]", "[Karakterlerim]"):gsub("%[Auction%]", "[Müzayede]"))
 end
 
 local function insertToken(token, note)
@@ -3734,6 +3949,13 @@ local function questMenu()
       text = L"Karakterlerim",
       onClick = function()
         insertToken(L"[Karakterlerim] ", L"Karakterlerin eklendi: her karakterin seviyesi, parası, çantası ve bankası soruyla gider.")
+      end,
+    },
+    {
+      -- Only reads the player's own search in the auction window (Feat.AH); never searches.
+      text = L"Müzayede sonuçları" .. (Feat.AH and Feat.AH.open and "" or L"  |cff999999(müzayede penceresi açık değil)|r"),
+      onClick = function()
+        insertToken(L"[Müzayede] ", L"Müzayede eklendi: müzayede penceresinde yaptığın aramanın ilk 20 sonucu statlarıyla soruyla gider (ör. \"1 altının altında bana en iyi yay hangisi?\").")
       end,
     },
     { text = L"Görevler:", color = GREY },
@@ -7583,6 +7805,9 @@ function Feat.start()
   if Feat.Travel then
     safe(Feat.Travel.start) -- ulaşım: uçuş haritası, yeni uçuş noktası, dinlenme yeri
   end
+  if Feat.AH then
+    safe(Feat.AH.start) -- auction house: open / closed, prices of the player's own searches
+  end
 end
 
 end -- 0.6 özellikleri
@@ -8281,6 +8506,7 @@ function Feat.helpSections()
     { L"Soruya eklemek", {
       L"Ekle: çantanın ya da bankanın tamamı, bütün karakterlerin ya da bir görevin tam metni (takip ettiğin görevler en üstte).",
       L"Çantadaki bir eşyaya Shift+tık: eşya kutuya düşer (\"bu bana iyi mi?\").",
+      L"Ekle > Müzayede sonuçları: müzayede penceresinde yaptığın aramanın ilk 20 sonucu statlarıyla gider; pencere açıkken eşya linkine fiyatı eklenir. Addon arama yapmaz, satın almaz.",
       L"Ekran ekle: o an ekranda açık olanın (yetenek ağacı, eşya, harita) görüntüsü soruyla gider; sağ tık kaldırır.",
       L"Hazır sorular: tek tıkla sorulur; kutudaki soruyu oradan kendi hazır sorun yapabilirsin.",
       L"Hazır sorular > İfadeler: hazır İngilizce cümleler oyunun sohbet kutusuna doğru önekle (/p, /w...) yazılır; Enter'a sen basarsın. Mesajların yanındaki [?] kısaltmaları açıklar.",
