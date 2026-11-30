@@ -6,6 +6,8 @@ Changes to the in-game addon (**AI Chat**) and the Windows app (**WoW AI Bridge*
 
 ### Added
 
+- **Loot roll advisor.** When a group loot roll starts for a green or better item, the suggestion bar shows "Roll: <item>. Need or Greed?". Click it and Claude answers in one sentence, comparing the item with what you wear (the item goes with the question) and knowing whether Need is open and whether it binds on pickup. The suggestion goes away when the roll ends. The addon never rolls: you click Need or Greed yourself.
+
 - **Quest targets in tooltips.** When the creature under your mouse is a kill target of a quest in your log, the game's tooltip gets one line: "Quest: Kobold Camp Cleanup (3/10)" (one per quest, finished objectives left out). The line is only added (through the game's tooltip data post-call, or the tooltip's unit hook on clients without it), so it is safe in combat; players and hidden values are skipped. Settings → *Quest target in tooltips*. Nothing goes to Claude.
 
 - **A plan for the time you have.** `/ai plan 2` (or `1.5`, `90m`; 15 minutes to 8 hours) asks Claude for a guide plan that fits that time: from your quest log, level, location and guide steps, in the most efficient order with travel and vendor stops, and where and at what level you will be at the end. The steps go into the guide list like any guide.

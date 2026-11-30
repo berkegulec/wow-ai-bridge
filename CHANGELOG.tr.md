@@ -6,6 +6,8 @@ Oyundaki addon'un (**AI Sohbet**) ve Windows uygulamasının (**WoW AI Bridge**)
 
 ### Yeni
 
+- **Zar danışmanı.** Grupta yeşil ya da daha iyi bir eşya için zar başlayınca öneri şeridinde "Zar: <eşya>. Need mi Greed mi?" görünür. Tıklarsan Claude eşyayı giydiğinle kıyaslayıp (eşya soruyla gider), Need açık mı ve alınca bağlanıyor mu bilerek tek cümleyle söyler. Zar bitince öneri kalkar. Addon zar atmaz: Need ya da Greed'e sen basarsın.
+
 - **İpucunda görev hedefi.** Fareyle üstüne geldiğin yaratık görev defterindeki bir görevin öldürme hedefiyse oyunun ipucuna tek satır eklenir: "Görev: Kobold Camp Cleanup (3/10)" (görev başına bir satır, biten hedefler yok). Satır yalnız eklenir (oyunun ipucu veri kancasıyla, o yoksa ipucunun birim kancasıyla), dövüşte de güvenlidir; oyuncular ve gizli değerler atlanır. Ayarlar → *Fare ipucunda görev hedefi*. Claude'a bir şey gitmez.
 
 - **Vaktine göre plan.** `/ai plan 2` (ya da `1,5`, `90dk`; 15 dakika ile 8 saat arası) Claude'dan o süreye sığan bir rehber planı ister: görev defterine, seviyene, konumuna ve rehber adımlarına göre, yol ve satıcı molaları dahil en verimli sırayla; sürenin sonunda nerede ve hangi seviyede olacağınla. Adımlar her rehber gibi rehber listesine düşer.

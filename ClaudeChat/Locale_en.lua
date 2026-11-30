@@ -855,4 +855,8 @@ ns.EN = {
   ["Görev: %s (%d/%d)"] = "Quest: %s (%d/%d)",
   ["Fare ipucunda görev hedefi"] = "Quest target in tooltips",
   ["Fareyle üstüne geldiğin yaratık görev defterindeki bir görevin hedefiyse oyunun ipucuna tek satır eklenir: \"Görev: Kobold Kovun (3/10)\". Claude'a bir şey gitmez."] = "When the creature under your mouse is a target of a quest in your log, the game's tooltip gets one line: \"Quest: Kobold Camp Cleanup (3/10)\". Nothing goes to Claude.",
+  ["ZAR PENCERESİ: %s; Need %s, Greed %s%s. Zarı oyuncu kendisi atar."] = "LOOT ROLL: %s; Need %s, Greed %s%s. The player rolls.",
+  ["; alınca bağlanır (BoP)"] = "; binds when picked up (BoP)",
+  ["Zar penceresindeki bu eşya için Need mi Greed mi atayım? Sınıfıma ve şu an giydiğime göre tek cümleyle söyle, gruptakileri de düşün."] = "Should I roll Need or Greed on this item in the roll window? Say it in one sentence for my class and what I wear, and think of the group too.",
+  ["Zar: %s. Need mi Greed mi?"] = "Roll: %s. Need or Greed?",
 }

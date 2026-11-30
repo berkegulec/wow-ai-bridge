@@ -5895,6 +5895,57 @@ function Feat.MobHint.start()
   end
 end
 
+---------------------------------------------------------------------------
+-- Loot roll advisor: when a group loot roll starts (START_LOOT_ROLL) for a green or better item,
+-- the suggestion bar asks "Roll: <item>. Need or Greed?". The question carries the item link, so
+-- the context compares it with what is worn; Need/Greed availability and BoP go as extra. Gone
+-- when the roll is cancelled or its time runs out. The addon never rolls: the player clicks.
+---------------------------------------------------------------------------
+
+Feat.Roll = { MIN_QUALITY = 2 }
+
+function Feat.Roll.key(id)
+  return "roll" .. tostring(id) .. "-" -- the dash keeps roll1 from matching roll12 in dropOffers
+end
+
+function Feat.Roll.onStart(id, ms)
+  if DB.offers == false or not id then
+    return
+  end
+  local link = Feat.api("GetLootRollItemLink", id)
+  local _, name, _, quality, bop, canNeed, canGreed = Feat.api("GetLootRollItemInfo", id)
+  if type(name) ~= "string" or (tonumber(quality) or 0) < Feat.Roll.MIN_QUALITY then
+    return
+  end
+  local yes, no = L"var", L"yok"
+  local extra = string.format(L"ZAR PENCERESİ: %s; Need %s, Greed %s%s. Zarı oyuncu kendisi atar.", name, canNeed and yes or no,
+    canGreed ~= false and yes or no, bop and L"; alınca bağlanır (BoP)" or "")
+  local question = L"Zar penceresindeki bu eşya için Need mi Greed mi atayım? Sınıfıma ve şu an giydiğime göre tek cümleyle söyle, gruptakileri de düşün."
+  if type(link) == "string" then
+    question = question .. " " .. link -- the link brings the item and the worn one into the context
+  end
+  offer(Feat.Roll.key(id), string.format(L"Zar: %s. Need mi Greed mi?", name), question, extra)
+  local seconds = (tonumber(ms) or 0) / 1000
+  if seconds > 0 then
+    C_Timer.After(seconds, function()
+      dropOffers(Feat.Roll.key(id))
+    end)
+  end
+end
+
+function Feat.Roll.start()
+  local f = CreateFrame("Frame")
+  pcall(f.RegisterEvent, f, "START_LOOT_ROLL")
+  pcall(f.RegisterEvent, f, "CANCEL_LOOT_ROLL")
+  f:SetScript("OnEvent", function(_, event, id, ms)
+    if event == "START_LOOT_ROLL" then
+      safe(Feat.Roll.onStart, id, ms)
+    else
+      dropOffers(Feat.Roll.key(id))
+    end
+  end)
+end
+
 function Feat.Sess.start()
   local S = Feat.Sess
   S.begin()
@@ -8114,6 +8165,9 @@ function Feat.start()
   end
   if Feat.MobHint then
     safe(Feat.MobHint.start) -- "Quest: ... (3/10)" on quest mobs' tooltips
+  end
+  if Feat.Roll then
+    safe(Feat.Roll.start) -- loot roll advisor (suggestion only, never rolls)
   end
 end
 
