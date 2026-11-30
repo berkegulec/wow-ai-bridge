@@ -636,6 +636,30 @@ static class Program
                 && Bridge.ExtractReplies(replyTr.Split('\n').First(l => l.StartsWith("Örnek: ")).Substring(7), out _).Count == 1
                 && Bridge.ExtractReplies(replyEn.Split('\n').First(l => l.StartsWith("Example: ")).Substring(9), out _)[0].Text == "Sure, inv me please");
 
+            Console.WriteLine("   Money goal (@hatirlat para)");
+            Check("money amounts: Turkish a/g/b, English g/s/c, words, bare number is gold, g alone by language",
+                Bridge.ParseMoney("90a") == 900000 && Bridge.ParseMoney("1a 50g") == 15000 && Bridge.ParseMoney("75g 20b") == 7520
+                && Bridge.ParseMoney("90g", "en") == 900000 && Bridge.ParseMoney("1g 50s 20c", "en") == 15020 && Bridge.ParseMoney("1g 50s") == 15000
+                && Bridge.ParseMoney("90 altın") == 900000 && Bridge.ParseMoney("12 gold 40 silver") == 124000 && Bridge.ParseMoney("90") == 900000
+                && Bridge.ParseMoney("75g") == 7500 && Bridge.ParseMoney("75g", "en") == 750000 && Bridge.ParseMoney("2,5a") == 0 + Bridge.ParseMoney("2 5a")
+                && Bridge.ParseMoney("<miktar>") == 0 && Bridge.ParseMoney("") == 0 && Bridge.ParseMoney("lots") == 0 && Bridge.ParseMoney("0a") == 0);
+            const string moneySample = "Binek için para biriktir.\n@hatirlat para 90a | Binek\n- @hatırlat: para 1a 50g | Eğitmen\n@hatirlat para çok | Bozuk\n@hatirlat money 5g 20s | Bags\nBitti.";
+            var money = Bridge.ExtractReminders(moneySample, out string moneyRest);
+            foreach (var m in money) Console.WriteLine($"  reminder: {m.When} {m.Value} [{m.Text}]");
+            Check("money reminders in copper, a broken amount dropped, the lines removed",
+                money.Count == 3 && money[0].When == "money" && money[0].Value == "900000" && money[0].Text == "Binek"
+                && money[1].Value == "15000" && money[2].Value == "52000" && moneyRest == "Binek için para biriktir.\n\nBitti.");
+            Check("money reminder: g alone follows the request language", Bridge.ExtractReminders("@hatirlat para 90g | Mount", out _, "en")[0].Value == "900000"
+                && Bridge.ExtractReminders("@hatirlat para 90g | Binek", out _, "tr")[0].Value == "9000");
+            var moneyInbox = Bridge.InboxSource(new[] { new Bridge.StoredAnswer { Id = "10", Ok = true, Text = "x", Reminders = money } }, cfg);
+            Check("money reminder in the mailbox", moneyInbox.Contains("{ when = \"money\", v = \"900000\", t = \"Binek\" }"));
+            string remindTr = Prompts.Prompt(new Bridge.Request { Question = "90 altınım olunca binek almayı hatırlat", Context = context }, cfg);
+            string remindEn = Prompts.Prompt(new Bridge.Request { Question = "Remind me to buy a mount at 90 gold", Context = "Zone: Darkshore", Lang = "en" }, cfg);
+            Check("money rule in both languages, template not parsed",
+                remindTr.Contains("@hatirlat para <miktar> | ") && remindTr.Contains("a altın, g gümüş, b bakır")
+                && remindEn.Contains("@hatirlat para <amount> | ") && remindEn.Contains("g gold, s silver, c copper")
+                && Bridge.ExtractReminders(remindTr, out _).All(r => r.When != "money") && Bridge.ExtractReminders(remindEn, out _, "en").All(r => r.When != "money"));
+
             Console.WriteLine("   Cevap dili (lang)");
             var json = System.Text.Json.JsonSerializer.Deserialize<Bridge.Request>("{\"q\":\"Where is Hogger?\",\"lang\":\"en\"}");
             Check("lang alanı okunuyor", json.Lang == "en");
@@ -699,7 +723,7 @@ static class Program
             string[] tokens = { "@nokta <", "@adim <", "@hatirlat seviye <N> | ", "@hatirlat bolge <", "@hatirlat dakika <N> | ", "@makro <", "\n@makro-son", "@cubuk <", "@cubuk 1 Charge", "@sor <" };
             string trAll = Prompts.Prompt(new Bridge.Request { Question = "x", Context = context }, cfg) + Prompts.Prompt(trGuideReq, cfg);
             Check("işaretler ve anahtar kelimeler iki dilde aynen", tokens.All(enAll.Contains) && tokens.All(trAll.Contains)
-                && new[] { "seviye, bolge and dakika exactly", "@makro and @makro-son exactly", "@cubuk exactly", "@sor exactly", "@nokta exactly", "@adim exactly" }.All(enAll.Contains));
+                && new[] { "seviye, bolge, dakika and para exactly", "@makro and @makro-son exactly", "@cubuk exactly", "@sor exactly", "@nokta exactly", "@adim exactly" }.All(enAll.Contains));
             int[] Marks(string p) => new[] { Bridge.ExtractPoints(p, out _).Count, Bridge.ExtractSteps(p, out _).Count, Bridge.ExtractReminders(p, out _).Count,
                 Bridge.ExtractMacros(p, out _).Count, Bridge.ExtractBar(p, out _).Count, Bridge.ExtractFollow(p, out _).Count };
             var enPlainMarks = Marks(Prompts.Prompt(enFull, cfg)); var trPlainMarks = Marks(Prompts.Prompt(new Bridge.Request { Question = "x", Context = context }, cfg));

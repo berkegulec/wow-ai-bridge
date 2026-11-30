@@ -1303,6 +1303,7 @@ local function coins(c)
   end
   return table.concat(parts, " ")
 end
+Feat.coins = coins -- for code outside this block (money goals)
 
 -- Bir çanta yuvası: link, adet, kalite, eşya id (yeni ve eski API).
 local function bagSlot(bag, slot)
@@ -2038,7 +2039,9 @@ function buildContext(raw)
     fns[#fns + 1] = function() -- "Ulaşım:" ocak, dinlenme, bilinen uçuş noktaları
       return Feat.travelText and Feat.travelText()
     end
-    for _, fn in ipairs({ xpText, moneyText, bagText, talentText, Feat.spellbook, Feat.petText, skillText, function()
+    for _, fn in ipairs({ xpText, moneyText, function()
+      return Remind and Remind.moneyText and Remind.moneyText() -- "Para defteri:" and money goals
+    end, bagText, talentText, Feat.spellbook, Feat.petText, skillText, function()
       return charLine
     end, function()
       return gearLine
@@ -6119,7 +6122,8 @@ end
 -- ayırır; addon seviye, bölge ya da süre gelince ekranda ve sohbette hatırlatır.
 ---------------------------------------------------------------------------
 
-Remind.WHEN = { level = "seviye %s olunca", zone = "%s bölgesine girince", time = "%s dakika sonra" }
+Remind.WHEN = { level = "seviye %s olunca", zone = "%s bölgesine girince", time = "%s dakika sonra", money = "paran %s olunca" }
+Remind.LEDGER_DAYS = 7 -- per-day net money kept per character (small SavedVariables)
 
 function Remind.list()
   DB.reminders = DB.reminders or {}
@@ -6127,7 +6131,23 @@ function Remind.list()
 end
 
 function Remind.describe(r)
+  if r.when == "money" then
+    return Remind.progress(r)
+  end
   return string.format(Remind.WHEN[r.when] or "%s", tostring(r.v)) .. ": " .. r.t
+end
+
+-- A money goal: "Binek: 12a 40g / 90a, %14" (the character's money now / the goal).
+function Remind.progress(r)
+  local goal = tonumber(r.v) or 0
+  local now = (GetMoney and GetMoney()) or 0
+  local pct = goal > 0 and math.floor(now / goal * 100 + 0.5) or 0
+  if now < goal then
+    pct = math.min(pct, 99) -- 100 only once it is reached
+  else
+    pct = 100
+  end
+  return string.format(L"%s: %s / %s, %%%d", r.t, Feat.coins(now) or "0", Feat.coins(goal) or "0", pct)
 end
 
 function Remind.add(items)
@@ -6138,8 +6158,22 @@ function Remind.add(items)
       if r.when == "time" then
         item.due = time() + (tonumber(r.v) or 0) * 60
       end
-      list[#list + 1] = item
-      display("sys", L"Hatırlatma kuruldu: " .. Remind.describe(item))
+      local copper = r.when == "money" and math.floor(tonumber(r.v) or 0) or nil
+      if copper and copper <= 0 then
+        item = nil -- a money goal needs an amount
+      elseif copper then
+        item.v = tostring(copper)
+        -- One goal per text: asking again ("Binek 100a") replaces the old one.
+        for i = #list, 1, -1 do
+          if list[i].when == "money" and list[i].c == item.c and list[i].t == item.t then
+            table.remove(list, i)
+          end
+        end
+      end
+      if item then
+        list[#list + 1] = item
+        display("sys", L"Hatırlatma kuruldu: " .. Remind.describe(item))
+      end
     end
   end
   Remind.check()
@@ -6158,12 +6192,16 @@ function Remind.due(r)
     return want ~= "" and (zone == want or sub == want)
   elseif r.when == "time" then
     return time() >= (r.due or 0)
+  elseif r.when == "money" then
+    local now = GetMoney and GetMoney()
+    return type(now) == "number" and now >= (tonumber(r.v) or math.huge)
   end
   return false
 end
 
 function Remind.fire(r)
-  local text = L"Hatırlatma: " .. r.t
+  local text = r.when == "money" and string.format(L"Para hedefi tamam (%s): %s", Feat.coins(tonumber(r.v)) or "0", r.t)
+    or (L"Hatırlatma: " .. r.t)
   Tr.print("|cffffd200" .. text .. "|r")
   if UIErrorsFrame then
     pcall(UIErrorsFrame.AddMessage, UIErrorsFrame, text, 1, 0.82, 0)
@@ -6183,7 +6221,83 @@ function Remind.check()
   end
 end
 
+-- PLAYER_MONEY: the per-day net ledger, and money goals fire at once (not on the 20 s ticker).
+function Remind.onMoney()
+  local now = GetMoney and GetMoney()
+  if type(now) ~= "number" then
+    return
+  end
+  local before = Remind.lastMoney
+  Remind.lastMoney = now
+  if before and now ~= before then
+    DB.ledger = DB.ledger or {}
+    local key = charKey()
+    local days = DB.ledger[key] or {}
+    DB.ledger[key] = days
+    local today = date("%Y-%m-%d")
+    local last = days[#days]
+    if last and last.d == today then
+      last.n = (last.n or 0) + (now - before)
+    else
+      days[#days + 1] = { d = today, n = now - before }
+      while #days > Remind.LEDGER_DAYS do
+        table.remove(days, 1)
+      end
+    end
+  end
+  for _, r in ipairs(Remind.list()) do
+    if r.when == "money" and r.c == charKey() then
+      Remind.check()
+      return
+    end
+  end
+end
+
+-- "+1a 20g" / "-35g" / "0"
+function Remind.signed(n)
+  n = tonumber(n) or 0
+  if n == 0 then
+    return "0"
+  end
+  return (n > 0 and "+" or "-") .. (Feat.coins(math.abs(n)) or "0")
+end
+
+-- Context line (rich context): the last days' net money and the money goals with progress.
+function Remind.moneyText()
+  local parts = {}
+  local days = DB.ledger and DB.ledger[charKey()] or {}
+  local today = date("%Y-%m-%d")
+  for i = #days, 1, -1 do
+    local d = days[i]
+    local label = d.d == today and L"bugün" or (tostring(d.d):gsub("^%d+%-(%d+)%-(%d+)$", "%2.%1"))
+    parts[#parts + 1] = label .. " " .. Remind.signed(d.n)
+  end
+  local goals = {}
+  for _, r in ipairs(Remind.list()) do
+    if r.when == "money" and r.c == charKey() then
+      goals[#goals + 1] = Remind.progress(r)
+    end
+  end
+  if #parts == 0 and #goals == 0 then
+    return nil
+  end
+  local out = {}
+  if #parts > 0 then
+    out[#out + 1] = L"Para defteri (günlük net kazanç, en yenisi başta): " .. table.concat(parts, ", ")
+  end
+  if #goals > 0 then
+    out[#out + 1] = L"Para hedefi: " .. table.concat(goals, "; ")
+  end
+  return table.concat(out, ". ")
+end
+
 function Remind.start()
+  Remind.lastMoney = GetMoney and GetMoney() or nil
+  local f = CreateFrame("Frame")
+  pcall(f.RegisterEvent, f, "PLAYER_MONEY")
+  f:SetScript("OnEvent", function()
+    safe(Remind.onMoney)
+  end)
   C_Timer.After(5, function()
     safe(Remind.check)
   end)
@@ -6211,7 +6325,7 @@ function Remind.command(arg)
     end
   end
   if n == 0 then
-    print(TITLE .. L": hatırlatma yok. Sohbete \"20 olunca bana mount almayı hatırlat\" gibi yazabilirsin.")
+    print(TITLE .. L": hatırlatma yok. Sohbete \"20 olunca bana mount almayı hatırlat\" ya da \"90 altınım olunca binek almayı hatırlat\" gibi yazabilirsin.")
   else
     print(L"Hepsini silmek için: /ai hatirlat sil")
   end
@@ -8013,6 +8127,7 @@ function Feat.helpSections()
       L"Zindan kartı: zindana girince önerilir (bosslar, tuzaklar, ganimet); /ai zindan <ad> ile de açılır.",
       L"Rehber: \"Rehber: ...\" diye sorarsan adımlar ekranın sağında liste olur (/ai rehber <hedef>).",
       L"Hatırlatıcı: \"20 olunca bana mount almayı hatırlat\" dersen zamanı gelince hatırlatır (/ai hatirlat).",
+      L"Para hedefi: \"90 altınım olunca binek almayı hatırlat\" dersen /ai hatirlat ilerlemeyi gösterir (Binek: 12a 40g / 90a, %14); hedefe ulaşınca hatırlatır.",
       L"Çeviri: gelen mesajların yanındaki [Çevir] Türkçeye çevirir; /cevir <Türkçe> İngilizcesini verir.",
       L"Çevirinin yanındaki [Cevapla]: Claude en fazla 3 kısa İngilizce cevap önerir; tıklayınca sohbet kutusuna doğru önekle yazılır, Enter'a sen basarsın.",
     } },

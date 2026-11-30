@@ -330,7 +330,7 @@ class Bridge : IDisposable
                 }
                 var points = ExtractPoints(answer.Text, out string clean);
                 var steps = ExtractSteps(clean, out clean);
-                var reminders = ExtractReminders(clean, out clean);
+                var reminders = ExtractReminders(clean, out clean, req.Lang);
                 var macros = ExtractMacros(clean, out clean);
                 var bar = ExtractBar(clean, out clean);
                 // Yan isteklerde (çeviri, zindan kartı) @sor yok: çevrilen mesajdaki satıra dokunulmaz.
@@ -638,7 +638,7 @@ class Bridge : IDisposable
     // "@hatirlat seviye 20 | metin", "@hatirlat bolge Stormwind City | metin", "@hatirlat dakika 30 | metin"
     static readonly Regex RemindLine = new(@"^[ \t>*•`-]*@hat[ıi]rlat\b.*$", RegexOptions.IgnoreCase | RegexOptions.Multiline | RegexOptions.CultureInvariant);
     static readonly Regex RemindParts = new(
-        @"^[ \t>*•`-]*@hat[ıi]rlat\b[ \t]*:?[ \t]*(?<kind>seviye|level|b[öo]lge|zone|dakika|minute|min)\b[ \t]*(?<value>[^|]*?)[ \t]*\|(?<text>.*)$",
+        @"^[ \t>*•`-]*@hat[ıi]rlat\b[ \t]*:?[ \t]*(?<kind>seviye|level|b[öo]lge|zone|dakika|minute|min|para|money|gold)\b[ \t]*(?<value>[^|]*?)[ \t]*\|(?<text>.*)$",
         RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
 
     public static List<Step> ExtractSteps(string text, out string clean)
@@ -668,7 +668,38 @@ class Bridge : IDisposable
         return steps;
     }
 
-    public static List<Reminder> ExtractReminders(string text, out string clean)
+    // A money amount in copper: "90a", "1a 50g", "75g 20b" (altın, gümüş, bakır) or "90g",
+    // "1g 50s", "20c" (gold, silver, copper); words (altın/gold...) too; a bare number is gold.
+    // "g" alone is gümüş when there is an a or b, gold when there is an s or c; otherwise the
+    // request's language decides (Turkish: gümüş). 0 when it cannot be read.
+    public static long ParseMoney(string text, string lang = null)
+    {
+        string t = (text ?? "").ToLowerInvariant().Replace(",", " ").Replace("altın", "a").Replace("altin", "a").Replace("gümüş", "gu")
+            .Replace("gumus", "gu").Replace("bakır", "b").Replace("bakir", "b").Replace("gold", "go").Replace("silver", "s").Replace("copper", "c");
+        var parts = Regex.Matches(t, @"(\d+)\s*(gu|go|[agbsc])?");
+        if (parts.Count == 0 || Regex.Replace(t, @"(\d+)\s*(gu|go|[agbsc])?|[\s.]", "") != "") return 0;
+        bool tr = parts.Any(m => m.Groups[2].Value is "a" or "b" or "gu");
+        bool en = parts.Any(m => m.Groups[2].Value is "s" or "c" or "go");
+        if (!tr && !en) tr = !Locale.IsEn(lang);
+        long total = 0;
+        foreach (Match m in parts)
+        {
+            if (!long.TryParse(m.Groups[1].Value, out long n) || n > 10_000_000) return 0;
+            string u = m.Groups[2].Value;
+            long unit = u switch
+            {
+                "a" or "go" => 10000,
+                "gu" or "s" => 100,
+                "b" or "c" => 1,
+                "g" => tr && !en ? 100 : 10000,
+                _ => 10000,
+            };
+            total += n * unit;
+        }
+        return total > 0 && total <= 100_000_000_000 ? total : 0;
+    }
+
+    public static List<Reminder> ExtractReminders(string text, out string clean, string lang = null)
     {
         var list = new List<Reminder>();
         clean = RemindLine.Replace((text ?? "").Replace("\r", ""), m =>
@@ -687,6 +718,12 @@ class Bridge : IDisposable
             {
                 if (int.TryParse(value, out int minutes) && minutes is > 0 and <= 1440)
                     list.Add(new Reminder { When = "time", Value = minutes.ToString(), Text = body });
+            }
+            else if (kind is "para" or "money" or "gold")
+            {
+                long copper = ParseMoney(value, lang); // the addon gets copper
+                if (copper > 0)
+                    list.Add(new Reminder { When = "money", Value = copper.ToString(), Text = body });
             }
             else if (value != "")
             {
@@ -1536,7 +1573,9 @@ Cevabın en sonuna şu satırlardan birini ekle, addon zamanı gelince hatırlat
 @hatirlat seviye <N> | <cevap dilinde kısa hatırlatma metni>
 @hatirlat bolge <oyundaki bölge adı> | <cevap dilinde kısa hatırlatma metni>
 @hatirlat dakika <N> | <cevap dilinde kısa hatırlatma metni>
-@hatirlat, seviye, bolge ve dakika kelimeleri her dilde aynen kalır.
+@hatirlat para <miktar> | <cevap dilinde kısa hedef adı>
+(para = karakterin parası bu miktara ulaşınca; miktar 90a, 1a 50g, 75g gibi: a altın, g gümüş, b bakır. Addon ilerlemeyi gösterir: ""Binek: 12a 40g / 90a, %14"". Hedef adı 1-3 kelime olsun, ör. Binek.)
+@hatirlat, seviye, bolge, dakika ve para kelimeleri her dilde aynen kalır.
 Cevabında hatırlatmayı kurduğunu tek cümleyle söyle. İstenmediyse hiç ekleme.";
 
     // Anahtar kelimeler (seviye, bolge, dakika) ayrıştırıcının okuduğu biçimde, Türkçe kalır.
@@ -1546,8 +1585,9 @@ Add one of these lines at the very end of your answer, the addon reminds the pla
 @hatirlat seviye <N> | <short reminder text in the answer language>
 @hatirlat bolge <zone name as in the game> | <short reminder text in the answer language>
 @hatirlat dakika <N> | <short reminder text in the answer language>
-(seviye = when the player reaches level N, bolge = when the player enters that zone, dakika = in N minutes.)
-Write @hatirlat and the keywords seviye, bolge and dakika exactly like this in every language; do not translate them.
+@hatirlat para <amount> | <short goal name in the answer language>
+(seviye = when the player reaches level N, bolge = when the player enters that zone, dakika = in N minutes, para = when the character's money reaches the amount; the amount like 90g, 1g 50s, 75s: g gold, s silver, c copper. The addon shows the progress: ""Mount: 12g 40s / 90g, 14%"". Keep the goal name to 1-3 words, e.g. Mount.)
+Write @hatirlat and the keywords seviye, bolge, dakika and para exactly like this in every language; do not translate them.
 In your answer say in one sentence that you set the reminder. If it was not asked for, do not add any.";
 
     // Çeviri: oyun sohbetine uygun, kısa ve tek satır.
