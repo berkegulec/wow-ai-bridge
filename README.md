@@ -22,6 +22,7 @@ This is an unofficial fan project. It is not affiliated with or endorsed by Bliz
 - **Bags, bank and alts.** Attach your full bags, your bank (last seen state, plus the shared account bank) or all your characters: "What should I sell?", "Is there an upgrade in my bags?", "Which character has my Linen Cloth?". Tracked quests are marked and listed first when you attach a quest.
 - **Screenshots.** Attach a screenshot of what is on screen (talent tree, item, map) to your question.
 - **Guide mode.** "Guide: plan for the next hour" gives a step list on the side of the screen; quest steps tick themselves off when you turn the quest in.
+- **A plan for the time you have.** `/ai plan 2` (hours; `1.5` or `90m` too) gives a guide plan that fits that time.
 - **Dungeon cards.** When you enter a dungeon, open a small card with the bosses and tactics, dangers, loot for your class and related quests. Cards are cached.
 - **Death analysis.** "Why did I die?" uses the last seconds of damage taken (when the combat log is available to addons) and your target's state.
 - **Reminders.** "Remind me to buy a mount at level 20", "...when I enter Stormwind", "...in 30 minutes".

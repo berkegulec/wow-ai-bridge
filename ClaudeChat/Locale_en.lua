@@ -846,4 +846,10 @@ ns.EN = {
   ["Bu oturumun kaydı yok."] = "No record of this session.",
   ["Geçen oturumun kaydı yok."] = "No record of the last session.",
   ["/ai ozet: bu ve geçen oyun oturumunun özeti (seviye, XP, görev, para, ölüm)."] = "/ai summary: this and the last play session (levels, XP, quests, money, deaths).",
+  ["Kullanım: /ai plan <süre>, ör. /ai plan 2 (saat), /ai plan 1,5 ya da /ai plan 90dk (15 dakika ile 8 saat arası)."] = "Usage: /ai plan <time>, e.g. /ai plan 2 (hours), /ai plan 1.5 or /ai plan 90m (15 minutes to 8 hours).",
+  ["%d saat %d dakika"] = "%d h %d min",
+  ["%d saat"] = "%d h",
+  ["%d dakika"] = "%d min",
+  ["Rehber: bugün %s vaktim var. Görev defterime, seviyeme, konumuma ve rehberdeki adımlara göre bu süreye sığan bir plan çıkar: en verimli sırayla, yol ve satıcı molaları dahil; sürenin sonunda nerede ve hangi seviyede olacağımı söyle."] = "Guide: today I have %s to play. Make a plan that fits this time from my quest log, level, location and the guide steps: in the most efficient order, with travel and vendor stops; tell me where and at what level I will be at the end.",
+  ["/ai plan <süre>: o süreye sığan rehber planı (ör. /ai plan 2, /ai plan 90dk)."] = "/ai plan <time>: a guide plan that fits that time (e.g. /ai plan 2, /ai plan 90m).",
 }

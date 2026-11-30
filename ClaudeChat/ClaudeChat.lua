@@ -5792,6 +5792,36 @@ function Feat.Sess.command()
   display("sys", last and (L"Geçen oturum: " .. Feat.Sess.text(last)) or L"Geçen oturumun kaydı yok.")
 end
 
+-- /ai plan <time>: a guide plan that fits the time the player has ("2", "1.5", "1,5", "90dk",
+-- "90m"; 15 minutes to 8 hours). Goes through the guide mode ("Rehber:"), so the steps show
+-- in the guide list.
+function Feat.planMinutes(arg)
+  local t = strtrim(tostring(arg or "")):lower():gsub(",", ".")
+  local n, unit = t:match("^(%d+%.?%d*)%s*(%a*)")
+  n = tonumber(n)
+  if not n then
+    return nil
+  end
+  local mins = (unit == "dk" or unit == "m" or unit == "min" or unit == "dakika" or unit == "minutes") and n or n * 60
+  mins = math.floor(mins + 0.5)
+  if mins < 15 or mins > 480 then
+    return nil
+  end
+  return mins
+end
+
+function Feat.planFor(arg)
+  local mins = Feat.planMinutes(arg)
+  if not mins then
+    display("sys", L"Kullanım: /ai plan <süre>, ör. /ai plan 2 (saat), /ai plan 1,5 ya da /ai plan 90dk (15 dakika ile 8 saat arası).")
+    return
+  end
+  local h, m = math.floor(mins / 60), mins % 60
+  local span = h > 0 and m > 0 and string.format(L"%d saat %d dakika", h, m) or h > 0 and string.format(L"%d saat", h)
+    or string.format(L"%d dakika", m)
+  ask(string.format(L"Rehber: bugün %s vaktim var. Görev defterime, seviyeme, konumuma ve rehberdeki adımlara göre bu süreye sığan bir plan çıkar: en verimli sırayla, yol ve satıcı molaları dahil; sürenin sonunda nerede ve hangi seviyede olacağımı söyle.", span))
+end
+
 function Feat.Sess.start()
   local S = Feat.Sess
   S.begin()
@@ -8741,6 +8771,7 @@ function Feat.helpSections()
       L"/sor <soru>: oyunun sohbetinden sor. /cevir <metin>: İngilizceye çevir.",
       L"/ai sozluk [terim]: kısaltma sözlüğü (lfm, oom, cc...).",
       L"/ai yetenek: Claude'un yazdığı yetenek planı (yapılanlar, sıradaki); /ai yetenek sil siler.",
+      L"/ai plan <süre>: o süreye sığan rehber planı (ör. /ai plan 2, /ai plan 90dk).",
       L"/ai ozet: bu ve geçen oyun oturumunun özeti (seviye, XP, görev, para, ölüm).",
     } },
     { L"Bilgisayardaki uygulamada", {
@@ -10329,6 +10360,10 @@ SlashCmdList.CLAUDECHAT = function(msg)
   end
   if lower == "ozet" or lower == "özet" or lower == "summary" or lower == "session" then
     Feat.Sess.command() -- /ai ozet: this and the last play session
+    return
+  end
+  if word == "plan" then
+    Feat.planFor(rest) -- /ai plan 2: a guide plan for the time the player has
     return
   end
   if word == "sozluk" or word == "sözlük" or word == "glossary" then

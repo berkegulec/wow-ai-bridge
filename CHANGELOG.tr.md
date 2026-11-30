@@ -6,6 +6,8 @@ Oyundaki addon'un (**AI Sohbet**) ve Windows uygulamasının (**WoW AI Bridge**)
 
 ### Yeni
 
+- **Vaktine göre plan.** `/ai plan 2` (ya da `1,5`, `90dk`; 15 dakika ile 8 saat arası) Claude'dan o süreye sığan bir rehber planı ister: görev defterine, seviyene, konumuna ve rehber adımlarına göre, yol ve satıcı molaları dahil en verimli sırayla; sürenin sonunda nerede ve hangi seviyede olacağınla. Adımlar her rehber gibi rehber listesine düşer.
+
 - **Oturum özeti.** Addon her oyun oturumunun küçük bir kaydını karakter başına tutar: kazanılan seviye ve XP (seviye atlanınca da), teslim edilen görevler, net para ve ölümler. `/reload` ya da 5 dakika içinde yeniden giriş aynı oturumu sürdürür. Sonraki girişte sessiz bir öneri "Geçen oturum: +1 seviye, görev 4, +1a 20g. Yorumlasın mı?" çıkar (bir kez, yalnız bir şey olduysa); tıklarsan Claude sayılarla yorumlar. `/ai ozet` bu ve geçen oturumu gösterir. Çıkışta hiçbir şey gönderilmez.
 
 - **Müzayede kıyası.** WoW Forever'da müzayede modern (`C_AuctionHouse`). Müzayede penceresi açıkken bir arama yaptıktan sonra *Ekle → Müzayede sonuçları* (`[Müzayede]`) aramanın ilk 20 sonucunu soruyla gönderir: eşya seviyesi, kalite, en ucuz fiyat, adet ve statlar, o yuvada giydiğin eşya ve paran ("1 altının altında bana en iyi yay hangisi?"). Sorudaki eşya linki (bir sonuç satırına Shift+tık) pencere açıkken en ucuz fiyatını ve adedini, kapalıyken en son görülen fiyatı taşır. Addon aramalarının gösterdiği her sonucun en ucuz fiyatını hatırlar (sunucu başına, en fazla 300 eşya); `[Çanta]` sorusu çantandaki eşyaların bu fiyatlarını (son 7 gün) ekler, "satıcıya mı müzayedeye mi?" için. Yalnız senin aramanı okur: arama yapmaz, satın almaz, teklif vermez, ilan koymaz. Her müzayede çağrısı korumalı; olmayan parça sessizce atlanır.
