@@ -38,6 +38,7 @@ class Bridge : IDisposable
         [JsonPropertyName("g")] public bool Guide { get; set; }            // rehber modu: @adim satırları istenir
         [JsonPropertyName("cn")] public string ChatName { get; set; }      // oyundaki sohbetin adı (oturum listesi için)
         [JsonPropertyName("death")] public string Death { get; set; }      // son ölümün kaydı ("neden öldüm?")
+        [JsonPropertyName("nf")] public bool NoFollow { get; set; }        // oyunda "Takip soruları" kapalı: @sor kuralı gitmez
         // Komut (Claude'a sorulmaz): "oku" = Text'i sesli oku, "sus" = okumayı durdur.
         [JsonPropertyName("cmd")] public string Command { get; set; }
         [JsonPropertyName("t")] public string Text { get; set; }
@@ -62,6 +63,7 @@ class Bridge : IDisposable
         public List<Reminder> Reminders { get; set; } // hatırlatmalar (yoksa null)
         public List<Macro> Macros { get; set; }    // tek tıkla oluşturulacak makrolar (yoksa null)
         public List<BarSlot> Bar { get; set; }     // eylem çubuğuna dizilecek yetenekler (yoksa null)
+        public List<string> Follow { get; set; }   // cevabın altında tek tıkla sorulacak takip soruları (yoksa null)
         // Hafızası açık sohbette oturumun durumu (oyundaki Hafıza düğmesi): bağlam, özet sınırı
         // (0 = kapalı), bu cevaptan sonra özet başladı mı, oturumun özet sayısı ve son özetin
         // önceki/sonraki boyu (token). Tok 0 ise hiçbiri oyuna yazılmaz.
@@ -310,6 +312,8 @@ class Bridge : IDisposable
                 var reminders = ExtractReminders(clean, out clean);
                 var macros = ExtractMacros(clean, out clean);
                 var bar = ExtractBar(clean, out clean);
+                // Yan isteklerde (çeviri, zindan kartı) @sor yok: çevrilen mesajdaki satıra dokunulmaz.
+                var follow = string.IsNullOrEmpty(req.Kind) ? ExtractFollow(clean, out clean) : new List<string>();
                 stored = new StoredAnswer
                 {
                     Id = req.Id, Ok = true, Text = Format(clean, cfg.Ascii),
@@ -319,6 +323,7 @@ class Bridge : IDisposable
                     Reminders = reminders.Count > 0 ? reminders : null,
                     Macros = macros.Count > 0 ? macros : null,
                     Bar = bar.Count > 0 ? bar : null,
+                    Follow = follow.Count > 0 ? follow : null,
                 };
                 spoken = string.IsNullOrEmpty(req.Kind) ? Format(clean, false) : null; // çeviri sesli okunmaz
                 string memoryChat = req.Memory && string.IsNullOrEmpty(req.Kind) && !string.IsNullOrWhiteSpace(req.Chat) ? req.Chat.Trim() : null;
@@ -751,6 +756,36 @@ class Bridge : IDisposable
         return list;
     }
 
+    // ---- Takip soruları ----------------------------------------------------------
+
+    // "@sor Hangi yiyecekleri sever?", "- @sor: `Where is the trainer?`"
+    static readonly Regex FollowLine = new(@"^[ \t>*•`-]*@sor\b[ \t]*:?[ \t]*(?<q>.*)$", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+    public const int MaxFollow = 3, FollowChars = 80;
+
+    // Takip sorusu satırları cevaptan ayrılır (fazlası da silinir); oyunda cevabın altında
+    // tek tıkla sorulan bağlantı olurlar. En fazla 3, her biri en fazla 80 harf; tırnak,
+    // biçim işaretleri ve aynı sorunun tekrarı atılır.
+    public static List<string> ExtractFollow(string text, out string clean)
+    {
+        var list = new List<string>();
+        var keep = new List<string>();
+        foreach (var line in (text ?? "").Replace("\r", "").Split('\n'))
+        {
+            var m = FollowLine.Match(line);
+            if (!m.Success)
+            {
+                keep.Add(line);
+                continue;
+            }
+            string q = LineText(m.Groups["q"].Value, 200).Trim('"', '“', '”', '\'', ' ');
+            if (q.Length > FollowChars) q = q[..FollowChars].TrimEnd();
+            if (q != "" && list.Count < MaxFollow && !list.Any(x => string.Equals(x, q, StringComparison.OrdinalIgnoreCase)))
+                list.Add(q);
+        }
+        clean = Tidy(string.Join("\n", keep));
+        return list;
+    }
+
     // Satır içi metin: | ve biçim işaretleri olmadan, tek boşluklu, kısaltılmış.
     static string LineText(string s, int max)
     {
@@ -890,6 +925,14 @@ class Bridge : IDisposable
                     sb.Append("{ slot = ").Append(b.Slot).Append(", name = ").Append(Lua(b.Name)).Append(" }, ");
                 sb.Append('}');
             }
+            if (a.Follow is { Count: > 0 })
+            {
+                // Takip soruları: tıklanınca soru olarak gider, en fazla 3.
+                sb.Append(", f = { ");
+                foreach (var q in a.Follow.Take(MaxFollow))
+                    sb.Append(Lua(cfg.Ascii ? ToAscii(q) : q)).Append(", ");
+                sb.Append('}');
+            }
             sb.Append(" },\n");
         }
         sb.Append("  },\n}\n");
@@ -1013,7 +1056,7 @@ class Bridge : IDisposable
 // Her kuralın bir Türkçesi, bir İngilizcesi var. Cevabın dili ayrıca her soruda söylenir
 // (AnswerLanguage): kullanıcının kendi sistem istemi iki dilde de aynı gider.
 // Satır işaretleri (@nokta, @adim, @hatirlat seviye/bolge/dakika, @makro ... @makro-son,
-// @cubuk) iki dilde de aynı yazılır: ayrıştırıcılar (Bridge.Extract...) ve addon onları okur.
+// @cubuk, @sor) iki dilde de aynı yazılır: ayrıştırıcılar (Bridge.Extract...) ve addon onları okur.
 static class Prompts
 {
     public const string DefaultSystem =
@@ -1139,8 +1182,51 @@ Writing rules:
         sb.AppendLine(T(MacroRule, MacroRuleEn));
         sb.AppendLine();
         sb.AppendLine(T(BarRule, BarRuleEn));
+        if (HasTrainerList(req.Context))
+        {
+            sb.AppendLine();
+            sb.AppendLine(T(TrainerRule, TrainerRuleEn));
+        }
+        // Rehber modunda adımlar yeter; oyunda "Takip soruları" kapalıysa (nf) da gitmez.
+        if (!req.Guide && !req.NoFollow)
+        {
+            sb.AppendLine();
+            sb.AppendLine(T(FollowRule, FollowRuleEn));
+        }
         return sb.ToString();
     }
+
+    // Takip soruları: oyunda cevabın altında tek tıkla sorulan bağlantılar (Bridge.ExtractFollow).
+    const string FollowRule =
+@"TAKİP SORULARI (yalnız bu cevaptan sonra oyuncunun gerçekten sorması en yararlı olacak bir sonraki soru varsa; oyuncu bu satırları metin olarak görmez, addon her birini cevabın altında tek tıkla sorulan bir bağlantı yapar):
+@sor <kısa soru>
+Örnek (pet besleme cevabının altında):
+@sor Hangi yiyecekleri sever?
+@sor Mutluluğunu nasıl görürüm?
+- En fazla 3 satır, cevabın en sonunda. Her biri 60 harften kısa tek bir soru; oyuncunun ağzından, cevap dilinde.
+- Genel ya da cevabın zaten söylediğini soran satır yazma (""Başka bir şey var mı?"", ""Daha fazla anlat""). Doğal bir sonraki soru yoksa @sor hiç yazma.";
+
+    const string FollowRuleEn =
+@"FOLLOW-UP QUESTIONS (only if there is a next question that would genuinely be the most useful thing for the player to ask after this answer; the player does not see these lines as text, the addon turns each one into a link under the answer that asks it with one click):
+@sor <short question>
+Example (under an answer about feeding the pet):
+@sor What food does it like?
+@sor How do I see its happiness?
+- Write @sor exactly like this (a fixed keyword, do not translate it).
+- At most 3 lines, at the very end of the answer. Each one a single question under 60 characters, written as the player would ask it, in the answer language.
+- Do not write generic lines or ones the answer already covers (""Anything else?"", ""Tell me more""). If there is no natural next question, write no @sor at all.";
+
+    // Eğitmen ya da Beast Training penceresi açıkken addon listesini bağlama koyar
+    // (ClaudeChat.lua Feat.trainerText / Feat.beastText başlıkları, iki dilde).
+    public static bool HasTrainerList(string context) => !string.IsNullOrEmpty(context)
+        && (context.Contains("Eğitmen listesi (") || context.Contains("Pet eğitim listesi (")
+            || context.Contains("Trainer list (") || context.Contains("Pet training list ("));
+
+    const string TrainerRule =
+@"EĞİTMEN: OYUN BAĞLAMI'nda Eğitmen listesi ya da Pet eğitim listesi varsa yalnız o listeden öner: önce parasının (pet için boş eğitim puanının) yettiği ve sınıfına, seviyesine en çok yarayanlar, sonra yetmeyenler ve bekleyebilecekler; satın almayı oyuncu kendisi yapar.";
+
+    const string TrainerRuleEn =
+@"TRAINER: If the GAME CONTEXT has a Trainer list or a Pet training list, recommend only from that list: first what the player can afford (for the pet: its free training points) and what helps their class and level most, then what they cannot afford yet and what can wait; the player buys it themselves.";
 
     // Her soruda: yetenek dizilimi önerilirse oyunda tek tıkla eylem çubuğuna dizilir.
     const string BarRule =
@@ -1173,6 +1259,7 @@ Example:
 @makro-son
 - Makro en fazla 255 karakter. Komutlar İngilizce: /cast, /use, /target, /startattack, /castsequence, #showtooltip; koşullar [mod:shift], [@mouseover,harm] gibi.
 - Büyü, eşya ve NPC adlarını OYUN BAĞLAMI'ndaki istemci diline göre yaz (enUS ise İngilizce adlar).
+- OYUN BAĞLAMI'nda Pet satırı varsa beslemeyle ilgili önerin pet'in yediği yemek türlerine uysun. Oyuncu pet'ini nasıl besleyeceğini sorarsa /cast Feed Pet ve /use <Pet satırındaki çanta yiyeceklerinden pet'in yiyebileceği biri> satırlı bir @makro yazıp @cubuk ile bir tuşa koyabilirsin; uygun yiyecek yoksa makro yazma, nereden bulacağını söyle.
 - Cevabında makronun ne yaptığını kısaca anlat, makro satırlarını metinde ayrıca tekrarlama. En fazla 3 makro.";
 
     const string MacroRuleEn =
@@ -1184,6 +1271,7 @@ Example:
 - Write @makro and @makro-son exactly like this (fixed keywords, do not translate them).
 - A macro is at most 255 characters. The commands are in English: /cast, /use, /target, /startattack, /castsequence, #showtooltip; conditions like [mod:shift], [@mouseover,harm].
 - Write spell, item and NPC names in the client language given in the GAME CONTEXT (English names for enUS).
+- If the GAME CONTEXT has a Pet line, feeding advice must match the pet's diet. If the player asks how to feed their pet, you may write a @makro with the lines /cast Feed Pet and /use <one of the bag foods in the Pet line that the pet can eat> and put it on a key with @cubuk; if there is no fitting food, write no macro and say where to get some.
 - In your answer briefly explain what the macro does; do not repeat the macro lines in the text. At most 3 macros.";
 
     // Zindan kartı: oyunda ekranın kenarındaki küçük kart; satır başındaki etiketler renklenir.

@@ -657,24 +657,182 @@ function Feat.spellbook()
   return L"Yetenek kitabı (bildiği büyüler, en yüksek rütbe): " .. table.concat(parts, "; "), count
 end
 
-local function gearText()
-  local list = {}
+-- Giyili eşyalar, her biri statlarıyla (Feat.itemStats): "Göğüs: Hunting Tunic (Leather, ilvl 8):
+-- 45 Armor / +2 Agility / Dayanıklılık 40/45". Statlar toplam Feat.GEAR_MAX harfe sığdıkça,
+-- Feat.GEAR_ORDER sırasıyla eklenir: önce silahlar (uzak, ana el, yan el), sonra tılsım, yüzük,
+-- pelerin, kolye, en son zırh. Bir set'in adı ve bonusları yalnız ilk parçasında yazılır.
+-- withStats false: yalnız adlar (statlar okunmaz).
+-- Dönüş: satır, statı yazılan eşya sayısı, giyili eşyaların imzası (linklerden; dayanıklılık
+-- değişince değişmez), satırdaki eşya sayısı.
+Feat.GEAR_MAX = 2500
+Feat.GEAR_ORDER = { 18, 16, 17, 13, 14, 11, 12, 15, 2, 1, 3, 5, 7, 10, 6, 8, 9 }
+
+-- Kısa sayısal imza (Lua 5.1 sayısıyla taşmaz).
+function Feat.hash(s)
+  local h = 0
+  s = tostring(s or "")
+  for i = 1, #s do
+    h = (h * 31 + s:byte(i)) % 2147483647
+  end
+  return tostring(h)
+end
+
+local function gearText(withStats)
+  local list, index, used, statCount, links, items = {}, {}, 0, 0, {}, 0
   for slot = 1, 18 do
     local label = SLOT_NAMES[slot] and L(SLOT_NAMES[slot])
     if label then
       local link = GetInventoryItemLink("player", slot)
+      links[#links + 1] = slot .. "=" .. tostring(link or "")
       if link then
-        local name, _, _, ilvl = GetItemInfoAny(link)
+        local name, _, _, ilvl, _, _, subType, _, _, _, _, classID, subID = GetItemInfoAny(link)
         name = name or link:match("%[(.-)%]")
         if name then
-          list[#list + 1] = label .. ": " .. name .. (ilvl and (" (ilvl " .. ilvl .. ")") or "")
+          local info = {}
+          -- Silah ve zırh türü (Bow, Leather...); yüzük, kolye gibi "Miscellaneous" (alt sınıf 0) yazılmaz.
+          if (classID == 2 or (classID == 4 and (tonumber(subID) or 0) > 0)) and type(subType) == "string" and subType ~= "" then
+            info[#info + 1] = subType
+          end
+          if ilvl then
+            info[#info + 1] = "ilvl " .. ilvl
+          end
+          list[#list + 1] = label .. ": " .. name .. (#info > 0 and (" (" .. table.concat(info, ", ") .. ")") or "")
+          index[slot] = #list
+          items = items + 1
         end
       else
         list[#list + 1] = label .. L": boş"
       end
     end
   end
-  return L"Ekipman: " .. table.concat(list, "; ")
+  -- Adlar her zaman gider; statlar kalan yere sığdıkça, Feat.GEAR_ORDER sırasıyla.
+  used = #table.concat(list, "; ")
+  local sets = {}
+  for _, slot in ipairs(withStats and Feat.GEAR_ORDER or {}) do
+    local i = index[slot]
+    local stats, _, setName
+    if i then
+      stats, _, setName = safe(Feat.itemStats, "inv", "player", slot, nil, nil, sets)
+    end
+    if stats and used + #stats + 2 <= Feat.GEAR_MAX then
+      list[i] = list[i] .. ": " .. stats
+      used = used + #stats + 2
+      statCount = statCount + 1
+      if setName then
+        sets[setName] = true -- set bloğu bu parçada gitti: sonraki parçalarda yazılmaz
+      end
+    end
+  end
+  return L"Ekipman: " .. table.concat(list, "; "), statCount, Feat.hash(table.concat(links, ";")), items
+end
+
+-- Eşya statlarını isteyen soru: [Çanta]/[Banka], eşya linki, açık ödül penceresi ya da eşya
+-- sözcükleri (küçük harfle aranır; Türkçe ve İngilizce).
+Feat.GEAR_WORDS = { "eşya", "esya", "ekipman", "item", "gear", "upgrade", "stat", "silah", "weapon", "zırh", "zirh",
+  "armor", "yüzük", "yuzuk", " ring", "trinket", "tılsım", "tilsim", "giy", "equip", "takayım", "takmalı", "yay", "bow",
+  "tüfek", "gun", "dps", "saldırı gücü", "attack power", "agility", "çeviklik", "daha iyi", "better", "kıyas", "compare" }
+function Feat.gearWanted(raw)
+  raw = tostring(raw or "")
+  if raw:find("|Hitem:", 1, true) or raw:find("[Çanta]", 1, true) or raw:find("[Banka]", 1, true) or Feat.rewardOpen then
+    return true
+  end
+  local q = " " .. clean(raw):lower()
+  for _, w in ipairs(Feat.GEAR_WORDS) do
+    if q:find(w, 1, true) then
+      return true
+    end
+  end
+  return false
+end
+
+-- Ayrıntılı bağlamın eşya kısmı: karakter değerleri satırı ve ekipman satırı.
+-- Statlar her soruda gitmez (hafızalı sohbette her tur yeniden eklenir, bağlamı doldurur):
+-- soru eşyayla ilgiliyse (Feat.gearWanted) ya da hafızalı sohbette giyilenler bu sohbete son
+-- gönderilenden farklıysa statlarla; yoksa yalnız adlar (hafızalı sohbette "değişmedi" notuyla).
+-- Gönderilen imza Feat.gearPending'e yazılır; ask() onu bekleyen soruya, başarılı cevap
+-- sohbete (session.gear) taşır. Feat.ctxSession: buildContext'i çağıran sohbet (ask()).
+function Feat.gearTest() -- /ai test: statıyla giden eşya sayısı, satırdaki eşya sayısı
+  local _, withStats, _, items = gearText(true)
+  return withStats, items
+end
+
+function Feat.gearContext(raw)
+  local s = Feat.ctxSession
+  local cid = type(s) == "table" and s.mem and s.cid or nil
+  local _, _, sig = gearText(false)
+  local sent = cid ~= nil and type(s.gear) == "table" and s.gear.cid == cid and s.gear.sig == sig
+  if Feat.gearWanted(raw) or (cid and not sent) then
+    if cid then
+      Feat.gearPending = { cid = cid, sig = sig }
+    end
+    return safe(Feat.charStats), (gearText(true))
+  end
+  local names = gearText(false)
+  if sent then
+    names = names .. L" (eşya statları ve karakter değerleri bu sohbette daha önce gönderildi; eşyalar değişmedi)"
+  end
+  return nil, names
+end
+
+-- Karakterin toplam değerleri (eşya ve buff'larla): ana statlar, zırh, saldırı gücü, kritik ve
+-- kaçınma şansı, en yüksek can ve mana. Stat adları oyunun kendi yazısı (SPELL_STAT1_NAME...),
+-- ipucundaki "+2 Agility" ile aynı dilde. Her API ayrı korunur; hiçbiri okunamazsa nil.
+function Feat.charStats()
+  local api, parts, stats = Feat.api, {}, {}
+  local defaults = { "Strength", "Agility", "Stamina", "Intellect", "Spirit" }
+  for i = 1, 5 do
+    local _, value = api("UnitStat", "player", i)
+    if type(value) == "number" then
+      local name = plain(_G["SPELL_STAT" .. i .. "_NAME"])
+      stats[#stats + 1] = ((type(name) == "string" and name ~= "") and name or defaults[i]) .. " " .. math.floor(value + 0.5)
+    end
+  end
+  if #stats > 0 then
+    parts[#parts + 1] = table.concat(stats, ", ")
+  end
+  local _, armor = api("UnitArmor", "player")
+  if type(armor) == "number" then
+    parts[#parts + 1] = L"zırh " .. math.floor(armor + 0.5)
+  end
+  local power = {}
+  for _, ap in ipairs({ { "UnitAttackPower", L"yakın dövüş saldırı gücü " }, { "UnitRangedAttackPower", L"uzak saldırı gücü " } }) do
+    local base, pos, neg = api(ap[1], "player")
+    if type(base) == "number" then
+      local total = base + (tonumber(pos) or 0) + (tonumber(neg) or 0)
+      if total > 0 then
+        power[#power + 1] = ap[2] .. math.floor(total + 0.5)
+      end
+    end
+  end
+  if #power > 0 then
+    parts[#parts + 1] = table.concat(power, ", ")
+  end
+  local chances = {}
+  for _, c in ipairs({ { "GetCritChance", L"kritik %%%.1f" }, { "GetRangedCritChance", L"uzak kritik %%%.1f" },
+    { "GetDodgeChance", L"kaçınma %%%.1f" } }) do
+    local v = api(c[1])
+    if type(v) == "number" then
+      chances[#chances + 1] = string.format(c[2], v)
+    end
+  end
+  if #chances > 0 then
+    parts[#parts + 1] = table.concat(chances, ", ")
+  end
+  local pools = {}
+  local hp, mana = api("UnitHealthMax", "player"), api("UnitPowerMax", "player", 0)
+  if type(hp) == "number" and hp > 0 then
+    pools[#pools + 1] = L"can " .. hp
+  end
+  if type(mana) == "number" and mana > 0 then
+    pools[#pools + 1] = L"mana " .. mana
+  end
+  if #pools > 0 then
+    parts[#parts + 1] = table.concat(pools, ", ")
+  end
+  if #parts == 0 then
+    return nil
+  end
+  return L"Karakter değerleri (eşya ve buff'larla): " .. table.concat(parts, "; ")
 end
 
 local function groupText()
@@ -713,6 +871,13 @@ local function questDialogText()
   if objective and objective ~= "" then
     text = text .. L" Hedef: " .. clean(objective)
   end
+  -- Ödül seçenekleri (yazılan soru da görsün); öneriden sorulunca zaten eklenmiş olarak gelir.
+  if not (type(Feat.extra) == "string" and Feat.extra:find(L"Görev ödülü seçenekleri (yalnız birini alabilirsin):", 1, true)) then
+    local choices = Feat.rewardText and safe(Feat.rewardText)
+    if choices then
+      text = text .. " " .. choices
+    end
+  end
   return text
 end
 
@@ -747,12 +912,14 @@ local function questDescription(questID)
 end
 
 -- Eşya ipucunun satırları. kind "link": a = eşya linki; kind "inv": a = birim, b = yuva.
+-- max: en fazla satır (varsayılan 14; Feat.itemStats set bonusları için daha çok ister).
 local scanTip
-local function tooltipLines(kind, a, b)
+local function tooltipLines(kind, a, b, max)
   local lines = {}
+  max = tonumber(max) or 14
   local function add(l, r)
     l, r = plain(l), plain(r)
-    if type(l) == "string" and l ~= "" and #lines < 14 then
+    if type(l) == "string" and l ~= "" and #lines < max then
       lines[#lines + 1] = clean(l .. ((type(r) == "string" and r ~= "") and ("  " .. r) or ""))
     end
   end
@@ -788,10 +955,150 @@ local function tooltipLines(kind, a, b)
   return lines
 end
 
-local function itemText(itemString)
+-- Eşyanın işe yarar statları tek satırda (Claude yükseltmeyi gerçek değerlerle kıyaslasın): zırh,
+-- statlar, silah hasarı, hızı ve DPS, Equip:/Use:/Chance on hit:, set adı ve bonusları, giyilide
+-- dayanıklılık. Atılanlar: ad, yuva/tür satırı, bağlanma, Unique, eşya ve gereken seviye (ayrıca
+-- gidiyor), satış fiyatı, "<Made by ...>" gibi <...> satırları, tırnaklı süs metni, set'in eşya
+-- adları, oyuncuyu engellemeyen sınıf/ırk kısıtı. Süzgeç oyunun kendi yazılarıyla (ITEM_SOULBOUND...,
+-- yoksa Feat.STATS_TEXT'teki İngilizcesi): WoWTR o yazıları çevirirse çevirisi aranır.
+-- max: harf sınırı (varsayılan Feat.STATS_MAX); useOnly: yalnız "Use:" satırları (tüketilebilir).
+-- Dönüş: metin (okunacak bir şey yoksa nil), satır sayısı.
+Feat.STATS_MAX = 220
+Feat.STATS_TEXT = {
+  ITEM_SOULBOUND = "Soulbound", ITEM_BIND_ON_PICKUP = "Binds when picked up", ITEM_BIND_ON_EQUIP = "Binds when equipped",
+  ITEM_BIND_ON_USE = "Binds when used", ITEM_BIND_QUEST = "Quest Item", ITEM_BIND_TO_ACCOUNT = "Binds to account",
+  ITEM_ACCOUNTBOUND = "Account Bound", ITEM_BNETACCOUNTBOUND = "Blizzard Account Bound",
+  ITEM_UNIQUE = "Unique", ITEM_UNIQUE_EQUIPPABLE = "Unique-Equipped", ITEM_UNIQUE_MULTIPLE = "Unique (%d)",
+  ITEM_LEVEL = "Item Level %d", ITEM_MIN_LEVEL = "Requires Level %d", ITEM_CONJURED = "Conjured Item",
+  ITEM_CREATED_BY = "<Made by %s>", SELL_PRICE = "Sell Price", ITEM_CLASSES_ALLOWED = "Classes: %s",
+  ITEM_RACES_ALLOWED = "Races: %s", DURABILITY_TEMPLATE = "Durability %d / %d", ITEM_SET_NAME = "%s (%d/%d)",
+  ITEM_SET_BONUS = "Set: %s", ITEM_SET_BONUS_GRAY = "(%d) Set: %s", ITEM_SPELL_TRIGGER_ONUSE = "Use:",
+}
+Feat.STATS_DROP = { "ITEM_SOULBOUND", "ITEM_BIND_ON_PICKUP", "ITEM_BIND_ON_EQUIP", "ITEM_BIND_ON_USE", "ITEM_BIND_QUEST",
+  "ITEM_BIND_TO_ACCOUNT", "ITEM_ACCOUNTBOUND", "ITEM_BNETACCOUNTBOUND", "ITEM_UNIQUE", "ITEM_UNIQUE_EQUIPPABLE",
+  "ITEM_UNIQUE_MULTIPLE", "ITEM_LEVEL", "ITEM_MIN_LEVEL", "ITEM_CONJURED", "ITEM_CREATED_BY" }
+
+-- Oyunun biçim yazısından (ör. "Requires Level %d") Lua deseni: %d/%s yakalanır, gerisi harfiyen.
+-- prefix: yalnız baştan eşleşsin (satırın sonu serbest).
+function Feat.statsPattern(name, prefix)
+  local fmt = plain(_G[name])
+  if type(fmt) ~= "string" or fmt == "" then
+    fmt = Feat.STATS_TEXT[name]
+  end
+  if type(fmt) ~= "string" or fmt == "" then
+    return nil
+  end
+  fmt = clean(fmt):gsub("%%%d*%$?[%d%.]*[dsf]", "~ARG~")
+  fmt = fmt:gsub("[%^%$%(%)%%%.%[%]%*%+%-%?]", "%%%0")
+  fmt = fmt:gsub("~ARG~", "(.-)")
+  return "^" .. fmt .. (prefix and "" or "$")
+end
+
+-- sets: verilirse (gearText) adı sets'te true olan set'in bloğu (set adı, eşya adları, bonuslar)
+-- atılır; aynı set'in her parçası aynı bonus metnini taşımasın. Üçüncü dönüş: bloğu kalan set'in adı.
+function Feat.itemStats(kind, a, b, max, useOnly, sets)
+  local lines = safe(tooltipLines, kind, a, b, 30)
+  if type(lines) ~= "table" or #lines < 2 then
+    return nil
+  end
+  local P = Feat.statsPattern
+  local drop = {}
+  for _, name in ipairs(Feat.STATS_DROP) do
+    drop[#drop + 1] = P(name)
+  end
+  drop[#drop + 1] = P("SELL_PRICE", true)
+  -- Yuva/tür satırı ("Chest  Leather", "Ranged  Bow"): sol yarısı oyunun yuva adı.
+  local slotNames = {}
+  for equipLoc in pairs(INV_SLOTS) do
+    slotNames[#slotNames + 1] = equipLoc
+  end
+  for _, equipLoc in ipairs({ "INVTYPE_BODY", "INVTYPE_TABARD", "INVTYPE_BAG", "INVTYPE_QUIVER", "INVTYPE_AMMO" }) do
+    slotNames[#slotNames + 1] = equipLoc
+  end
+  local isSlot = {}
+  for _, equipLoc in ipairs(slotNames) do
+    local n = plain(_G[equipLoc])
+    if type(n) == "string" and n ~= "" then
+      isSlot[n] = true
+    end
+  end
+  local myClass, myRace = plain(Feat.api("UnitClass", "player")), plain(Feat.api("UnitRace", "player"))
+  local durP, setP, useP = P("DURABILITY_TEMPLATE"), P("ITEM_SET_NAME"), P("ITEM_SPELL_TRIGGER_ONUSE", true)
+  local bonusP, grayP = P("ITEM_SET_BONUS", true), P("ITEM_SET_BONUS_GRAY", true)
+  local classP, raceP = P("ITEM_CLASSES_ALLOWED"), P("ITEM_RACES_ALLOWED")
+  local out, inSet, bonusSeen, dropSet, setName = {}, false, false, false, nil
+  for i = 2, #lines do -- 1. satır eşyanın adı
+    local raw = lines[i]
+    local line = strtrim((raw:gsub("   *", ", ")))
+    local left = strtrim(raw:match("^(.-)  ") or raw)
+    local isBonus = (bonusP and line:find(bonusP)) or (grayP and line:find(grayP))
+    local skip = line == ""
+    if not skip and inSet then
+      if isBonus then
+        bonusSeen = true
+        line = utf8sub(line, 90)
+        skip = dropSet -- set bu satırda daha önce yazıldı
+      elseif not bonusSeen then
+        skip = true -- set'in eşya adları
+      else
+        inSet, dropSet = false, false
+      end
+    end
+    if not skip and not isBonus then
+      if line:sub(1, 1) == "\"" or line:find("^\226\128\156") or line:find("^<.*>$") or isSlot[left] then
+        skip = true -- süs metni (tırnaklı), <Made by ...>, <Right Click to Read>, yuva/tür
+      else
+        for _, p in ipairs(drop) do
+          if line:find(p) then
+            skip = true
+            break
+          end
+        end
+      end
+    end
+    if not skip and not isBonus then
+      local classes = classP and line:match(classP)
+      local races = raceP and line:match(raceP)
+      local cur, most
+      if durP then
+        cur, most = line:match(durP)
+      end
+      if classes then
+        skip = myClass ~= nil and classes:find(myClass, 1, true) ~= nil
+      elseif races then
+        skip = myRace ~= nil and races:find(myRace, 1, true) ~= nil
+      elseif tonumber(cur) and tonumber(most) then
+        -- Linkin ipucu en yüksek değeri gösterir (çantadaki eşyanın gerçeği değil): yalnız giyilide.
+        skip = kind ~= "inv"
+        line = string.format(L"Dayanıklılık %d/%d", tonumber(cur), tonumber(most))
+      elseif setP and line:find(setP) then
+        inSet, bonusSeen = true, false
+        local name = line:match(setP)
+        if type(sets) == "table" and name and sets[name] then
+          skip, dropSet = true, true
+        else
+          setName = name
+        end
+      end
+    end
+    if not skip and useOnly and not (useP and line:find(useP)) then
+      skip = true
+    end
+    if not skip then
+      out[#out + 1] = line
+    end
+  end
+  if #out == 0 then
+    return nil, 0
+  end
+  return utf8sub(table.concat(out, " / "), tonumber(max) or Feat.STATS_MAX), #out, setName
+end
+
+-- label: satırın başı (varsayılan "EKLENEN EŞYA: "; görev ödülünde "SEÇENEK n: ").
+local function itemText(itemString, label)
   local name, _, _, _, _, _, _, _, equipLoc = GetItemInfoAny(itemString)
   local lines = safe(tooltipLines, "link", itemString) or {}
-  local text = L"EKLENEN EŞYA: " .. (name or itemString)
+  local text = (label or L"EKLENEN EŞYA: ") .. (name or itemString)
   if #lines > 0 then
     text = text .. " | " .. table.concat(lines, " / ")
   end
@@ -805,6 +1112,50 @@ local function itemText(itemString)
     end
   end
   return text
+end
+
+-- Görev ödülü seçenekleri (teslim penceresinde birden fazla ödül varsa): her seçenek,
+-- o yuvada şu an giyilenle birlikte. Yalnız okur; ödülü oyuncu seçer (GetQuestReward yok).
+-- Döner: tek satır metin (iki seçenek yoksa nil); bir eşya henüz önbellekte değilse ikinci değer true.
+function Feat.rewardText()
+  local function call(fn, ...)
+    if type(fn) ~= "function" then
+      return nil
+    end
+    local function pass(ok, ...)
+      if ok then
+        return ...
+      end
+      return nil
+    end
+    return pass(pcall(fn, ...))
+  end
+  local n = tonumber(call(GetNumQuestChoices)) or 0
+  if n <= 1 then
+    return nil
+  end
+  local parts, missing = {}, false
+  for i = 1, n do
+    local label = string.format(L"SEÇENEK %d: ", i)
+    local link = call(GetQuestItemLink, "choice", i)
+    local name, _, _, _, usable = call(GetQuestItemInfo, "choice", i)
+    local text
+    if type(link) == "string" then
+      local itemString = link:match("|H(item:[%-%d:]+)|h") or link
+      if not (GetItemInfoAny and call(GetItemInfoAny, itemString)) then
+        missing = true
+      end
+      text = safe(itemText, itemString, label)
+    else
+      missing = true
+    end
+    text = text or (label .. (plain(name) or "?"))
+    if usable == false then
+      text = text .. L" (bu karakter kullanamaz)"
+    end
+    parts[#parts + 1] = text
+  end
+  return clean(L"Görev ödülü seçenekleri (yalnız birini alabilirsin):" .. " " .. table.concat(parts, " ")), missing
 end
 
 -- Çantanın tamamı ("[Çanta]" yazan soruda): aynı eşyalar birleşir, her biri için
@@ -849,6 +1200,8 @@ end
 
 -- Verilen çanta kimliklerindeki eşyalar (aynıları birleşik). compact: yalnız "ad xN".
 -- Dönüş: satırlar, eşya çeşidi sayısı.
+Feat.BAG_STATS_MAX = 160
+Feat.BAG_STATS_TOTAL = 6000
 function Feat.containers(bagIDs, compact)
   local getSlots = (C_Container and C_Container.GetContainerNumSlots) or GetContainerNumSlots
   if not getSlots then
@@ -870,6 +1223,10 @@ function Feat.containers(bagIDs, compact)
     end
   end
   local lines = {}
+  -- Statlar (yalnız tam listede, canlı okunur; DB.inv'e giden kısa liste statsız): giyilebilenin
+  -- statları, tüketilebilirin (sınıf 0) "Use:" satırı; eşya başına Feat.BAG_STATS_MAX, toplam
+  -- Feat.BAG_STATS_TOTAL harf.
+  local statsLeft = Feat.bagStatsLeft or Feat.BAG_STATS_TOTAL -- buildContext içinde paylaşılan bütçe
   for i = 1, math.min(#order, MAX_BAG_LINES) do
     local it = order[i]
     local name, _, quality, ilvl, reqLevel, _, subType, _, equipLoc, _, sellPrice, classID = GetItemInfoAny(it.link)
@@ -881,7 +1238,13 @@ function Feat.containers(bagIDs, compact)
       if q and QUALITY_NAMES[q] then
         bits[#bits + 1] = L(QUALITY_NAMES[q])
       end
-      if equipLoc and equipLoc ~= "" and equipLoc ~= "INVTYPE_NON_EQUIP_IGNORE" then
+      local equip = equipLoc and equipLoc ~= "" and equipLoc ~= "INVTYPE_NON_EQUIP_IGNORE"
+      local stats
+      if (equip or classID == 0) and statsLeft > 0 then
+        stats = safe(Feat.itemStats, "link", it.link, nil, Feat.BAG_STATS_MAX, not equip)
+        statsLeft = statsLeft - (stats and #stats or 0)
+      end
+      if equip then
         local slots = INV_SLOTS[equipLoc]
         local where = (slots and SLOT_NAMES[slots[1]] and L(SLOT_NAMES[slots[1]])) or plain(_G[equipLoc]) or equipLoc
         bits[#bits + 1] = where .. ((subType and subType ~= "") and (" " .. subType) or "") .. (ilvl and (", ilvl " .. ilvl) or "")
@@ -899,11 +1262,14 @@ function Feat.containers(bagIDs, compact)
         bits[#bits + 1] = L"satılamaz"
       end
       lines[#lines + 1] = "- " .. (name or it.link:match("%[(.-)%]") or "?") .. (it.count > 1 and (" x" .. it.count) or "")
-        .. (#bits > 0 and (" (" .. table.concat(bits, ", ") .. ")") or "")
+        .. (#bits > 0 and (" (" .. table.concat(bits, ", ") .. ")") or "") .. (stats and (": " .. stats) or "")
     end
   end
   if #order > MAX_BAG_LINES then
     lines[#lines + 1] = string.format(L"... ve %d çeşit eşya daha", #order - MAX_BAG_LINES)
+  end
+  if Feat.bagStatsLeft and not compact then
+    Feat.bagStatsLeft = math.max(0, statsLeft)
   end
   return lines, #order
 end
@@ -924,6 +1290,297 @@ local function fullBagText()
   end
   return string.format(L"ÇANTA (tamamı, %d çeşit eşya; %s; satış fiyatı tanesi için, a = altın, g = gümüş, b = bakır):\n%s",
     kinds, ((bagText() or ""):gsub("^[^:]+: ", "")), table.concat(lines, "\n"))
+end
+
+-- Pet durumu: tür, seviye, mutluluk, sadakat, eğitim puanı, deneyim, yediği yemek türleri ve
+-- (yemek türü varsa, yani avcı pet'iyse) çantadaki olası yiyecekler. Claude besleme önerisini
+-- pet'in yemek türüne göre yapar, isterse "/cast Feed Pet" + "/use <yemek>" makrosu yazar; makroya
+-- oyuncu basar. Pet yoksa nil. Her API ayrı korunur: bazıları yalnız Classic'te var.
+function Feat.petText()
+  local function call(name, ...)
+    local fn = _G[name]
+    if type(fn) ~= "function" then
+      return nil
+    end
+    local ok, a, b, c = pcall(fn, ...)
+    if ok then
+      return a, b, c
+    end
+  end
+  local hasUI = call("HasPetUI")
+  if not call("UnitExists", "pet") or (type(HasPetUI) == "function" and not hasUI) then
+    return nil
+  end
+  local parts = {}
+  local name, family, level = call("UnitName", "pet"), call("UnitCreatureFamily", "pet"), call("UnitLevel", "pet")
+  local head = L"Pet: " .. (type(name) == "string" and name or "?")
+  if type(family) == "string" and family ~= "" then
+    head = head .. " (" .. family .. ")"
+  end
+  if type(level) == "number" and level > 0 then
+    head = head .. string.format(L", seviye %d", level)
+  end
+  parts[1] = head
+  local happy, damage = call("GetPetHappiness")
+  local moods = { L"mutsuz", L"memnun", L"mutlu" }
+  if type(happy) == "number" and moods[happy] then
+    parts[#parts + 1] = type(damage) == "number" and string.format(L"mutluluk: %s (hasar %%%d)", moods[happy], damage)
+      or (L"mutluluk: " .. moods[happy])
+  end
+  local loyalty = call("GetPetLoyalty")
+  if type(loyalty) == "string" and loyalty ~= "" then
+    parts[#parts + 1] = L"sadakat: " .. loyalty
+  end
+  local total, spent = call("GetPetTrainingPoints")
+  if type(total) == "number" then
+    parts[#parts + 1] = string.format(L"eğitim puanı: %d boş / %d", total - (tonumber(spent) or 0), total)
+  end
+  local xp, nextXP = call("GetPetExperience")
+  if type(xp) == "number" and type(nextXP) == "number" and nextXP > 0 then
+    parts[#parts + 1] = string.format(L"deneyim: %d/%d", xp, nextXP)
+  end
+  local diet = {}
+  -- Feat.api bütün dönüş değerlerini geçirir (call üçte keser; ayı/domuz 6 tür yer).
+  for _, food in ipairs({ Feat.api("GetPetFoodTypes") }) do
+    if type(food) == "string" and food ~= "" then
+      diet[#diet + 1] = food
+    end
+  end
+  if #diet > 0 then
+    parts[#parts + 1] = L"yediği: " .. table.concat(diet, ", ")
+    -- Eşyanın yemek türü API'de yok: tüketilebilir (0) ve ticaret eşyası (7, çiğ et/balık) adaylar, seçimi Claude yapar.
+    -- Sınır (15) sıralamadan sonra uygulanır: yiyecek gibi duranlar önce, kumaş/ot/maden/iksir/bandaj sona.
+    local seen, foods, rank, order = {}, {}, {}, {}
+    local getSlots = (C_Container and C_Container.GetContainerNumSlots) or GetContainerNumSlots
+    for _, bag in ipairs(Feat.bagIDs()) do
+      for slot = 1, (getSlots and tonumber(safe(getSlots, bag)) or 0) do
+        local link, count = safe(bagSlot, bag, slot)
+        if link then
+          local info = GetItemInfoAny and { pcall(GetItemInfoAny, link) } or {}
+          local itemName, classID, subID = info[1] and info[2], info[1] and info[13] or nil, info[1] and info[14] or nil
+          itemName = type(itemName) == "string" and itemName or link:match("%[(.-)%]")
+          if itemName and (classID == nil or classID == 0 or classID == 7) then
+            if not seen[itemName] then
+              seen[itemName] = 0
+              foods[#foods + 1] = itemName
+              rank[itemName], order[itemName] = Feat.foodRank(classID, subID, link), #foods
+            end
+            seen[itemName] = seen[itemName] + (count or 1)
+          end
+        end
+      end
+    end
+    table.sort(foods, function(a, b)
+      if rank[a] ~= rank[b] then
+        return rank[a] < rank[b]
+      end
+      return order[a] < order[b]
+    end)
+    local list = {}
+    for i = 1, math.min(#foods, 15) do
+      list[i] = foods[i] .. (seen[foods[i]] > 1 and (" x" .. seen[foods[i]]) or "")
+    end
+    parts[#parts + 1] = L"çantadaki olası yiyecekler: " .. (#list > 0 and table.concat(list, ", ") or L"yok")
+  end
+  return table.concat(parts, "; ")
+end
+
+-- Çantadaki aday yiyeceğin sırası (küçük önce). Classic Era verisinde çoğu tüketilebilir ve ticaret
+-- eşyası alt sınıf 0'da (kumaş, ot, maden, çiğ et aynı yerde): ad ve eşyanın büyüsü de bakılır.
+Feat.FOOD_WORDS = { "meat", "fish", "flank", "steak", "haunch", "snout", "leg", "wing", "chop", "raw ",
+  "bread", "cheese", "apple", "melon", "mushroom", "jerky", "egg", "clam" }
+Feat.NOT_FOOD_SUB = { [0] = { [1] = true, [2] = true, [3] = true, [4] = true, [6] = true, [7] = true },
+  [7] = { [1] = true, [2] = true, [3] = true, [4] = true, [5] = true, [6] = true, [7] = true, [9] = true,
+    [10] = true, [12] = true } }
+
+function Feat.foodRank(classID, subID, link)
+  local name = type(link) == "string" and (link:match("%[(.-)%]") or link):lower() or ""
+  if (classID == 0 and subID == 5) or (classID == 7 and subID == 8) then
+    return 1
+  end
+  local notFood = Feat.NOT_FOOD_SUB[classID or -1]
+  if notFood and notFood[subID or -1] then
+    return 5
+  end
+  for _, w in ipairs(Feat.FOOD_WORDS) do
+    if name:find(w, 1, true) then
+      return 1
+    end
+  end
+  if classID == 0 then
+    local spell = Feat.api("GetItemSpell", link)
+    if not spell and C_Item and type(C_Item.GetItemSpell) == "function" then
+      local ok, s = pcall(C_Item.GetItemSpell, link)
+      spell = ok and s or nil
+    end
+    if type(spell) == "string" then
+      -- 433: "Food" (yerelleştirilmiş adı). İçecek ve iksirin büyüsü başka.
+      local food = Feat.api("GetSpellInfo", 433)
+      return (food and spell == food) and 1 or 2
+    end
+    return 3
+  end
+  return classID == nil and 3 or 4
+end
+
+-- Eğitmen listesi: sınıf ya da meslek eğitmeninin penceresi açıkken alınabilecekler ve iki
+-- seviye içinde alınabilecek olanlar, fiyatları ve oyuncunun parası (Beast Training'de pet'in
+-- rütbeleri ve eğitim puanı). Yalnız okunur, hiçbir şey satın alınmaz ya da öğretilmez.
+-- İkinci değer öneri şeridi için özet. API'ler _G'den, korumalı: bu istemcide yoksa nil.
+function Feat.api(name, ...)
+  local fn = _G[name]
+  if type(fn) ~= "function" then
+    return nil
+  end
+  local function pass(ok, ...)
+    if ok then
+      return ...
+    end
+  end
+  return pass(pcall(fn, ...))
+end
+
+Feat.TRAINER_MAX = 40 -- satır
+
+function Feat.trainerText()
+  local api = Feat.api
+  local n = tonumber((api("GetNumTrainerServices"))) or 0
+  if n <= 0 then
+    return nil
+  end
+  local level = tonumber((api("UnitLevel", "player"))) or 0
+  local profession = api("IsTradeskillTrainer") and true or false
+  local avail, soon, count, total = {}, {}, 0, 0
+  for i = 1, n do
+    local name, rank, kind = api("GetTrainerServiceInfo", i)
+    if type(name) == "string" and name ~= "" and (kind == "available" or kind == "unavailable") then
+      local cost = tonumber((api("GetTrainerServiceCost", i))) or 0
+      local req = tonumber((api("GetTrainerServiceLevelReq", i))) or 0
+      if kind == "available" or (req > 0 and req <= level + 2) then
+        local row = name .. ((type(rank) == "string" and rank ~= "") and (" (" .. rank .. ")") or "") .. " "
+          .. (coins(cost) or L"bedava")
+        if req > 0 then
+          row = row .. string.format(L", seviye %d", req)
+        end
+        local skill, skillLevel = api("GetTrainerServiceSkillReq", i)
+        if profession and type(skill) == "string" and skill ~= "" and tonumber(skillLevel) then
+          row = row .. ", " .. skill .. " " .. skillLevel
+        end
+        if kind == "available" then
+          count, total = count + 1, total + cost
+          avail[#avail + 1] = row
+        else
+          soon[#soon + 1] = row
+        end
+      end
+    end
+  end
+  local money = tonumber((api("GetMoney"))) or 0
+  local npc = api("UnitName", "npc")
+  local rows, more = {}, 0
+  for _, list in ipairs({ avail, soon }) do
+    for _, row in ipairs(list) do
+      if #rows < Feat.TRAINER_MAX then
+        rows[#rows + 1] = row
+      else
+        more = more + 1
+      end
+    end
+  end
+  local text = L"Eğitmen listesi" .. " (" .. (profession and L"meslek eğitmeni" or L"sınıf eğitmeni")
+    .. (type(npc) == "string" and npc ~= "" and (" " .. npc) or "") .. L", pencere açık" .. "): "
+    .. L"ALINABİLİR: " .. (#avail > 0 and table.concat(rows, "; ", 1, math.min(#avail, #rows)) or L"yok")
+  if #rows > #avail then
+    text = text .. string.format(L". %d. SEVİYEYE KADAR ALINAMAYANLAR: ", level + 2) .. table.concat(rows, "; ", #avail + 1, #rows)
+  end
+  if more > 0 then
+    text = text .. string.format(L" (+%d satır daha)", more)
+  end
+  text = text .. string.format(L". Toplam %d alınabilir, hepsi %s; paran %s.", count, coins(total) or L"bedava", coins(money) or "0")
+  -- Eğitmen penceresinin süzgeci satır gizler (GetNumTrainerServices yalnız görünenleri sayar).
+  if type(_G.GetTrainerServiceTypeFilter) == "function" then
+    for _, f in ipairs({ { "available", L" Pencerede 'alınabilir' süzgeci kapalı: liste eksik." },
+      { "unavailable", L" Pencerede 'alınamaz' süzgeci kapalı: sonra alınacaklar görünmüyor." } }) do
+      local on = api("GetTrainerServiceTypeFilter", f[1])
+      if not on or on == 0 then
+        text = text .. f[2]
+      end
+    end
+  end
+  return text, { count = count, cost = coins(total) or L"bedava", money = coins(money) or "0", profession = profession }
+end
+
+-- Craft penceresi Beast Training mi? (Classic'te Enchanting de bu pencerede.) Yerelleştirilmiş
+-- ad Beast Training büyüsünün (5149) adıyla karşılaştırılır.
+function Feat.isBeastTraining()
+  local name = Feat.api("GetCraftName") or Feat.api("GetCraftDisplaySkillLine")
+  if type(name) ~= "string" or name == "" then
+    return false
+  end
+  local bt = Feat.api("GetSpellInfo", 5149)
+  return name == (type(bt) == "string" and bt ~= "" and bt or "Beast Training")
+end
+
+-- Beast Training listesi: GetCraftInfo -> ad, rütbe, tür ("used" = pet biliyor), _, _, eğitim
+-- puanı, pet seviyesi.
+function Feat.beastText()
+  local api = Feat.api
+  if not Feat.isBeastTraining() then
+    return nil
+  end
+  local n = tonumber((api("GetNumCrafts"))) or 0
+  if n <= 0 then
+    return nil
+  end
+  local petLevel = tonumber((api("UnitLevel", "pet"))) or 0
+  local totalTP, spentTP = api("GetPetTrainingPoints")
+  totalTP = tonumber(totalTP) or 0
+  local free = totalTP - (tonumber(spentTP) or 0)
+  local learn, later, known, count, cheap = {}, {}, {}, 0, 0
+  for i = 1, n do
+    local name, rank, kind, _, _, tp, req = api("GetCraftInfo", i)
+    if type(name) == "string" and name ~= "" and kind ~= "header" then
+      local label = name .. ((type(rank) == "string" and rank ~= "") and (" (" .. rank .. ")") or "")
+      tp, req = tonumber(tp) or 0, tonumber(req) or 0
+      if kind == "used" then
+        known[#known + 1] = label
+      elseif req > petLevel then
+        later[#later + 1] = label .. string.format(L" %d eğitim puanı, pet seviyesi %d", tp, req)
+      else
+        count = count + 1
+        cheap = cheap + (tp <= free and 1 or 0)
+        learn[#learn + 1] = label .. string.format(L" %d eğitim puanı", tp)
+      end
+    end
+  end
+  local parts, left = {}, Feat.TRAINER_MAX
+  for _, g in ipairs({ { L"ÖĞRETİLEBİLİR: ", learn }, { L"PET SEVİYESİ YETMİYOR: ", later }, { L"PET BİLİYOR: ", known } }) do
+    if #g[2] > 0 and left > 0 then
+      local last = math.min(#g[2], left)
+      left = left - last
+      parts[#parts + 1] = g[1] .. table.concat(g[2], "; ", 1, last) .. (last < #g[2] and string.format(L" (+%d satır daha)", #g[2] - last) or "")
+    end
+  end
+  local text = L"Pet eğitim listesi" .. " (Beast Training" .. L", pencere açık"
+    .. string.format(L"; pet seviyesi %d, boş eğitim puanı %d / %d", petLevel, free, totalTP) .. "): "
+    .. (#parts > 0 and table.concat(parts, ". ") or L"ÖĞRETİLEBİLİR: yok") .. "."
+  return text, { count = count, affordable = cheap, free = free }
+end
+
+-- Eğitmen ya da Beast Training penceresi açıkken yazılan soruya da liste gider (öneriden
+-- sorulduysa liste zaten Feat.extra'da: iki kez gitmez).
+function Feat.trainerContext()
+  local text
+  if Feat.trainerOpen then
+    text = Feat.trainerText()
+  elseif Feat.craftOpen then
+    text = Feat.beastText()
+  end
+  if not text or (type(Feat.extra) == "string"
+      and (Feat.extra:find(L"Eğitmen listesi", 1, true) or Feat.extra:find(L"Pet eğitim listesi", 1, true))) then
+    return nil
+  end
+  return text
 end
 
 -- Banka kapları: karakterin bankası ve (varsa) hesabın ortak bankası ayrı.
@@ -1124,7 +1781,7 @@ local function attachedText(raw)
   if raw:find("[Çanta]", 1, true) then
     out[#out + 1] = safe(fullBagText) or L"ÇANTA: okunamadı"
     if DB.richContext == false then
-      out[#out + 1] = safe(gearText) -- "giyebileceğim var mı?" için kıyas (ayrıntılı bilgi kapalıyken)
+      out[#out + 1] = safe(gearText, true) -- "giyebileceğim var mı?" için kıyas (ayrıntılı bilgi kapalıyken)
     end
   end
   if raw:find("[Banka]", 1, true) then
@@ -1176,10 +1833,21 @@ end
 -- raw: sorunun linkleri temizlenmemiş hâli (eklenen görev/eşya için).
 function buildContext(raw)
   local parts = {}
+  Feat.bagStatsLeft = Feat.BAG_STATS_TOTAL -- [Çanta] ve [Banka] tek stat bütçesini paylaşır (Feat.containers)
   local fns = { locationText, characterText, targetText, questDialogText, questText, journalText }
+  fns[#fns + 1] = Feat.trainerContext -- açık eğitmen / Beast Training penceresi
   if DB.richContext ~= false then
-    for _, fn in ipairs({ xpText, moneyText, bagText, talentText, Feat.spellbook, skillText, gearText, groupText }) do
+    -- Karakter değerleri ve eşya statları yalnız gerektiğinde (Feat.gearContext); yoksa yalnız adlar.
+    local charLine, gearLine = safe(Feat.gearContext, raw)
+    for _, fn in ipairs({ xpText, moneyText, bagText, talentText, Feat.spellbook, Feat.petText, skillText, function()
+      return charLine
+    end, function()
+      return gearLine
+    end, groupText }) do
       fns[#fns + 1] = fn
+    end
+    fns[#fns + 1] = function() -- "Malzeme:" (cephane, dayanıklılık, boş yer); Feat.Watch aşağıda kurulur
+      return Feat.Watch and Feat.Watch.supplyText()
     end
   end
   if raw then
@@ -1207,6 +1875,7 @@ function buildContext(raw)
     parts[#parts + 1] = Feat.extra
     Feat.extra = nil
   end
+  Feat.bagStatsLeft = nil
   return table.concat(parts, "\n")
 end
 
@@ -1348,6 +2017,16 @@ local function displayEntry(entry)
       end
       linkLine(actionLink("bar", entry.n, 0, L"Çubuğa diz: " .. table.concat(parts, ", ")))
     end
+    -- Takip soruları: her biri kendi link satırında, tıklanınca bu sohbette sorulur (Feat.askNext).
+    if DB.followUps ~= false and type(entry.f) == "table" then
+      for i, q in ipairs(entry.f) do
+        if type(q) == "string" and q ~= "" and type(entry.fa) == "table" and entry.fa[i] then
+          linkLine("|cff6f6f6f» " .. (q:gsub("|", "")) .. "|r") -- soruldu: bir daha tıklanamaz
+        elseif type(q) == "string" and q ~= "" then
+          linkLine("|cff9a9a9a»|r " .. actionLink("ask", entry.n, i, (q:gsub("|", ""))))
+        end
+      end
+    end
     local dim = "|cff7f97b2" -- ikincil bağlantılar sönük mavi
     local star = Feat.starIndex(entry.n)
     local tags = star and Feat.tagText(DB.starred[star].tags) or ""
@@ -1366,9 +2045,10 @@ end
 -- points: { { map, x, y, label } }, quests: { { id, title, attached } } (yalnız Claude cevaplarında)
 -- shot: soruyla ekran görüntüsü gitti (yalnız oyuncu satırlarında)
 -- macros: { { name, body } }, bar: { { slot, name } } (yalnız Claude cevaplarında)
-local function record(session, kind, text, points, quests, shot, macros, bar)
+-- follow: { "soru", ... } Claude'un önerdiği takip soruları (en fazla 3, yalnız Claude cevaplarında)
+local function record(session, kind, text, points, quests, shot, macros, bar, follow)
   DB.entryCounter = (DB.entryCounter or 0) + 1
-  local entry = { k = kind, t = text, n = DB.entryCounter, p = points, q = quests, s = shot or nil, m = macros, b = bar }
+  local entry = { k = kind, t = text, n = DB.entryCounter, p = points, q = quests, s = shot or nil, m = macros, b = bar, f = follow }
   local history = session.history
   history[#history + 1] = entry
   while #history > MAX_HISTORY do
@@ -1408,6 +2088,9 @@ function Feat.memInfo(session, a, before)
   local mem = session.memInfo or {}
   local sums = tonumber(a.sums) or 0
   if before then
+    if mem.sums and sums > mem.sums then
+      session.gear = nil -- özetten sonra eski turların eşya statları yok: sıradaki soru yeniden gönderir
+    end
     if mem.sums and sums > mem.sums and (tonumber(a.sumTo) or 0) > 0 then
       record(session, "sys", string.format(L"Sohbet özetlendi: %s → %s token. Claude eski konuşmayı özetten hatırlıyor.",
         Feat.kilo(a.sumFrom), Feat.kilo(a.sumTo)))
@@ -2055,6 +2738,7 @@ local function ask(question)
 
   local id = string.format("%d%04d", time(), math.random(0, 9999))
   local sig, reset = K:RequestFields()
+  Feat.ctxSession, Feat.gearPending = session, nil -- Feat.gearContext: bu sohbete statlar gitti mi
   local payload = K.Json({
     v = 1,
     id = id,
@@ -2071,8 +2755,13 @@ local function ask(question)
     reset = reset,
     addon = VERSION,
     lang = Feat.lang(), -- cevabın dili
+    -- Takip soruları kapalı ya da cevap altı bağlantılar kapalı (sorular görünmez): uygulama
+    -- @sor kuralını göndermez.
+    nf = (DB.followUps == false or DB.answerLinks == false) or nil,
   })
-  local pending = { session = session.id, at = time(), raw = raw:find("|H", 1, true) and raw or nil, guide = guide }
+  local pending = { session = session.id, at = time(), raw = raw:find("|H", 1, true) and raw or nil, guide = guide,
+    gear = Feat.gearPending } -- cevap gelince session.gear olur (applyInbox)
+  Feat.ctxSession, Feat.gearPending = nil, nil
   if not pending.raw and Feat.trTokens(raw):find("[Görev: ", 1, true) then
     pending.raw = raw
   end
@@ -2083,6 +2772,39 @@ local function ask(question)
   end
   renderSession()
   readyStatus() -- "Claude düşünüyor" ve Vazgeç düğmesi
+end
+
+-- Takip sorusu linki: cevabın altındaki i. soruyu yazılmış gibi bu sohbette sorar.
+-- Kendiliğinden hiçbir şey sormaz; yalnız oyuncunun tıkıyla çağrılır (onLink "ask").
+-- Her soru bir kez sorulur (entry.fa): çift tık ya da tekrar tık ikinci, ücretli bir istek göndermez.
+function Feat.askNext(entry, i)
+  i = tonumber(i) or 0
+  local q = type(entry) == "table" and type(entry.f) == "table" and entry.f[i]
+  if type(q) ~= "string" or strtrim(q) == "" then
+    return false
+  end
+  if type(entry.fa) == "table" and entry.fa[i] then
+    return false
+  end
+  entry.fa = type(entry.fa) == "table" and entry.fa or {}
+  entry.fa[i] = true -- ask() sohbeti yeniden çizer: link sönük yazıya döner
+  ask(q)
+  return true
+end
+
+-- Posta kutusundaki takip soruları (a.f): en fazla 3 metin, | yok, en fazla 80 harf.
+function Feat.followList(list)
+  local out
+  for _, q in ipairs(type(list) == "table" and list or {}) do
+    if type(q) == "string" then
+      q = strtrim((q:gsub("|", ""):gsub("%s+", " ")))
+      if q ~= "" and (not out or #out < 3) then
+        out = out or {}
+        out[#out + 1] = utf8sub(q, 80)
+      end
+    end
+  end
+  return out
 end
 
 -- Uygulamanın posta kutusuna yazdığı cevaplar.
@@ -2125,8 +2847,9 @@ local function applyInbox(inbox)
           end
         end
       end
-      local quests, macros, bar
+      local quests, macros, bar, follow
       if a.ok ~= false then
+        follow = Feat.followList(a.f)
         quests = safe(relatedQuests, pending.raw, text)
         if quests and #quests == 0 then
           quests = nil
@@ -2150,7 +2873,10 @@ local function applyInbox(inbox)
         end
       end
       safe(Feat.memInfo, session, a, true)
-      record(session, a.ok == false and "err" or "claude", text, points, quests, nil, macros, bar)
+      if a.ok ~= false and type(pending.gear) == "table" and pending.gear.cid == session.cid then
+        session.gear = pending.gear -- Claude bu sohbette bu eşyaların statlarını gördü (Feat.gearContext)
+      end
+      record(session, a.ok == false and "err" or "claude", text, points, quests, nil, macros, bar, follow)
       safe(Feat.memInfo, session, a)
       toastSession, toastText = session, text
       session.updated = time()
@@ -2618,6 +3344,8 @@ local function onLink(_, data, _, button)
     end
   elseif kind == "bar" then
     Feat.placeBar(entry)
+  elseif kind == "ask" then
+    Feat.askNext(entry, tonumber(extra))
   elseif kind == "star" then
     Feat.star(entry, entrySession)
   elseif kind == "tag" then
@@ -2640,6 +3368,8 @@ local function onLinkEnter(_, data)
     setStatus(L"Ana eylem çubuğundaki tuşlara yerleştirir (dövüş dışında). Eski düzen yedeklenir, Geri al ile döner.", 0.8, 0.8, 0.8)
   elseif kind == "barundo" then
     setStatus(L"Son dizilimden önceki eylem çubuğunu geri koyar.", 0.8, 0.8, 0.8)
+  elseif kind == "ask" then
+    setStatus(L"Bu soruyu bu sohbette Claude'a sorar.", 0.8, 0.8, 0.8)
   elseif kind == "star" then
     setStatus(L"Cevabı yıldızlar (bir daha tık: kaldırır). Hepsi soldaki Yıldızlılar penceresinde.", 0.8, 0.8, 0.8)
   elseif kind == "tag" then
@@ -2903,7 +3633,9 @@ end
 
 -- key: aynı öneri ikinci kez gelirse eskisinin yerine geçer.
 -- extra: soruyla bağlama eklenecek bilgi. run: soru sormak yerine çalışır (ör. zindan kartı).
-local function offer(key, text, question, extra, run)
+-- quiet: oyuncunun yapmadığı bir şeyden doğan öneri (bekçiler); şeritte "Kaldığın yer"
+-- önerisinin önüne geçmez, onun arkasına girer.
+local function offer(key, text, question, extra, run, quiet)
   if DB.offers == false then
     return
   end
@@ -2912,20 +3644,26 @@ local function offer(key, text, question, extra, run)
       table.remove(offers, i)
     end
   end
-  table.insert(offers, 1, { key = key, text = text, question = question, extra = extra, run = run })
+  local at = quiet and offers[1] and offers[1].key == "recap" and 2 or 1
+  table.insert(offers, at, { key = key, text = text, question = question, extra = extra, run = run })
   while #offers > MAX_OFFERS do
     table.remove(offers)
   end
   updateOfferBar()
 end
 
+-- Şerit yalnız bir şey kalktıysa yeniden çizilir (toplu teslim her çanta olayında çağırır).
 local function dropOffers(prefix)
+  local removed = false
   for i = #offers, 1, -1 do
     if offers[i].key:find(prefix, 1, true) == 1 then
       table.remove(offers, i)
+      removed = true
     end
   end
-  updateOfferBar()
+  if removed then
+    updateOfferBar()
+  end
 end
 
 local function offerAsk()
@@ -2967,6 +3705,7 @@ end
 -- Görev hedefleri yeni bittiyse ("teslime hazır") öner. İlk çağrı yalnız durumu kaydeder.
 local questDone
 local function snapshotQuests()
+  local initial = questDone == nil
   local now = {}
   for _, q in ipairs(safe(questLog) or {}) do
     if q.id then
@@ -2982,6 +3721,90 @@ local function snapshotQuests()
     end
   end
   questDone = now
+  safe(Feat.batchCheck, initial)
+end
+
+-- Toplu teslim: iki ya da daha çok görev teslime hazırsa (ya da biri hazırken çantada en
+-- fazla iki yer kaldıysa) tek tek "bitti" önerileri yerine tek satır: "N görev teslime hazır:
+-- yolu planla". Tıklanınca "Rehber:" sorusu gider, Claude teslimleri, satıcıyı ve sıradaki
+-- görevleri adımlara dizer; adımlar teslim edildikçe Guide.turnedIn ile işaretlenir.
+-- Aynı sayı yeniden önerilmez (Feat.batchShown); sayı artınca yeniden çıkar. Çanta yüzünden
+-- yeniden önerme en fazla BATCH_AGAIN saniyede bir. Ayar: DB.batchOffer. Öneri anahtarı "batch".
+Feat.BATCH_BAGS, Feat.BATCH_MAX, Feat.BATCH_AGAIN = 2, 10, 10 * 60
+
+function Feat.batchCheck(initial)
+  if DB.batchOffer == false or DB.offers == false or not questDone then
+    return -- questDone yoksa görev defteri henüz okunmadı (giriş)
+  end
+  if InCombatLockdown and InCombatLockdown() then
+    -- Dövüşte sadaktaki ok her atışta çanta olayı doğurur: görev defteri dövüş bitince okunur
+    -- (Feat.onEvent, PLAYER_REGEN_ENABLED). "initial" kaybolmasın.
+    Feat.batchDeferred = (initial or Feat.batchDeferred == "initial") and "initial" or true
+    return
+  end
+  -- Ertelenen bakış dövüş dışında ilk çalışan bakışta biter: Feat.later aynı anahtarlı bekleyen
+  -- zamanlayıcıyı (ör. çanta olayının argümansız çağrısı) yeniden kurmaz, "initial" buradan okunur.
+  initial = initial or Feat.batchDeferred == "initial"
+  Feat.batchDeferred = nil
+  local ready = {}
+  for _, q in ipairs(safe(questLog) or {}) do
+    if q.done and q.title and q.title ~= "" then
+      ready[#ready + 1] = q.title
+    end
+  end
+  local n = #ready
+  local bags = Feat.Watch and Feat.Watch.readBags and safe(Feat.Watch.readBags)
+  local free = type(bags) == "table" and tonumber(bags.free) or nil
+  local tight = n >= 1 and free ~= nil and free <= Feat.BATCH_BAGS
+  local last = Feat.batchShown
+  local showing = false
+  for _, o in ipairs(offers) do
+    showing = showing or o.key == "batch"
+  end
+  if n < 2 and not tight then
+    if showing then
+      dropOffers("batch")
+    end
+    if last then
+      last.n, last.tight = math.min(last.n, n), false
+    end
+    return
+  end
+  dropOffers("done") -- tek tek "bitti" önerilerinin yerine toplu öneri
+  local now = time()
+  local more = not last or n > last.n or (tight and not last.tight and now - (last.at or 0) >= Feat.BATCH_AGAIN)
+  if initial or not more then
+    if last then
+      last.n, last.tight = math.min(last.n, n), last.tight and tight
+    else
+      Feat.batchShown = { n = n, tight = tight, at = now }
+    end
+    return
+  end
+  Feat.batchShown = { n = n, tight = tight, at = now }
+  dropOffers("watch-bags") -- bekçinin "çanta" önerisi yerine bu çıkar
+  local text
+  if tight and n == 1 then
+    text = free <= 0 and L"Görev teslime hazır, çantan dolu: yolu planla"
+      or string.format(L"Görev teslime hazır, çantada %d yer: yolu planla", free)
+  elseif tight and free <= 0 then
+    text = string.format(L"%d görev teslime hazır, çantan dolu: yolu planla", n)
+  elseif tight then
+    text = string.format(L"%d görev teslime hazır, çantada %d yer: yolu planla", n, free)
+  else
+    text = string.format(L"%d görev teslime hazır: yolu planla", n)
+  end
+  local list = {}
+  for i = 1, math.min(n, Feat.BATCH_MAX) do
+    list[i] = L"[Görev: " .. ready[i] .. "]"
+  end
+  local question = L"Rehber: Bu görevlerin hedeflerini bitirdim, teslime hazırlar: " .. table.concat(list, " ") .. ". "
+  if free then
+    question = question .. string.format(L"Çantamda %d boş yer var. ", free)
+  end
+  question = question
+    .. L"Teslimleri en kısa yol sırasına diz, her teslim adımına görevin adını yaz. Yolda satıcı ya da tamirci gerekiyorsa araya koy; teslimden sonra o NPC'lerden alınabilecek sıradaki görevleri de ekle."
+  offer("batch", text, question)
 end
 
 local lastZone, lastInstance, lastDeathOffer
@@ -3073,6 +3896,7 @@ local function onGameEvent(event, ...)
     safe(Guide.turnedIn, questID)
     dropOffers("done" .. tostring(questID))
     dropOffers("quest" .. tostring(questID))
+    dropOffers("batch") -- toplu teslim başladı; sayı azaldıkça yeniden önerilmez
   elseif event == "QUEST_LOG_UPDATE" then
     if not snapshotQueued then
       snapshotQueued = true
@@ -3106,20 +3930,612 @@ local function onGameEvent(event, ...)
   end
 end
 
+-- Görev ödülü önerisi: teslim penceresinde (QUEST_COMPLETE) birden fazla ödül varsa şeride
+-- "hangisi daha iyi?" düşer; tıklanınca seçenekler, o yuvada giyilenle birlikte soruya eklenir.
+-- Seçimi oyuncu yapar (GetQuestReward çağrılmaz). Eşya bilgisi ilk karede gelmeyebilir: yarım
+-- saniye arayla en fazla üç deneme daha. Pencere kapanınca (QUEST_FINISHED) öneri kalkar.
+function Feat.rewardOffer(try)
+  try = try or 0
+  if not Feat.rewardOpen then
+    return
+  end
+  local text, missing = Feat.rewardText()
+  if not text then
+    return
+  end
+  if missing and try < 3 and C_Timer and C_Timer.After then
+    C_Timer.After(0.5, function()
+      safe(Feat.rewardOffer, try + 1)
+    end)
+    return
+  end
+  local id = 0
+  if type(GetQuestID) == "function" then
+    local ok, v = pcall(GetQuestID)
+    id = ok and tonumber(v) or 0
+  end
+  offer(
+    "reward" .. id,
+    L"Ödül seç: hangisi bana daha iyi?",
+    L"Görev ödülü seçenekleri bağlamda. Sınıfıma, seviyeme ve giydiklerime göre birini net seç, nedenini tek cümleyle söyle.",
+    text
+  )
+end
+
+function Feat.rewardEvent(event)
+  if event == "QUEST_COMPLETE" then
+    Feat.rewardOpen = true
+    Feat.rewardOffer(0)
+  elseif event == "QUEST_FINISHED" then
+    Feat.rewardOpen = nil
+    dropOffers("reward")
+  end
+end
+
 local function startOffers()
   local f = CreateFrame("Frame")
   for _, e in ipairs({
     "PLAYER_LEVEL_UP", "QUEST_ACCEPTED", "QUEST_TURNED_IN", "QUEST_LOG_UPDATE",
     "PLAYER_DEAD", "ZONE_CHANGED_NEW_AREA", "PLAYER_ENTERING_WORLD",
+    "QUEST_COMPLETE", "QUEST_FINISHED", -- görev ödülü seçici (Feat.rewardEvent)
   }) do
     pcall(f.RegisterEvent, f, e)
   end
   f:SetScript("OnEvent", function(_, event, ...)
+    if event == "QUEST_COMPLETE" or event == "QUEST_FINISHED" then
+      safe(Feat.rewardEvent, event)
+      return
+    end
     safe(onGameEvent, event, ...)
   end)
   C_Timer.After(2, function()
     safe(snapshotQuests) -- başlangıç durumu: girişte "bitti" önerisi çıkmasın
     safe(checkPlace, true)
+  end)
+end
+
+---------------------------------------------------------------------------
+-- Sessiz bekçiler: pet'in mutluluğu, cephane, ekipman dayanıklılığı, çantadaki boş yer,
+-- harcanmamış yetenek puanı. Claude'a sormadan okunur; eşik geçilince öneri şeridine tek
+-- satır düşer (tıklanırsa bağlamla sorulur, tıklanmazsa hiçbir şey gitmez). Her kural
+-- karakter başına en fazla yarım saatte bir önerilir (DB.watchSeen); durum düzelince öneri
+-- şeritten kalkar. Dövüşte bakılmaz, dövüş bitince bakılır. Hiçbir şey satın alınmaz,
+-- kullanılmaz. Ayar: DB.watchers. Öneri anahtarları "watch-<kural>".
+-- (Dosya düzeyinde yeni yerel ad yok: hepsi Feat.Watch'ta.)
+---------------------------------------------------------------------------
+
+-- AMMO_LOW bir destenin (200) yarısı: tek deste taşıyan avcı ilk atışta uyarılmasın.
+-- TALENT_WAIT: yeni yetenek puanı seviye önerisinde zaten soruluyor; bekçi yalnız bu kadar
+-- süre harcanmadan kalırsa (ya da girişte) önerir.
+-- MAX_NEW: bir bakışta en fazla bu kadar yeni öneri (girişte beş öneri birden şeridi doldurmasın);
+-- kalanlar sıradaki bakışta (olayla ya da MORE_AFTER saniye sonra) kural sırasıyla gelir.
+Feat.Watch = { COOLDOWN = 30 * 60, AMMO_LOW = 100, DURABILITY_LOW = 25, BAGS_LOW = 2, TALENT_WAIT = 10 * 60,
+  MAX_NEW = 2, MORE_AFTER = 5 * 60 }
+
+-- Menzilli silahın alt sınıfı (GetItemInfo'nun 13. değeri, sınıf 2 = silah) -> istediği cephane.
+Feat.Watch.AMMO_WEAPONS = { [2] = "arrow", [18] = "arrow", [3] = "bullet" }
+
+-- API _G'den alınıp korumalı çağrılır: bu istemcide yoksa ya da hata verirse nil.
+function Feat.Watch.call(name, ...)
+  local fn = _G[name]
+  if type(fn) ~= "function" then
+    return nil
+  end
+  local ok, a, b, c = pcall(fn, ...)
+  if ok then
+    return a, b, c
+  end
+end
+
+-- Okuyucular durum tablosu döner; yoksa nil ve neden: "none" (gerekmiyor: pet yok,
+-- silah cephane istemiyor...) ya da "api" (bu istemcide okunamıyor).
+function Feat.Watch.readPet()
+  local W = Feat.Watch
+  if type(_G.GetPetHappiness) ~= "function" then
+    return nil, "api"
+  end
+  local hasUI = W.call("HasPetUI")
+  if not W.call("UnitExists", "pet") or (type(_G.HasPetUI) == "function" and not hasUI) then
+    return nil, "none"
+  end
+  local happy, damage = W.call("GetPetHappiness")
+  if type(happy) ~= "number" then
+    return nil, "none" -- mutluluğu olmayan pet (ör. büyücü cini)
+  end
+  return { happy = happy, damage = type(damage) == "number" and damage or nil }
+end
+
+function Feat.Watch.itemInfo(link)
+  local info = (C_Item and C_Item.GetItemInfo) or _G.GetItemInfo
+  if type(info) ~= "function" or type(link) ~= "string" then
+    return {}
+  end
+  -- r[1] = pcall sonucu; r[8] alt tür adı, r[13] sınıf, r[14] alt sınıf
+  local r = { pcall(info, link) }
+  return r[1] and r or {}
+end
+
+function Feat.Watch.readAmmo()
+  local W = Feat.Watch
+  if type(_G.GetInventoryItemCount) ~= "function" or type(_G.GetInventoryItemLink) ~= "function" then
+    return nil, "api"
+  end
+  local ranged = W.call("GetInventoryItemLink", "player", 18)
+  local _, class = W.call("UnitClass", "player")
+  local need
+  if type(ranged) == "string" then
+    local r = W.itemInfo(ranged)
+    if r[13] == 2 then
+      need = W.AMMO_WEAPONS[r[14]] or false -- atılan silah, asa: cephane istemez
+    elseif type(r[8]) == "string" and r[8] ~= "" then
+      local sub = r[8]:lower()
+      need = sub:find("bow") and "arrow" or sub:find("gun") and "bullet" or false
+    end
+  end
+  if need == nil then -- silah henüz önbellekte değil: avcıysa cephane ister say
+    need = type(ranged) == "string" and class == "HUNTER" and "any" or false
+  end
+  if not need then
+    return nil, "none"
+  end
+  local ammo = W.call("GetInventoryItemLink", "player", 0)
+  ammo = type(ammo) == "string" and ammo or nil
+  -- hunter: azalan/eksik cephane yalnız avcıya önerilir (savaşçı, haydut yay/tüfeği çekmek için taşır)
+  local state = { need = need, count = 0, name = ammo and ammo:match("%[(.-)%]") or nil, hunter = class == "HUNTER" }
+  if ammo then
+    state.count = tonumber((W.call("GetInventoryItemCount", "player", 0))) or 0
+    local r = W.itemInfo(ammo)
+    if need ~= "any" and r[13] == 6 then -- 6 = cephane; alt sınıf 2 ok, 3 mermi
+      local kind = r[14] == 2 and "arrow" or r[14] == 3 and "bullet" or nil
+      state.mismatch = kind ~= nil and kind ~= need or nil
+    end
+  end
+  return state
+end
+
+function Feat.Watch.ammoNoun(need)
+  return need == "arrow" and L"ok" or need == "bullet" and L"mermi" or L"ok ya da mermi"
+end
+
+function Feat.Watch.readDurability()
+  local W = Feat.Watch
+  if type(_G.GetInventoryItemDurability) ~= "function" then
+    return nil, "api"
+  end
+  local low
+  for slot = 1, 18 do
+    local cur, max = W.call("GetInventoryItemDurability", slot)
+    if type(cur) == "number" and type(max) == "number" and max > 0 then
+      local pct = math.floor(cur / max * 100)
+      if not low or pct < low.pct then
+        low = { pct = pct, slot = slot }
+      end
+    end
+  end
+  if not low then
+    return nil, "none"
+  end
+  local link = W.call("GetInventoryItemLink", "player", low.slot)
+  low.name = type(link) == "string" and link:match("%[(.-)%]") or nil
+  -- Silah mı zırh mı: eşya sınıfı (2 silah, 4 zırh; kalkan zırhtır); önbellekte yoksa yuvaya
+  -- göre (16 ana el, 18 menzilli silah; 17 yan el kalkan da olabilir: bilinmiyor).
+  local class = W.itemInfo(link)[13]
+  if class == 2 or class == 4 then
+    low.weapon = class == 2
+  elseif low.slot == 16 or low.slot == 18 then
+    low.weapon = true
+  elseif low.slot ~= 17 then
+    low.weapon = false
+  end
+  return low
+end
+
+-- Yalnız genel çantalar: sadak ve özel çantaların (tür ~= 0) yeri sayılmaz.
+function Feat.Watch.readBags()
+  local getFree = (C_Container and C_Container.GetContainerNumFreeSlots) or _G.GetContainerNumFreeSlots
+  if type(getFree) ~= "function" then
+    return nil, "api"
+  end
+  local free, seen = 0, false
+  for _, bag in ipairs(Feat.bagIDs()) do
+    local ok, n, family = pcall(getFree, bag)
+    if ok and type(n) == "number" and (family == nil or family == 0) then
+      free, seen = free + n, true
+    end
+  end
+  if not seen then
+    return nil, "api"
+  end
+  return { free = free }
+end
+
+function Feat.Watch.readTalent()
+  local n = Feat.Watch.call("UnitCharacterPoints", "player")
+  if type(n) ~= "number" then
+    return nil, "api"
+  end
+  return { points = n }
+end
+
+-- Bağlama giden kısa satır (ayrıntılı karakter bilgisi açıkken her soruyla).
+function Feat.Watch.supplyText()
+  local W = Feat.Watch
+  local parts = {}
+  local a = safe(W.readAmmo)
+  if a then
+    parts[#parts + 1] = (a.name and string.format(L"cephane %d %s", a.count, a.name) or L"cephane takılı değil")
+      .. (a.mismatch and string.format(L" (silaha uymuyor, %s gerekir)", W.ammoNoun(a.need)) or "")
+  end
+  local d = safe(W.readDurability)
+  if d then
+    parts[#parts + 1] = string.format(L"en düşük dayanıklılık %%%d (%s)", d.pct, d.name or "?")
+  end
+  local b = safe(W.readBags)
+  if b then
+    parts[#parts + 1] = string.format(L"genel çantalarda %d boş yer", b.free)
+  end
+  if #parts == 0 then
+    return nil
+  end
+  return L"Malzeme: " .. table.concat(parts, "; ")
+end
+
+-- test(durum) -> şerit yazısı, soru (sorun yoksa nil). show(durum): /ai test satırı.
+-- extra: ayrıntılı bilgi kapalıyken soruya eklenen satır. every: kendi bekleme süresi.
+Feat.Watch.RULES = {
+  {
+    key = "pet",
+    read = Feat.Watch.readPet,
+    extra = function()
+      return Feat.petText()
+    end,
+    test = function(s)
+      if s.happy == 1 then
+        return s.damage and string.format(L"Pet'in mutsuz (hasar %%%d): besle", s.damage) or L"Pet'in mutsuz: besle",
+          L"[Çanta] Pet'im mutsuz, verdiği hasar düştü. Neyle beslemeliyim? Çantamda yediği bir yiyecek var mı, yoksa nereden bulurum?"
+      end
+    end,
+    show = function(s)
+      return string.format(L"mutluluk %d/3", s.happy)
+    end,
+    none = function()
+      return L"pet yok"
+    end,
+  },
+  {
+    key = "ammo",
+    read = Feat.Watch.readAmmo,
+    extra = function()
+      return Feat.Watch.supplyText()
+    end,
+    test = function(s)
+      local W = Feat.Watch
+      local noun = W.ammoNoun(s.need)
+      if not s.name or s.count <= 0 then
+        if not s.hunter then
+          return nil -- avcı değil: menzilli silah çoğu zaman yalnız özellikleri için takılı
+        end
+        return L"Cephane takılı değil: menzilli silah ateş edemez",
+          string.format(L"[Çanta] Menzilli silahıma takılı cephane yok (silahım %s kullanıyor). Çantamda uygun cephane var mı, yoksa en yakın nereden alırım?", noun)
+      elseif s.mismatch then
+        return string.format(L"%s silahına uymuyor: %s gerekir", s.name, noun),
+          string.format(L"[Çanta] Takılı cephanem (%s) silahıma uymuyor, silahım %s kullanıyor. Çantamda uygun cephane var mı, yoksa en yakın nereden alırım?", s.name, noun)
+      elseif s.hunter and s.count < W.AMMO_LOW then
+        return string.format(L"Cephane azaldı: %d %s kaldı", s.count, s.name),
+          string.format(L"Cephanem azaldı (%d %s kaldı, silahım %s kullanıyor). Seviyeme uygun cephaneyi nereden alırım, en yakın satıcı nerede, kaç tane almalıyım?", s.count, s.name, noun)
+      end
+    end,
+    show = function(s)
+      return s.name and string.format("%d %s", s.count, s.name) or L"takılı değil"
+    end,
+    none = function()
+      return L"silah cephane istemiyor"
+    end,
+  },
+  {
+    key = "durability",
+    read = Feat.Watch.readDurability,
+    extra = function()
+      return Feat.Watch.supplyText()
+    end,
+    test = function(s)
+      if s.pct < Feat.Watch.DURABILITY_LOW then
+        local strip = s.weapon == true and L"Silahın %%%d: tamirci nerede?"
+          or s.weapon == false and L"Zırhın %%%d: tamirci nerede?" or L"Ekipmanın %%%d: tamirci nerede?"
+        return string.format(strip, s.pct),
+          string.format(L"Ekipmanımın dayanıklılığı düştü, en kötüsü %s: %%%d. En yakın tamirci nerede, tamir yaklaşık ne tutar?", s.name or "?", s.pct)
+      end
+    end,
+    show = function(s)
+      return string.format(L"en düşük %%%d", s.pct)
+    end,
+    none = function()
+      return L"dayanıklı eşya takılı değil"
+    end,
+  },
+  {
+    key = "bags",
+    read = Feat.Watch.readBags,
+    test = function(s)
+      if s.free <= 0 then
+        return L"Çantan dolu",
+          L"[Çanta] Çantam doldu. Neyi satabilirim, neyi atabilirim, neyi bankaya koymalıyım?"
+      elseif s.free <= Feat.Watch.BAGS_LOW then
+        return string.format(L"Çantada %d yer kaldı", s.free),
+          string.format(L"[Çanta] Çantamda yalnız %d boş yer kaldı. Neyi satabilirim, neyi atabilirim, neyi bankaya koymalıyım?", s.free)
+      end
+    end,
+    show = function(s)
+      return string.format(L"%d boş yer", s.free)
+    end,
+  },
+  {
+    key = "talent",
+    read = Feat.Watch.readTalent,
+    every = 2 * 60 * 60, -- bilerek bekletilen puan için daha seyrek
+    test = function(s)
+      local W = Feat.Watch
+      if s.points <= 0 then
+        W.talentSince = nil
+        return nil
+      end
+      local now = time()
+      -- Girişte bekleyen puan eski: hemen önerilebilir. Yeni puan (seviye atlayınca) önce
+      -- TALENT_WAIT kadar bekler; seviye önerisi şeritteyken hiç önerilmez (o da soruyor).
+      W.talentSince = W.talentSince or (W.login and now - W.TALENT_WAIT) or now
+      if now - W.talentSince < W.TALENT_WAIT or W.shownPrefix("level") then
+        return nil
+      end
+      return string.format(L"%d harcanmamış yetenek puanın var", s.points),
+        string.format(L"%d harcanmamış yetenek puanım var. Sınıfıma ve seviyeme göre hangi ağaçta hangi yeteneğe vermeliyim?", s.points)
+    end,
+    show = function(s)
+      return string.format(L"%d harcanmamış puan", s.points)
+    end,
+  },
+}
+
+function Feat.Watch.shown(key)
+  for _, o in ipairs(offers) do
+    if o.key == key then
+      return true
+    end
+  end
+  return false
+end
+
+function Feat.Watch.shownPrefix(prefix)
+  for _, o in ipairs(offers) do
+    if type(o.key) == "string" and o.key:find(prefix, 1, true) == 1 then
+      return true
+    end
+  end
+  return false
+end
+
+function Feat.Watch.check()
+  local W = Feat.Watch
+  if DB.watchers == false or DB.offers == false then
+    return
+  end
+  if InCombatLockdown and InCombatLockdown() then
+    W.deferred = true -- PLAYER_REGEN_ENABLED yeniden bakar
+    return
+  end
+  W.deferred = nil
+  DB.watchSeen = DB.watchSeen or {}
+  local seen = DB.watchSeen[charKey()] or {}
+  DB.watchSeen[charKey()] = seen
+  local now = time()
+  local added, held = 0, false
+  for _, rule in ipairs(W.RULES) do
+    local id = "watch-" .. rule.key
+    local s = safe(rule.read)
+    local text, question
+    if rule.key == "pet" then
+      W.lastHappy = s and s.happy or 0 -- onEvent mutluluk değişmedikçe yeniden baktırmaz
+    end
+    if s then
+      text, question = safe(rule.test, s)
+    end
+    if text and rule.key == "bags" and W.shown("batch") then
+      text = nil -- toplu teslim önerisi çantayı da söylüyor; ikisi birden çıkmasın
+    end
+    if not text then
+      if W.shown(id) then
+        dropOffers(id)
+      end
+    elseif not W.shown(id) and now - (seen[rule.key] or 0) >= (rule.every or W.COOLDOWN) then
+      if added >= W.MAX_NEW then
+        held = true -- bekleme süresi harcanmaz; sıradaki bakışta gelir
+      else
+        added = added + 1
+        seen[rule.key] = now
+        local extra = rule.extra and DB.richContext == false and safe(rule.extra) or nil
+        offer(id, text, question, extra, nil, true)
+      end
+    end
+  end
+  if held then
+    Feat.later("watch-more", W.MORE_AFTER, W.check)
+  end
+end
+
+function Feat.Watch.onEvent(event, unit, kind)
+  local W = Feat.Watch
+  if DB.watchers == false or DB.offers == false then
+    return -- ayar açılınca kendisi bakar
+  end
+  if (event == "UNIT_HAPPINESS" or event == "UNIT_POWER_UPDATE") and unit ~= "pet" then
+    return
+  end
+  if event == "UNIT_POWER_UPDATE" and kind ~= nil and kind ~= "HAPPINESS" then
+    return -- pet'in odağı sürekli dolar; yalnız mutluluk
+  end
+  if event == "UNIT_HAPPINESS" or event == "UNIT_POWER_UPDATE" then
+    -- Mutluluk her tikte olay doğurur: yalnız seviyesi (1/2/3) değişince bütün kurallara bakılır.
+    local s = safe(W.readPet)
+    if (s and s.happy or 0) == W.lastHappy then
+      return
+    end
+  end
+  if (event == "UNIT_INVENTORY_CHANGED" or event == "UNIT_PET") and unit ~= "player" then
+    return
+  end
+  Feat.later("watch", 2, Feat.Watch.check)
+end
+
+-- /ai test: her kural için okunan değer, "gerekmiyor" ya da "okunamadı".
+function Feat.Watch.report(add)
+  local names = { pet = L"Bekçi: pet", ammo = L"Bekçi: cephane", durability = L"Bekçi: dayanıklılık", bags = L"Bekçi: çanta",
+    talent = L"Bekçi: yetenek puanı" }
+  for _, rule in ipairs(Feat.Watch.RULES) do
+    local s, why = safe(rule.read)
+    local detail
+    if s then
+      detail = safe(rule.show, s) or "?"
+    elseif why == "none" then
+      detail = rule.none and safe(rule.none) or L"gerekmiyor"
+    else
+      detail = L"okunamadı"
+    end
+    if DB.watchers == false then
+      detail = detail .. L" (bekçiler kapalı)"
+    end
+    add(s and true or why == "none" and "info" or false, names[rule.key] or rule.key, detail)
+  end
+end
+
+function Feat.Watch.start()
+  local f = CreateFrame("Frame")
+  -- Birim olayları yalnız ilgili birim için (RegisterUnitEvent): yoksa her birimin (hedef, grup,
+  -- isim plakaları) güç tiki işleyiciye gelirdi. Bu istemcide yoksa RegisterEvent + onEvent süzgeci.
+  local units = { UNIT_HAPPINESS = "pet", UNIT_POWER_UPDATE = "pet", UNIT_PET = "player", UNIT_INVENTORY_CHANGED = "player" }
+  for _, e in ipairs({ "UNIT_HAPPINESS", "UNIT_POWER_UPDATE", "UNIT_PET", "UPDATE_INVENTORY_DURABILITY",
+    "UNIT_INVENTORY_CHANGED", "BAG_UPDATE_DELAYED", "CHARACTER_POINTS_CHANGED", "PLAYER_LEVEL_UP",
+    "PLAYER_REGEN_ENABLED" }) do
+    local ok = units[e] and type(f.RegisterUnitEvent) == "function" and pcall(f.RegisterUnitEvent, f, e, units[e])
+    if not ok then
+      pcall(f.RegisterEvent, f, e)
+    end
+  end
+  f:SetScript("OnEvent", function(_, event, unit, kind)
+    safe(Feat.Watch.onEvent, event, unit, kind)
+  end)
+  C_Timer.After(10, function()
+    Feat.Watch.login = true -- girişteki ilk bakış: bekleyen yetenek puanı beklemeden önerilir
+    safe(Feat.Watch.check)
+    Feat.Watch.login = nil
+  end)
+end
+
+---------------------------------------------------------------------------
+-- Eğitmen danışmanı: eğitmen penceresi (TRAINER_SHOW) açılınca alınabilecek büyü varsa
+-- şeride "Eğitmen: N yeni büyü (toplam X, sende Y)" düşer; Beast Training penceresi
+-- (CRAFT_SHOW) açılınca pet'in öğrenebileceği rütbe varsa "Pet eğitimi: ...". Tıklanınca
+-- eğitmenin gerçek listesi ve para bağlamla sorulur. Pencere kapanınca öneri kalkar.
+-- Hiçbir şey satın alınmaz ya da öğretilmez (BuyTrainerService, DoCraft çağrılmaz).
+-- Liste Feat.trainerText / Feat.beastText (oyun bağlamı bloğunda). Öneri anahtarları
+-- "trainer" ve "beasttrain".
+---------------------------------------------------------------------------
+
+Feat.Trainer = { DELAY = 0.3 }
+
+function Feat.Trainer.shown(key)
+  for _, o in ipairs(offers) do
+    if o.key == key then
+      return true
+    end
+  end
+  return false
+end
+
+function Feat.Trainer.offerTrainer()
+  if not Feat.trainerOpen then
+    return
+  end
+  local text, info = Feat.trainerText()
+  if not text or not info or info.count <= 0 then
+    dropOffers("trainer")
+    return
+  end
+  Feat.Trainer.offered = true
+  DB.trainerSeen = DB.trainerSeen or {}
+  DB.trainerSeen[charKey()] = { count = info.count, at = time(), profession = info.profession or nil }
+  local strip, question
+  if info.profession then
+    strip = L"Meslek eğitmeni: %d yeni tarif (toplam %s, sende %s). Hangilerini alayım?"
+    question = L"Meslek eğitmeninin listesi bağlamda. Hangi tarifleri hangi sırayla alayım? Önce paramın yettiklerini ve becerimi en çok yükseltenleri söyle; bekleyebilecekler hangileri?"
+  else
+    strip = L"Eğitmen: %d yeni büyü (toplam %s, sende %s). Hangilerini alayım?"
+    question = L"Eğitmenin listesi bağlamda. Sınıfıma ve seviyeme göre hangilerini hangi sırayla alayım? Önce paramın yettiklerini söyle; bekleyebilecekler hangileri?"
+  end
+  offer("trainer", string.format(strip, info.count, info.cost, info.money), question, text)
+end
+
+function Feat.Trainer.offerBeast()
+  if not Feat.craftOpen then
+    return
+  end
+  local text, info = Feat.beastText()
+  if not text or not info or info.count <= 0 then
+    dropOffers("beasttrain")
+    return
+  end
+  Feat.Trainer.craftOffered = true
+  offer(
+    "beasttrain",
+    string.format(L"Pet eğitimi: %d yeni rütbe, %d boş eğitim puanı. Hangilerini öğreteyim?", info.count, info.free),
+    L"Beast Training listesi bağlamda. Pet'imin boş eğitim puanıyla hangi rütbeleri hangi sırayla öğreteyim? Puanı yetmeyenleri ve bekleyebilecekleri ayrıca söyle.",
+    text
+  )
+end
+
+-- UPDATE olayları (satın alınca, süzgeç değişince) yalnız öneri hâlâ şeritteyse ya da bu
+-- açılışta henüz öneri çıkmadıysa (liste geç geldi) yeniden bakar: kapatılan öneri geri gelmez.
+function Feat.Trainer.onEvent(event)
+  local T = Feat.Trainer
+  if event == "TRAINER_SHOW" then
+    Feat.trainerOpen, T.offered = true, nil
+    Feat.later("trainer", T.DELAY, T.offerTrainer)
+  elseif event == "TRAINER_UPDATE" then
+    if Feat.trainerOpen and (not T.offered or T.shown("trainer")) then
+      Feat.later("trainer", T.DELAY, T.offerTrainer)
+    end
+  elseif event == "TRAINER_CLOSED" then
+    Feat.trainerOpen, T.offered = nil, nil
+    dropOffers("trainer")
+  elseif event == "CRAFT_SHOW" then
+    Feat.craftOpen, T.craftOffered = true, nil
+    Feat.later("beasttrain", T.DELAY, T.offerBeast)
+  elseif event == "CRAFT_UPDATE" then
+    if Feat.craftOpen and (not T.craftOffered or T.shown("beasttrain")) then
+      Feat.later("beasttrain", T.DELAY, T.offerBeast)
+    end
+  elseif event == "CRAFT_CLOSE" then
+    Feat.craftOpen, T.craftOffered = nil, nil
+    dropOffers("beasttrain")
+  end
+end
+
+-- /ai test: eğitmen API'si var mı, son görülen eğitmen.
+function Feat.Trainer.report(add)
+  local has = type(_G.GetNumTrainerServices) == "function" and type(_G.GetTrainerServiceInfo) == "function"
+  local craft = type(_G.GetNumCrafts) == "function" and type(_G.GetCraftInfo) == "function"
+  local seen = DB.trainerSeen and DB.trainerSeen[charKey()]
+  local detail = not has and L"eğitmen API'si yok"
+    or seen and string.format(L"son eğitmen %s: %d yeni", date("%d.%m %H:%M", seen.at or 0), seen.count or 0)
+    or L"var (eğitmen penceresini aç)"
+  add("info", L"Eğitmen danışmanı", detail .. (craft and L"; Beast Training okunabilir" or L"; Beast Training okunamıyor"))
+end
+
+function Feat.Trainer.start()
+  local f = CreateFrame("Frame")
+  for _, e in ipairs({ "TRAINER_SHOW", "TRAINER_UPDATE", "TRAINER_CLOSED", "CRAFT_SHOW", "CRAFT_UPDATE", "CRAFT_CLOSE" }) do
+    pcall(f.RegisterEvent, f, e)
+  end
+  f:SetScript("OnEvent", function(_, event)
+    safe(Feat.Trainer.onEvent, event)
   end)
 end
 
@@ -3887,6 +5303,25 @@ function Feat.selfTest()
   add(kinds ~= nil, L"Çanta", kinds and (kinds .. L" çeşit eşya") or L"okunamadı")
   local _, spells = safe(Feat.spellbook)
   add((spells or 0) > 0, L"Yetenek kitabı", spells and (spells .. L" büyü") or L"okunamadı")
+  local pet = safe(Feat.petText)
+  add("info", L"Pet durumu", pet and (pet:find(L"yediği: ", 1, true) and L"okundu (yemek türleriyle)" or L"okundu")
+    or L"pet yok ya da okunamadı")
+  -- Bağlama giden satırın kendisiyle sayılır (gömlek gibi listede olmayan yuvalar sayılmaz);
+  -- GEAR_MAX'e sığmayan eşya "statı yazılan"dan düşer.
+  local withStats, worn = 0, 0
+  if Feat.gearTest then
+    local w, c = safe(Feat.gearTest)
+    withStats, worn = tonumber(w) or 0, tonumber(c) or 0
+  end
+  local charStats = Feat.charStats and safe(Feat.charStats)
+  add(worn == 0 and "info" or (withStats > 0 and charStats ~= nil), L"Eşya statları", string.format(
+    L"giyili eşya: %d, statıyla giden: %d; karakter değerleri %s", worn, withStats, charStats and L"okundu" or L"okunamadı"))
+  if Feat.Watch then
+    safe(Feat.Watch.report, add) -- sessiz bekçiler: kural başına bir satır
+  end
+  if Feat.Trainer then
+    safe(Feat.Trainer.report, add) -- eğitmen danışmanı
+  end
   local own, shared = Feat.bankIDs()
   local inv = (DB.inv or {})[charKey()]
   add("info", L"Banka", string.format(L"%d kap%s; %s", #own, #shared > 0 and (L", hesap bankası " .. #shared .. L" sekme") or "",
@@ -4639,6 +6074,13 @@ function Feat.onEvent(event, arg)
       Feat.later("bank", 2, Feat.saveBank)
     end
     Feat.later("bags", 30, Feat.saveBags)
+    Feat.later("batch", 3, Feat.batchCheck) -- toplu teslim: çanta dolmak üzereyken
+  elseif event == "PLAYER_REGEN_ENABLED" then
+    if Feat.batchDeferred then -- dövüşte ertelenen toplu teslim bakışı
+      -- Feat.batchDeferred batchCheck'te silinir: bekleyen "batch" zamanlayıcısı varsa o çalışır
+      -- ve "initial"ı yine görür.
+      Feat.later("batch", 1, Feat.batchCheck)
+    end
   elseif event == "PLAYER_LOGOUT" then
     safe(Feat.saveBags)
     DB.seen = DB.seen or {}
@@ -4649,7 +6091,7 @@ end
 function Feat.start()
   local f = CreateFrame("Frame")
   for _, e in ipairs({ "BANKFRAME_OPENED", "BANKFRAME_CLOSED", "PLAYER_INTERACTION_MANAGER_FRAME_SHOW",
-    "PLAYER_INTERACTION_MANAGER_FRAME_HIDE", "BAG_UPDATE_DELAYED", "PLAYER_LOGOUT" }) do
+    "PLAYER_INTERACTION_MANAGER_FRAME_HIDE", "BAG_UPDATE_DELAYED", "PLAYER_REGEN_ENABLED", "PLAYER_LOGOUT" }) do
     pcall(f.RegisterEvent, f, e)
   end
   f:SetScript("OnEvent", function(_, event, arg)
@@ -4659,6 +6101,12 @@ function Feat.start()
     safe(Feat.recap)
     safe(Feat.saveBags)
   end)
+  if Feat.Watch then
+    safe(Feat.Watch.start) -- sessiz bekçiler: pet, cephane, dayanıklılık, çanta, yetenek puanı
+  end
+  if Feat.Trainer then
+    safe(Feat.Trainer.start) -- eğitmen danışmanı: eğitmen ve Beast Training pencereleri
+  end
 end
 
 end -- 0.6 özellikleri
@@ -4829,6 +6277,18 @@ Feat.SETTINGS = {
           renderSession()
         end,
       },
+      {
+        kind = "check",
+        label = "Takip soruları",
+        help = "Cevabın altında Claude'un önerdiği en fazla 3 kısa soru; tıklayınca o soru bu sohbette sorulur. Cevap altı bağlantılar da açık olmalı. Kapalıyken Claude'dan istenmez, eski cevaplardakiler de gizlenir.",
+        get = function()
+          return DB.followUps ~= false
+        end,
+        set = function(on)
+          DB.followUps = on
+          renderSession()
+        end,
+      },
     },
   },
   {
@@ -4870,7 +6330,7 @@ Feat.SETTINGS = {
       {
         kind = "check",
         label = "Ayrıntılı karakter bilgisi",
-        help = "Deneyim, para, çanta özeti, yetenekler, yetenek kitabındaki büyüler, beceriler, ekipman ve grup her soruyla gider. Kapalıyken yalnız yer, seviye, sınıf, hedef ve görev defteri gider.",
+        help = "Deneyim, para, çanta özeti, yetenekler, yetenek kitabındaki büyüler, pet durumu, beceriler, karakter değerleri, statlarıyla ekipman ve grup her soruyla gider. Kapalıyken yalnız yer, seviye, sınıf, hedef ve görev defteri gider.",
         get = function()
           return DB.richContext ~= false
         end,
@@ -4881,7 +6341,7 @@ Feat.SETTINGS = {
       {
         kind = "check",
         label = "Akıllı öneriler",
-        help = "Seviye atlayınca, görev alınca, yeni bölgeye ya da zindana girince sohbetin altında soru önerisi. Kendiliğinden hiçbir şey sorulmaz.",
+        help = "Seviye atlayınca, görev alınca, yeni bölgeye ya da zindana girince, görev ödülü seçerken ve eğitmen penceresi açılınca sohbetin altında soru önerisi. Bekçiler ve toplu teslim de bu açıkken çalışır. Kendiliğinden hiçbir şey sorulmaz.",
         get = function()
           return DB.offers ~= false
         end,
@@ -4891,6 +6351,38 @@ Feat.SETTINGS = {
             wipe(offers)
           end
           updateOfferBar()
+        end,
+      },
+      {
+        kind = "check",
+        label = "Bekçiler",
+        help = "Claude'a sormadan pet'in mutluluğuna, cephaneye, ekipmanın dayanıklılığına, çantadaki boş yere ve harcanmamış yetenek puanına bakar; sorun olunca sohbetin altında tek satır öneri çıkar (her biri en fazla yarım saatte bir, bir seferde en fazla iki). Akıllı öneriler açıkken çalışır. Tıklamazsan hiçbir şey sorulmaz.",
+        get = function()
+          return DB.watchers ~= false
+        end,
+        set = function(on)
+          DB.watchers = on
+          if on then
+            safe(Feat.Watch.check)
+          else
+            dropOffers("watch-")
+          end
+        end,
+      },
+      {
+        kind = "check",
+        label = "Toplu teslim önerisi",
+        help = "İki ya da daha çok görev teslime hazırken (ya da biri hazırken çanta dolmak üzereyken) tek tek öneriler yerine \"N görev teslime hazır: yolu planla\" çıkar. Tıklarsan Claude teslimleri, satıcıyı ve sıradaki görevleri rehber adımlarına dizer. Akıllı öneriler açıkken çalışır.",
+        get = function()
+          return DB.batchOffer ~= false
+        end,
+        set = function(on)
+          DB.batchOffer = on
+          if on then
+            safe(Feat.batchCheck)
+          else
+            dropOffers("batch")
+          end
         end,
       },
       {
@@ -5278,11 +6770,12 @@ function Feat.helpSections()
       L"Haritada göster: işaret ve yön oku koyar. Görevi seç: görevi takibe alır, haritada açar.",
       L"Makroyu oluştur: \"bana makro yaz\" de; makro oluşur ve imlecine gelir.",
       L"Çubuğa diz: \"farm için yetenekleri 1-2-3-4 diye diz\" gibi sorularda yetenekleri ana çubuğa yerleştirir. Geri al ya da /ai cubuk geri eski düzeni getirir.",
+      L"» Takip soruları: Claude'un önerdiği en fazla 3 kısa soru; tıklayınca bu sohbette sorulur (Ayarlar > Takip soruları ile kapanır).",
       L"Yıldızla / Etiketle: cevabı sakla, etiket ver (farm, makro...). Hepsi soldaki Yıldızlılar penceresinde: ara, etikete göre süz, sohbetine dön (/ai yildiz).",
       L"Gruba yaz (sağ tık: guild), Sesli oku, Kopyala.",
     } },
     { L"Kendiliğinden gelenler", {
-      L"Akıllı öneriler: seviye atlayınca, görev alınca, yeni bölgeye ya da zindana girince sohbetin altında soru önerisi; hiçbir şey kendiliğinden sorulmaz.",
+      L"Akıllı öneriler: seviye atlayınca, görev alınca, yeni bölgeye ya da zindana girince, görev ödülü seçerken, eğitmen penceresi açılınca, bekçiler (pet, cephane, dayanıklılık, çanta, yetenek puanı) ve toplu teslim için sohbetin altında soru önerisi; hiçbir şey kendiliğinden sorulmaz.",
       L"Zindan kartı: zindana girince önerilir (bosslar, tuzaklar, ganimet); /ai zindan <ad> ile de açılır.",
       L"Rehber: \"Rehber: ...\" diye sorarsan adımlar ekranın sağında liste olur (/ai rehber <hedef>).",
       L"Hatırlatıcı: \"20 olunca bana mount almayı hatırlat\" dersen zamanı gelince hatırlatır (/ai hatirlat).",

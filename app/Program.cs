@@ -529,6 +529,32 @@ static class Program
             Check("istemde makro, çubuk ve zindan kuralları", Prompts.Prompt(new Bridge.Request { Question = "x" }, cfg).Contains("@makro-son")
                 && Prompts.Prompt(new Bridge.Request { Question = "x" }, cfg).Contains("@cubuk <tuş, 1-12>")
                 && Prompts.Dungeon(new Bridge.Request { Question = "The Deadmines", Context = context }).Contains("ZİNDAN: The Deadmines"));
+            string trainerTr = Prompts.Prompt(new Bridge.Request { Question = "x", Context = context + "\nEğitmen listesi (sınıf eğitmeni, pencere açık): ALINABİLİR: Arcane Shot (Rank 2) 30g" }, cfg);
+            string trainerEn = Prompts.Prompt(new Bridge.Request { Question = "x", Context = "Pet training list (Beast Training, window open; pet level 10): CAN LEARN: Growl (Rank 2) 15 training points", Lang = "en" }, cfg);
+            Console.WriteLine("   Takip soruları (@sor)");
+            const string followSample = "Pet'i Feed Pet ile besle.\n@sor Hangi yiyecekleri sever?\n- @sor: `Mutluluğunu nasıl görürüm?`\n@sor \"hangi yiyecekleri sever?\"\n@sor\n@sor Üçüncü soru burada\n@sor Dördüncü soru fazla\n@soru bu satır işaret değil\nBitti.";
+            var follow = Bridge.ExtractFollow(followSample, out string followRest);
+            foreach (var q in follow) Console.WriteLine($"  takip: [{q}]");
+            Console.WriteLine("  kalan: " + followRest.Replace("\n", " / "));
+            Check("3 takip sorusu, tekrar ve boş satır atıldı, biçim işaretleri temizlendi",
+                follow.Count == 3 && follow[0] == "Hangi yiyecekleri sever?" && follow[1] == "Mutluluğunu nasıl görürüm?" && follow[2] == "Üçüncü soru burada");
+            Check("@sor satırları (fazlası da) metinden silindi, düz metin kaldı",
+                !followRest.Contains("@sor ") && !followRest.Contains("Dördüncü") && followRest.Contains("Pet'i Feed Pet ile besle.")
+                && followRest.Contains("@soru bu satır işaret değil") && followRest.EndsWith("Bitti."));
+            var longFollow = Bridge.ExtractFollow("@sor " + new string('a', 120) + " | x", out _);
+            Check("takip sorusu en fazla 80 harf, | yok", longFollow.Count == 1 && longFollow[0].Length <= 80 && !longFollow[0].Contains('|'));
+            var followInbox = Bridge.InboxSource(new[] { new Bridge.StoredAnswer { Id = "5", Ok = true, Text = "x", Follow = follow } }, cfg);
+            Check("posta kutusunda takip soruları", followInbox.Contains("f = { \"Hangi yiyecekleri sever?\", \"Mutluluğunu nasıl görürüm?\", \"Üçüncü soru burada\", }"));
+            var noFollowJson = System.Text.Json.JsonSerializer.Deserialize<Bridge.Request>("{\"q\":\"x\",\"nf\":true}");
+            string followTr = Prompts.Prompt(new Bridge.Request { Question = "x", Context = context }, cfg);
+            string followEn = Prompts.Prompt(new Bridge.Request { Question = "x", Context = context, Lang = "en" }, cfg);
+            Check("takip kuralı iki dilde; nf ve rehber modunda yok",
+                followTr.Contains("TAKİP SORULARI (") && followTr.Contains("@sor <kısa soru>") && followEn.Contains("FOLLOW-UP QUESTIONS (") && followEn.Contains("@sor <short question>")
+                && !followEn.Contains("TAKİP") && noFollowJson.NoFollow && !Prompts.Prompt(noFollowJson, cfg).Contains("@sor")
+                && !Prompts.Prompt(new Bridge.Request { Question = "x", Guide = true }, cfg).Contains("@sor"));
+            Check("eğitmen kuralı yalnız eğitmen listesi varken, iki dilde",
+                trainerTr.Contains("EĞİTMEN: OYUN BAĞLAMI'nda Eğitmen listesi") && trainerEn.Contains("TRAINER: If the GAME CONTEXT has a Trainer list")
+                && !trainerEn.Contains("EĞİTMEN") && !Prompts.Prompt(new Bridge.Request { Question = "x", Context = context }, cfg).Contains("EĞİTMEN:"));
 
             Console.WriteLine("   Cevap dili (lang)");
             var json = System.Text.Json.JsonSerializer.Deserialize<Bridge.Request>("{\"q\":\"Where is Hogger?\",\"lang\":\"en\"}");
@@ -590,17 +616,18 @@ static class Program
                     "SCREENSHOT: With this question", "SCREENSHOT: The player wanted", "GUIDE MODE", "MAP POINTS", "REMINDER", "MACRO", "ACTION BAR",
                     "GAME CONTEXT (what the addon reads right now):" + Environment.NewLine + "unknown", "into English (from: Çağrı-Realm)", "TEXT: grup" }.All(enAll.Contains));
             // İşaretler iki dilde aynı: ayrıştırıcılar ve addon bunları okur.
-            string[] tokens = { "@nokta <", "@adim <", "@hatirlat seviye <N> | ", "@hatirlat bolge <", "@hatirlat dakika <N> | ", "@makro <", "\n@makro-son", "@cubuk <", "@cubuk 1 Charge" };
+            string[] tokens = { "@nokta <", "@adim <", "@hatirlat seviye <N> | ", "@hatirlat bolge <", "@hatirlat dakika <N> | ", "@makro <", "\n@makro-son", "@cubuk <", "@cubuk 1 Charge", "@sor <" };
             string trAll = Prompts.Prompt(new Bridge.Request { Question = "x", Context = context }, cfg) + Prompts.Prompt(trGuideReq, cfg);
             Check("işaretler ve anahtar kelimeler iki dilde aynen", tokens.All(enAll.Contains) && tokens.All(trAll.Contains)
-                && new[] { "seviye, bolge and dakika exactly", "@makro and @makro-son exactly", "@cubuk exactly", "@nokta exactly", "@adim exactly" }.All(enAll.Contains));
+                && new[] { "seviye, bolge and dakika exactly", "@makro and @makro-son exactly", "@cubuk exactly", "@sor exactly", "@nokta exactly", "@adim exactly" }.All(enAll.Contains));
             int[] Marks(string p) => new[] { Bridge.ExtractPoints(p, out _).Count, Bridge.ExtractSteps(p, out _).Count, Bridge.ExtractReminders(p, out _).Count,
-                Bridge.ExtractMacros(p, out _).Count, Bridge.ExtractBar(p, out _).Count };
+                Bridge.ExtractMacros(p, out _).Count, Bridge.ExtractBar(p, out _).Count, Bridge.ExtractFollow(p, out _).Count };
             var enPlainMarks = Marks(Prompts.Prompt(enFull, cfg)); var trPlainMarks = Marks(Prompts.Prompt(new Bridge.Request { Question = "x", Context = context }, cfg));
             var enGuideMarks = Marks(Prompts.Prompt(enGuideReq, cfg)); var trGuideMarks = Marks(Prompts.Prompt(trGuideReq, cfg));
-            Console.WriteLine($"  istemdeki örnek satırlar (nokta, adım, hatırlatma, makro, çubuk): tr {string.Join(",", trPlainMarks)} / {string.Join(",", trGuideMarks)}, en {string.Join(",", enPlainMarks)} / {string.Join(",", enGuideMarks)}");
+            Console.WriteLine($"  istemdeki örnek satırlar (nokta, adım, hatırlatma, makro, çubuk, takip): tr {string.Join(",", trPlainMarks)} / {string.Join(",", trGuideMarks)}, en {string.Join(",", enPlainMarks)} / {string.Join(",", enGuideMarks)}");
             Check("örnek satırlar iki dilde ayrıştırıcıda aynı sonucu veriyor", enPlainMarks.SequenceEqual(trPlainMarks) && enGuideMarks.SequenceEqual(trGuideMarks)
-                && enPlainMarks[2] == 1 && enPlainMarks[3] == 1 && enPlainMarks[4] == 2 && enGuideMarks[1] == 1);
+                && enPlainMarks[2] == 1 && enPlainMarks[3] == 1 && enPlainMarks[4] == 2 && enGuideMarks[1] == 1
+                && enPlainMarks[5] == 3 && enGuideMarks[5] == 0);
 
             if (!offlineOnly)
             {

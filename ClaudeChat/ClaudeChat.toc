@@ -3,7 +3,7 @@
 ## Title-trTR: |cffd97757AI|r Sohbet
 ## Notes: Ask AI (Claude) from inside the game. The WoW AI Bridge app must be running on your PC.
 ## Notes-trTR: Oyun içinden yapay zekaya (Claude) soru sor. Bilgisayarda WoW AI Bridge uygulaması açık olmalı.
-## Version: 0.6.0
+## Version: 0.7.0
 ## Author: berkegulec
 ## X-License: MIT
 ## X-Website: https://github.com/berkegulec/wow-ai-bridge

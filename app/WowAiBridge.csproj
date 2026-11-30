@@ -8,7 +8,7 @@
     <Nullable>disable</Nullable>
     <AssemblyName>WowAiBridge</AssemblyName>
     <RootNamespace>WowAiBridge</RootNamespace>
-    <Version>0.6.0</Version>
+    <Version>0.7.0</Version>
     <Product>WoW AI Bridge</Product>
     <Authors>berkegulec</Authors>
     <Copyright>Copyright (c) 2026 berkegulec</Copyright>

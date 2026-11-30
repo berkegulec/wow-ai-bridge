@@ -650,11 +650,14 @@ class MainWindow : Form
             var req = new Bridge.Request { Question = q, Context = "Test: oyun açık değil, bağlam yok.", Lang = Locale.Code };
             var a = await ClaudeClient.Ask(cfg, Prompts.System(req.Lang), Prompts.Prompt(req, cfg), lang: req.Lang);
             var points = Bridge.ExtractPoints(a.Text, out string clean);
+            var follow = Bridge.ExtractFollow(clean, out clean);
             AppendLog(Bridge.Format(clean, cfg.Ascii).Replace("||", "|"), Color.FromArgb(30, 30, 30), LogTag.Out,
                 Locale.T($"{a.Seconds:0} sn · {a.Model} · oyuna gitmez", $"{a.Seconds:0} s · {a.Model} · not sent to the game"));
             if (points.Count > 0)
                 AppendLog(Locale.T("Harita noktaları: ", "Map points: ") + string.Join("; ", points.Select(p =>
                     string.Format(System.Globalization.CultureInfo.InvariantCulture, "{0} ({1} {2:0.#}, {3:0.#})", p.Label, p.Map, p.X, p.Y))), Muted);
+            if (follow.Count > 0)
+                AppendLog(Locale.T("Takip soruları: ", "Follow-up questions: ") + string.Join("; ", follow), Muted);
         }
         catch (Exception e)
         {

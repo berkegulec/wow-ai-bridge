@@ -73,7 +73,12 @@ check("hint says it is being summarized", Feat.memHint():find("Şu an özetleniy
 
 -- Next answer: the summary is done, the line comes before the answer.
 lines = {}
+cur.gear = { cid = "c1", sig = "123" } -- gear stats sent earlier in this chat (Feat.gearContext)
+answer({ ok = true, tok = 6000, lim = 150000, cmp = false, sums = 0, sumFrom = 0, sumTo = 0 })
+check("no new summary: the sent-gear mark stays", cur.gear ~= nil, tostring(cur.gear))
+lines = {}
 answer({ ok = true, tok = 6000, lim = 150000, cmp = false, sums = 1, sumFrom = 152000, sumTo = 1200 })
+check("summary done: the sent-gear mark is dropped (stats go again)", cur.gear == nil, tostring(cur.gear))
 check("summary done: line before the answer", lines[1] == "sys: Sohbet özetlendi: 152 bin → 1,2 bin token. Claude eski konuşmayı özetten hatırlıyor." and lines[2] == "claude: ...", table.concat(lines, " | "))
 check("summary done: small percentage", memButton.text == "Hafıza: %4", memButton.text)
 check("hint counts summaries", Feat.memHint():find("1 kez özetlendi", 1, true) and not Feat.memHint():find("Şu an", 1, true), Feat.memHint())
