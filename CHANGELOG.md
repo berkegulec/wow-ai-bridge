@@ -6,6 +6,8 @@ Changes to the in-game addon (**AI Chat**) and the Windows app (**WoW AI Bridge*
 
 ### Added
 
+- **Dangerous target warning.** Targeting a hostile elite, rare elite or world boss at about your level or above ("??" included), or a rare two or more levels above you, gives a quiet suggestion: "Target: elite Mor'Ladim, level 13: can I kill it?". Click it and Claude says whether you can take it alone with your class, level and pet, and how. Never in combat, once per name every 10 minutes, gone when you change target. The addon only reads the target.
+
 - **Group role note.** Joining a party (not a raid) gives one quiet suggestion: "You joined a group (members: 3): what is my role here?". Click it and Claude tells you, from the group's classes and levels, whether to deal damage, tank, heal, crowd-control or pull, and what to watch out for. Not at login or after a `/reload` while in a group, not again for the same group, gone when you leave.
 
 - **Loot roll advisor.** When a group loot roll starts for a green or better item, the suggestion bar shows "Roll: <item>. Need or Greed?". Click it and Claude answers in one sentence, comparing the item with what you wear (the item goes with the question) and knowing whether Need is open and whether it binds on pickup. The suggestion goes away when the roll ends. The addon never rolls: you click Need or Greed yourself.

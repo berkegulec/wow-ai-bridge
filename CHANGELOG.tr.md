@@ -6,6 +6,8 @@ Oyundaki addon'un (**AI Sohbet**) ve Windows uygulamasının (**WoW AI Bridge**)
 
 ### Yeni
 
+- **Tehlikeli hedef uyarısı.** Seviyende ya da üstünde ("??" dahil) düşman bir elit, nadir elit ya da dünya boss'unu, ya da senden en az iki seviye yüksek bir nadir yaratığı hedef alınca sessiz bir öneri çıkar: "Hedef: elit Mor'Ladim, seviye 13: kesebilir miyim?". Tıklarsan Claude sınıfın, seviyen ve petinle tek başına kesip kesemeyeceğini ve nasıl keseceğini söyler. Dövüşte hiç çıkmaz, aynı ad için 10 dakikada bir, hedef değişince kalkar. Addon hedefi yalnız okur.
+
 - **Grup rol notu.** Bir gruba (raid değil) katılınca sessiz tek bir öneri çıkar: "Gruba katıldın (3 kişi): bu grupta rolüm ne?". Tıklarsan Claude grubun sınıf ve seviyelerine göre hasar mı, tank mı, iyileştirme mi, CC mi, pull mu yapacağını ve neye dikkat edeceğini söyler. Girişte ya da gruptayken `/reload`'da çıkmaz, aynı grup için yeniden çıkmaz, gruptan ayrılınca kalkar.
 
 - **Zar danışmanı.** Grupta yeşil ya da daha iyi bir eşya için zar başlayınca öneri şeridinde "Zar: <eşya>. Need mi Greed mi?" görünür. Tıklarsan Claude eşyayı giydiğinle kıyaslayıp (eşya soruyla gider), Need açık mı ve alınca bağlanıyor mu bilerek tek cümleyle söyler. Zar bitince öneri kalkar. Addon zar atmaz: Need ya da Greed'e sen basarsın.

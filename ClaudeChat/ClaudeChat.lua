@@ -5989,6 +5989,60 @@ function Feat.Group.start()
   end)
 end
 
+---------------------------------------------------------------------------
+-- Dangerous target: targeting a hostile elite / rare elite / world boss around your level or
+-- above, or a rare two or more levels above you, gives a quiet "Target: elite Mor'Ladim, level
+-- ??: can I kill it?" suggestion (not in combat; once per name every 10 minutes; gone when the
+-- target changes). Read only: nothing is targeted, attacked or marked.
+---------------------------------------------------------------------------
+
+Feat.Rare = { AGAIN = 10 * 60, seen = {} }
+
+function Feat.Rare.kindName(kind)
+  local names = { elite = L"elit", rareelite = L"nadir elit", worldboss = L"dünya boss'u", rare = L"nadir" }
+  return names[kind or ""]
+end
+
+function Feat.Rare.check()
+  local R = Feat.Rare
+  if not UnitExists("target") then
+    dropOffers("rare")
+    return
+  end
+  local name, kind, level = UnitName("target"), UnitClassification and UnitClassification("target"), UnitLevel("target")
+  if issecretvalue and (issecretvalue(name) or issecretvalue(kind) or issecretvalue(level)) then
+    return
+  end
+  local mine = UnitLevel("player") or 0
+  level = tonumber(level) or 0
+  local kindName = R.kindName(kind)
+  local dangerous = kindName and not UnitIsPlayer("target") and not UnitIsDead("target")
+    and UnitCanAttack and UnitCanAttack("player", "target")
+    and ((kind ~= "rare" and (level <= 0 or level >= mine - 1)) or (kind == "rare" and (level <= 0 or level >= mine + 2)))
+  if not dangerous or type(name) ~= "string" then
+    dropOffers("rare")
+    return
+  end
+  if (InCombatLockdown and InCombatLockdown()) or time() - (R.seen[name] or 0) < R.AGAIN then
+    return
+  end
+  R.seen[name] = time()
+  local lv = level > 0 and tostring(level) or "??"
+  offer("rare", string.format(L"Hedef: %s %s, seviye %s: kesebilir miyim?", kindName, name, lv),
+    string.format(L"Hedefimdeki %s (%s, seviye %s): tek başıma kesebilir miyim, yoksa uzak mı durayım? Sınıfıma, seviyeme ve varsa petime göre kısa söyle; kesilecekse nasıl.", name, kindName, lv),
+    nil, nil, true)
+end
+
+function Feat.Rare.start()
+  local f = CreateFrame("Frame")
+  pcall(f.RegisterEvent, f, "PLAYER_TARGET_CHANGED")
+  f:SetScript("OnEvent", function()
+    if DB.offers ~= false then
+      safe(Feat.Rare.check)
+    end
+  end)
+end
+
 function Feat.Sess.start()
   local S = Feat.Sess
   S.begin()
@@ -8214,6 +8268,9 @@ function Feat.start()
   end
   if Feat.Group then
     safe(Feat.Group.start) -- group role note when joining a party
+  end
+  if Feat.Rare then
+    safe(Feat.Rare.start) -- quiet warning for a dangerous elite / rare target
   end
 end
 

@@ -861,4 +861,10 @@ ns.EN = {
   ["Zar: %s. Need mi Greed mi?"] = "Roll: %s. Need or Greed?",
   ["Gruba katıldın (%d kişi): bu grupta rolüm ne?"] = "You joined a group (members: %d): what is my role here?",
   ["Gruba katıldım. Grubun sınıf ve seviyelerine göre benim rolüm ne olmalı (hasar, tank, iyileştirme, CC, pull), neye dikkat edeyim? Kısa söyle."] = "I joined a group. From the group's classes and levels, what should my role be (damage, tank, healing, CC, pulling) and what should I watch out for? Keep it short.",
+  ["elit"] = "elite",
+  ["nadir elit"] = "rare elite",
+  ["dünya boss'u"] = "world boss",
+  ["nadir"] = "rare",
+  ["Hedef: %s %s, seviye %s: kesebilir miyim?"] = "Target: %s %s, level %s: can I kill it?",
+  ["Hedefimdeki %s (%s, seviye %s): tek başıma kesebilir miyim, yoksa uzak mı durayım? Sınıfıma, seviyeme ve varsa petime göre kısa söyle; kesilecekse nasıl."] = "My target %s (%s, level %s): can I kill it alone, or should I keep away? Answer briefly for my class, level and pet if I have one; if it can be done, how.",
 }
