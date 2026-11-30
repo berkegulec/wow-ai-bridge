@@ -142,6 +142,27 @@ bags[0], bags[1] = {}, {}
 line = Feat.petText()
 check("empty bags", line:find("çantadaki olası yiyecekler: yok", 1, true), line)
 
+-- WoW Forever: the pet functions live in C_PetInfo (no globals); food types may come as one table,
+-- loyalty as level + name; CanPetEatItem decides the bag foods.
+setPet()
+bags[0] = { { id = 117, name = "Tough Jerky", count = 5 }, { id = 159, name = "Refreshing Spring Water", count = 10 },
+  { id = 2589, name = "Linen Cloth", count = 3 } }
+bags[1] = {}
+classes["Tough Jerky"], classes["Refreshing Spring Water"], classes["Linen Cloth"] = 0, 0, 7
+GetPetHappiness, GetPetLoyalty, GetPetTrainingPoints, GetPetFoodTypes = nil, nil, nil, nil
+C_PetInfo = {
+  -- Shapes seen in game (2026-12-01): 3, 125, 20 / "Best Friend" / 90, 37 / a table.
+  GetPetHappiness = function() return 2, 100, 20 end,
+  GetPetLoyalty = function() return "Submissive" end,
+  GetPetTrainingPoints = function() return 60, 25 end,
+  GetPetFoodTypes = function() return { "Meat", "Fish" } end,
+  CanPetEatItem = function(id) return id == 117 end,
+}
+line = Feat.petText()
+check("Forever C_PetInfo line", line == "Pet: Shadowclaw (Cat), seviye 10; mutluluk: memnun (hasar %100); sadakat: Submissive; "
+  .. "eğitim puanı: 35 boş / 60; deneyim: 400/1500; yediği: Meat, Fish; çantadaki olası yiyecekler: Tough Jerky x5", line)
+C_PetInfo = nil
+
 -- Every pet API missing but the pet exists (HasPetUI missing too)
 HasPetUI, UnitName, UnitCreatureFamily, UnitLevel, GetPetHappiness, GetPetLoyalty = nil, nil, nil, nil, nil, nil
 GetPetTrainingPoints, GetPetExperience, GetPetFoodTypes = nil, nil, nil

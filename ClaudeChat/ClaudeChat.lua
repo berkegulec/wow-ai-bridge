@@ -722,10 +722,30 @@ function Feat.spellbook()
   local petName = type(PET) == "string" and PET or "Pet"
   if C_SpellBook and C_SpellBook.GetNumSpellBookSkillLines then
     local banks = Enum and Enum.SpellBookSpellBank or {}
-    local spellType = Enum and Enum.SpellBookItemType and Enum.SpellBookItemType.Spell
+    local types = Enum and Enum.SpellBookItemType or {}
+    local spellType = types.Spell
+    -- Pet kitabındaki yetenekler (Bite, Claw...) Forever'da PetAction türünde; aynı türdeki
+    -- komutlar (Attack, Follow, Stay, Aggressive...) yetenek değil, atlanır.
+    local commands = {}
+    for _, key in ipairs({ "PET_ACTION_ATTACK", "PET_ACTION_FOLLOW", "PET_ACTION_WAIT", "PET_ACTION_MOVE_TO",
+      "PET_MODE_AGGRESSIVE", "PET_MODE_DEFENSIVE", "PET_MODE_PASSIVE", "PET_MODE_ASSIST", "PET_MODE_DEFENSIVEASSIST" }) do
+      if type(_G[key]) == "string" then
+        commands[_G[key]] = true
+      end
+    end
+    for _, word in ipairs({ "Attack", "Follow", "Stay", "Move To", "Aggressive", "Defensive", "Passive", "Assist" }) do
+      commands[word] = true
+    end
     local function take(group, i, bank)
       local info = C_SpellBook.GetSpellBookItemInfo(i, bank)
-      if info and not info.isPassive and (not spellType or info.itemType == spellType) then
+      if not info or info.isPassive then
+        return
+      end
+      local isPet = bank == banks.Pet and types.PetAction and info.itemType == types.PetAction
+      if isPet and commands[info.name or ""] then
+        return
+      end
+      if not spellType or info.itemType == spellType or isPet then
         add(group, info.name, info.subName)
       end
     end
@@ -1417,9 +1437,19 @@ end
 -- (yemek türü varsa, yani avcı pet'iyse) çantadaki olası yiyecekler. Claude besleme önerisini
 -- pet'in yemek türüne göre yapar, isterse "/cast Feed Pet" + "/use <yemek>" makrosu yazar; makroya
 -- oyuncu basar. Pet yoksa nil. Her API ayrı korunur: bazıları yalnız Classic'te var.
+-- Oyun işlevini adıyla bulur: önce global, yoksa C_PetInfo'da (WoW Forever pet işlevlerini oraya
+-- taşıdı: C_PetInfo.GetPetHappiness, GetPetLoyalty, GetPetTrainingPoints, GetPetFoodTypes, CanPetEatItem).
+function Feat.apiFn(name)
+  local fn = _G[name]
+  if type(fn) ~= "function" and type(C_PetInfo) == "table" then
+    fn = C_PetInfo[name]
+  end
+  return fn
+end
+
 function Feat.petText()
   local function call(name, ...)
-    local fn = _G[name]
+    local fn = Feat.apiFn(name)
     if type(fn) ~= "function" then
       return nil
     end
@@ -1448,9 +1478,13 @@ function Feat.petText()
     parts[#parts + 1] = type(damage) == "number" and string.format(L"mutluluk: %s (hasar %%%d)", moods[happy], damage)
       or (L"mutluluk: " .. moods[happy])
   end
-  local loyalty = call("GetPetLoyalty")
-  if type(loyalty) == "string" and loyalty ~= "" then
+  local loyalty, loyaltyName = call("GetPetLoyalty")
+  if type(loyaltyName) == "string" and loyaltyName ~= "" and type(loyalty) == "number" then
+    parts[#parts + 1] = string.format(L"sadakat: %s (%d)", loyaltyName, loyalty)
+  elseif type(loyalty) == "string" and loyalty ~= "" then
     parts[#parts + 1] = L"sadakat: " .. loyalty
+  elseif type(loyalty) == "number" then
+    parts[#parts + 1] = string.format(L"sadakat seviyesi: %d", loyalty)
   end
   local total, spent = call("GetPetTrainingPoints")
   if type(total) == "number" then
@@ -1460,9 +1494,28 @@ function Feat.petText()
   if type(xp) == "number" and type(nextXP) == "number" and nextXP > 0 then
     parts[#parts + 1] = string.format(L"deneyim: %d/%d", xp, nextXP)
   end
+  -- Pet'in can, zırh ve saldırı gücü.
+  local health = call("UnitHealthMax", "pet")
+  if type(health) == "number" and health > 0 then
+    parts[#parts + 1] = string.format(L"can %d", health)
+  end
+  local baseArmor, effectiveArmor = call("UnitArmor", "pet")
+  local armor = type(effectiveArmor) == "number" and effectiveArmor or baseArmor
+  if type(armor) == "number" and armor > 0 then
+    parts[#parts + 1] = string.format(L"zırh %d", armor)
+  end
+  local apBase, apPos, apNeg = call("UnitAttackPower", "pet")
+  if type(apBase) == "number" then
+    parts[#parts + 1] = string.format(L"saldırı gücü %d", apBase + (tonumber(apPos) or 0) + (tonumber(apNeg) or 0))
+  end
   local diet = {}
-  -- Feat.api bütün dönüş değerlerini geçirir (call üçte keser; ayı/domuz 6 tür yer).
-  for _, food in ipairs({ Feat.api("GetPetFoodTypes") }) do
+  -- Feat.api bütün dönüş değerlerini geçirir (call üçte keser; ayı/domuz 6 tür yer). C_PetInfo
+  -- sürümü tek tablo döndürebilir.
+  local foodTypes = { Feat.api("GetPetFoodTypes") }
+  if type(foodTypes[1]) == "table" then
+    foodTypes = foodTypes[1]
+  end
+  for _, food in ipairs(foodTypes) do
     if type(food) == "string" and food ~= "" then
       diet[#diet + 1] = food
     end
@@ -1475,11 +1528,18 @@ function Feat.petText()
     local getSlots = (C_Container and C_Container.GetContainerNumSlots) or GetContainerNumSlots
     for _, bag in ipairs(Feat.bagIDs()) do
       for slot = 1, (getSlots and tonumber(safe(getSlots, bag)) or 0) do
-        local link, count = safe(bagSlot, bag, slot)
-        if link then
+        local ok, link, count, _, itemID = pcall(bagSlot, bag, slot) -- safe() üç değerde keser
+        if ok and link then
           local info = GetItemInfoAny and { pcall(GetItemInfoAny, link) } or {}
           local itemName, classID, subID = info[1] and info[2], info[1] and info[13] or nil, info[1] and info[14] or nil
           itemName = type(itemName) == "string" and itemName or link:match("%[(.-)%]")
+          -- Forever: C_PetInfo.CanPetEatItem kesin söyler; yoksa (ya da cevap vermezse) eski tahmin.
+          local eats = itemID and Feat.api("CanPetEatItem", itemID)
+          if eats == false then
+            itemName = nil
+          elseif eats == true then
+            classID, subID = 0, 5
+          end
           if itemName and (classID == nil or classID == 0 or classID == 7) then
             if not seen[itemName] then
               seen[itemName] = 0
@@ -1550,6 +1610,9 @@ end
 -- İkinci değer öneri şeridi için özet. API'ler _G'den, korumalı: bu istemcide yoksa nil.
 function Feat.api(name, ...)
   local fn = _G[name]
+  if type(fn) ~= "function" and type(C_PetInfo) == "table" then
+    fn = C_PetInfo[name] -- WoW Forever'ın pet işlevleri (Feat.apiFn ile aynı)
+  end
   if type(fn) ~= "function" then
     return nil
   end
@@ -4485,6 +4548,9 @@ Feat.Watch.AMMO_WEAPONS = { [2] = "arrow", [18] = "arrow", [3] = "bullet" }
 -- API _G'den alınıp korumalı çağrılır: bu istemcide yoksa ya da hata verirse nil.
 function Feat.Watch.call(name, ...)
   local fn = _G[name]
+  if type(fn) ~= "function" and type(C_PetInfo) == "table" then
+    fn = C_PetInfo[name] -- WoW Forever'ın pet işlevleri
+  end
   if type(fn) ~= "function" then
     return nil
   end
@@ -4498,7 +4564,7 @@ end
 -- silah cephane istemiyor...) ya da "api" (bu istemcide okunamıyor).
 function Feat.Watch.readPet()
   local W = Feat.Watch
-  if type(_G.GetPetHappiness) ~= "function" then
+  if type(_G.GetPetHappiness) ~= "function" and not (type(C_PetInfo) == "table" and type(C_PetInfo.GetPetHappiness) == "function") then
     return nil, "api"
   end
   local hasUI = W.call("HasPetUI")
