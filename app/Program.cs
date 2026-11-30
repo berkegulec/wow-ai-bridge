@@ -660,6 +660,34 @@ static class Program
                 && remindEn.Contains("@hatirlat para <amount> | ") && remindEn.Contains("g gold, s silver, c copper")
                 && Bridge.ExtractReminders(remindTr, out _).All(r => r.When != "money") && Bridge.ExtractReminders(remindEn, out _, "en").All(r => r.When != "money"));
 
+            Console.WriteLine("   Talent plan (@yetenek)");
+            const string talentSample = "Beast Mastery önce.\n@yetenek 10 Improved Aspect of the Hawk 1\n- @yetenek: 11 | Improved Aspect of the Hawk | 2\n@yetenek 12 `Endurance Training` (Rank 1)\n@yetenek 12 Duplicate Level 1\n@yetenek 13 No Rank\n@yetenek abc Thick Hide 1\n@yetenek 14 Thick Hide 12\n@yeteneklerim bu satır işaret değil\nBitti.";
+            var talentPlan = Bridge.ExtractTalentPlan(talentSample, out string talentRest);
+            foreach (var t in talentPlan) Console.WriteLine($"  talent: {t.Level} [{t.Name}] {t.Rank}");
+            Console.WriteLine("  rest: " + talentRest.Replace("\n", " / "));
+            Check("3 talent steps: plain, | separated, (Rank N); same level, no rank, bad level and rank 12 dropped",
+                talentPlan.Count == 3 && talentPlan[0].Level == 10 && talentPlan[0].Name == "Improved Aspect of the Hawk" && talentPlan[0].Rank == 1
+                && talentPlan[1].Level == 11 && talentPlan[1].Name == "Improved Aspect of the Hawk" && talentPlan[1].Rank == 2
+                && talentPlan[2].Name == "Endurance Training" && talentPlan[2].Rank == 1);
+            Check("@yetenek lines (broken ones too) removed, plain text kept",
+                talentRest == "Beast Mastery önce.\n@yeteneklerim bu satır işaret değil\nBitti.");
+            var manyTalents = Bridge.ExtractTalentPlan(string.Join("\n", Enumerable.Range(1, 70).Select(i => $"@yetenek {i} Talent {i} 1").Reverse()), out _);
+            Check("at most 51 talent steps, sorted by level", manyTalents.Count == Bridge.MaxTalentSteps && manyTalents[0].Level < manyTalents[1].Level);
+            var talentInbox = Bridge.InboxSource(new[] { new Bridge.StoredAnswer { Id = "11", Ok = true, Text = "x", TalentPlan = talentPlan } }, cfg);
+            Check("talent plan in the mailbox", talentInbox.Contains("tp = { { lv = 10, n = \"Improved Aspect of the Hawk\", r = 1 }, { lv = 11, n = \"Improved Aspect of the Hawk\", r = 2 }, { lv = 12, n = \"Endurance Training\", r = 1 }, }"));
+            Check("no tp field without a plan", !Bridge.InboxSource(new[] { new Bridge.StoredAnswer { Id = "12", Ok = true, Text = "x" } }, cfg).Contains("tp ="));
+            string talentTr = Prompts.Prompt(new Bridge.Request { Question = "Bana 60'a kadar yetenek planı çıkar", Context = context }, cfg);
+            string talentEn = Prompts.Prompt(new Bridge.Request { Question = "Make me a talent plan up to 60", Context = "Zone: Darkshore", Lang = "en" }, cfg);
+            Check("talent plan rule only with talent questions, in both languages",
+                talentTr.Contains("YETENEK PLANI (") && talentTr.Contains("@yetenek <seviye> <yeteneğin oyundaki adı>")
+                && talentEn.Contains("TALENT PLAN (") && talentEn.Contains("@yetenek <level> <the talent's name as in the game>") && !talentEn.Contains("YETENEK PLANI")
+                && talentEn.Substring(talentEn.IndexOf("TALENT PLAN (")).IndexOfAny("çğıöşüÇĞİÖŞÜ".ToCharArray()) < 0
+                && Prompts.Prompt(new Bridge.Request { Question = "3 harcanmamış yetenek puanım var. Hangi yeteneğe vermeliyim?" }, cfg).Contains("YETENEK PLANI (")
+                && !Prompts.Prompt(new Bridge.Request { Question = "Hogger nerede?", Context = context }, cfg).Contains("@yetenek"));
+            Check("the talent rule's template does not parse, its example does",
+                Bridge.ExtractTalentPlan(talentTr, out _).Count == 0 && Bridge.ExtractTalentPlan(talentEn, out _).Count == 0
+                && Bridge.ExtractTalentPlan(talentEn.Split('\n').First(l => l.StartsWith("Example: @yetenek")).Substring(9), out _)[0].Rank == 2);
+
             Console.WriteLine("   Cevap dili (lang)");
             var json = System.Text.Json.JsonSerializer.Deserialize<Bridge.Request>("{\"q\":\"Where is Hogger?\",\"lang\":\"en\"}");
             Check("lang alanı okunuyor", json.Lang == "en");

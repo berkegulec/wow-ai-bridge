@@ -70,6 +70,7 @@ class Bridge : IDisposable
         public List<string> Follow { get; set; }   // cevabın altında tek tıkla sorulacak takip soruları (yoksa null)
         public List<TriageTag> Triage { get; set; } // quest log triage tags (@gorev; null if none)
         public List<Reply> Replies { get; set; }   // "cevap": suggested English replies (@yanit; null if none)
+        public List<TalentStep> TalentPlan { get; set; } // talent plan steps (@yetenek; null if none)
         // Hafızası açık sohbette oturumun durumu (oyundaki Hafıza düğmesi): bağlam, özet sınırı
         // (0 = kapalı), bu cevaptan sonra özet başladı mı, oturumun özet sayısı ve son özetin
         // önceki/sonraki boyu (token). Tok 0 ise hiçbiri oyuna yazılmaz.
@@ -82,6 +83,14 @@ class Bridge : IDisposable
     }
 
     // Quest log triage: the quest's ID, its tag (now, later, group, drop) and a short reason.
+    // A talent plan step: at this level, this talent reaches this rank.
+    public class TalentStep
+    {
+        public int Level { get; set; }
+        public string Name { get; set; }
+        public int Rank { get; set; }
+    }
+
     // A suggested reply for the chat: the English line and, for a Turkish player, its meaning.
     public class Reply
     {
@@ -337,6 +346,7 @@ class Bridge : IDisposable
                 var follow = string.IsNullOrEmpty(req.Kind) ? ExtractFollow(clean, out clean) : new List<string>();
                 var triage = string.IsNullOrEmpty(req.Kind) ? ExtractTriage(clean, out clean) : new List<TriageTag>();
                 var replies = req.Kind == "cevap" ? ExtractReplies(clean, out clean) : new List<Reply>();
+                var talents = string.IsNullOrEmpty(req.Kind) ? ExtractTalentPlan(clean, out clean) : new List<TalentStep>();
                 stored = new StoredAnswer
                 {
                     Id = req.Id, Ok = true, Text = Format(clean, cfg.Ascii),
@@ -349,6 +359,7 @@ class Bridge : IDisposable
                     Follow = follow.Count > 0 ? follow : null,
                     Triage = triage.Count > 0 ? triage : null,
                     Replies = replies.Count > 0 ? replies : null,
+                    TalentPlan = talents.Count > 0 ? talents : null,
                 };
                 spoken = string.IsNullOrEmpty(req.Kind) ? Format(clean, false) : null; // çeviri sesli okunmaz
                 string memoryChat = req.Memory && string.IsNullOrEmpty(req.Kind) && !string.IsNullOrWhiteSpace(req.Chat) ? req.Chat.Trim() : null;
@@ -901,6 +912,40 @@ class Bridge : IDisposable
         return list;
     }
 
+    // ---- Talent plan ------------------------------------------------------------------
+
+    // "@yetenek 10 Improved Aspect of the Hawk 1", "- @yetenek: 11 | Improved Aspect of the Hawk | 2",
+    // "@yetenek 12 Endurance Training (Rank 1)"
+    static readonly Regex TalentLine = new(@"^[ \t>*•`-]*@yetenek\b[ \t]*:?[ \t]*(?<rest>.*)$", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+    static readonly Regex TalentParts = new(@"^(?<lv>\d{1,3})\s*[|:,.-]?\s*(?<name>.*?)\s*[|,:-]?\s*\(?(?:rank|rütbe|rutbe)?\s*(?<r>\d{1,2})\)?\s*\.?$",
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+    public const int MaxTalentSteps = 51;
+
+    // Talent plan lines are taken out of the answer (broken ones too). The addon checks every
+    // name against the game's talents. Level 1-100, rank 1-9, a name; the first step for a level
+    // wins; at most 51 (levels 10-60).
+    public static List<TalentStep> ExtractTalentPlan(string text, out string clean)
+    {
+        var list = new List<TalentStep>();
+        var keep = new List<string>();
+        foreach (var line in (text ?? "").Replace("\r", "").Split('\n'))
+        {
+            var m = TalentLine.Match(line);
+            if (!m.Success)
+            {
+                keep.Add(line);
+                continue;
+            }
+            var p = TalentParts.Match(Regex.Replace(m.Groups["rest"].Value, @"[`*""“”]", "").Trim());
+            if (!p.Success || !int.TryParse(p.Groups["lv"].Value, out int lv) || !int.TryParse(p.Groups["r"].Value, out int rank)) continue;
+            string name = LineText(p.Groups["name"].Value, 60).Trim('\'', ' ', '.', ',', ':', '-');
+            if (name == "" || lv is < 1 or > 100 || rank is < 1 or > 9 || list.Count >= MaxTalentSteps || list.Any(x => x.Level == lv)) continue;
+            list.Add(new TalentStep { Level = lv, Name = name, Rank = rank });
+        }
+        clean = Tidy(string.Join("\n", keep));
+        return list.OrderBy(x => x.Level).ToList();
+    }
+
     // ---- Suggested replies ("cevap") -------------------------------------------------
 
     // "@yanit Sure, inv me | Tabii, davet et", "- @yanıt: `On my way!`"
@@ -1080,6 +1125,14 @@ class Bridge : IDisposable
                 foreach (var t in a.Triage.Take(MaxTriage))
                     sb.Append("{ id = ").Append(t.Id).Append(", tag = ").Append(Lua(t.Tag))
                       .Append(", note = ").Append(Lua(cfg.Ascii ? ToAscii(t.Note ?? "") : t.Note ?? "")).Append(" }, ");
+                sb.Append('}');
+            }
+            if (a.TalentPlan is { Count: > 0 })
+            {
+                // Talent plan: level, the talent's name as written (the addon matches it), rank.
+                sb.Append(", tp = { ");
+                foreach (var t in a.TalentPlan.Take(MaxTalentSteps))
+                    sb.Append("{ lv = ").Append(t.Level).Append(", n = ").Append(Lua(t.Name)).Append(", r = ").Append(t.Rank).Append(" }, ");
                 sb.Append('}');
             }
             if (a.Replies is { Count: > 0 })
@@ -1371,6 +1424,11 @@ Writing rules:
             sb.AppendLine();
             sb.AppendLine(T(TriageRule, TriageRuleEn));
         }
+        if (WantsTalentPlan(req.Question))
+        {
+            sb.AppendLine();
+            sb.AppendLine(T(TalentPlanRule, TalentPlanRuleEn));
+        }
         // Rehber modunda adımlar yeter; oyunda "Takip soruları" kapalıysa (nf) da gitmez.
         if (!req.Guide && !req.NoFollow)
         {
@@ -1379,6 +1437,37 @@ Writing rules:
         }
         return sb.ToString();
     }
+
+    // The talent plan rule goes only with questions about talents (also the talent watcher's
+    // question "N unspent talent points..."), not with every question.
+    public static bool WantsTalentPlan(string question)
+    {
+        string q = (question ?? "").ToLowerInvariant();
+        return q.Contains("yetenek") || q.Contains("talent") || q.Contains("build") || q.Contains("spec");
+    }
+
+    // Talent plan: Bridge.ExtractTalentPlan -> mailbox "tp" -> the addon (Feat.TalentPlan).
+    const string TalentPlanRule =
+@"YETENEK PLANI (yalnız oyuncu yetenek puanlarını nasıl dağıtacağını sorarsa ya da bir yetenek planı/build isterse; oyuncu bu satırları görmez, addon planı kaydeder ve her puanda sıradakini söyler):
+Cevabın en sonuna plandaki her yetenek puanı için seviye sırasıyla bir satır ekle:
+@yetenek <seviye> <yeteneğin oyundaki adı> <o puandan sonraki rütbesi>
+Örnek: @yetenek 11 Improved Aspect of the Hawk 2
+- Yetenek puanı 10. seviyede başlar, her seviyede bir puan: 10'dan 60'a kadar en fazla 51 satır; oyuncu başka bir seviyeye kadar isterse oraya kadar.
+- Adı oyunun yetenek ağacındaki gibi yaz (OYUN BAĞLAMI'ndaki istemci dilinde); rütbe o yeteneğin o seviyedeki toplam rütbesi (aynı yeteneğe ikinci puan: 2).
+- Oyuncunun şimdiye kadar verdiği puanları (OYUN BAĞLAMI'ndaki Yetenekler satırı) planın başında koru.
+- Normal metinde planı kısaca özetle (hangi ağaç, neden, önemli seviyeler); satırları metinde tekrar sayma.
+- Anahtar kelime @yetenek her dilde aynen kalır. Plan istenmediyse hiç ekleme.";
+
+    const string TalentPlanRuleEn =
+@"TALENT PLAN (only if the player asks how to spend talent points or asks for a talent plan / build; the player does not see these lines, the addon saves the plan and names the next talent at every point):
+Add one line per talent point of the plan at the very end of your answer, in level order:
+@yetenek <level> <the talent's name as in the game> <its rank after that point>
+Example: @yetenek 11 Improved Aspect of the Hawk 2
+- Talent points start at level 10, one per level: at most 51 lines from 10 to 60; up to another level if the player asks for that.
+- Write the name as in the game's talent tree (in the client language from the GAME CONTEXT); the rank is the talent's total rank at that level (a second point in the same talent: 2).
+- Keep the points the player has already spent (the Talents line in the GAME CONTEXT) at the start of the plan.
+- Sum up the plan briefly in the normal text (which tree, why, key levels); do not list the lines again in the text.
+- Write the keyword @yetenek exactly like this in every language. If no plan was asked for, add none.";
 
     // Takip soruları: oyunda cevabın altında tek tıkla sorulan bağlantılar (Bridge.ExtractFollow).
     const string FollowRule =

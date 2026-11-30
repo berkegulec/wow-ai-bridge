@@ -655,6 +655,10 @@ local function talentText()
       parts[#parts + 1] = unspent .. L" harcanmamış puan"
     end
   end
+  local plan = Feat.TalentPlan and safe(Feat.TalentPlan.contextText) -- "plan: next X"
+  if plan then
+    parts[#parts + 1] = plan
+  end
   if #parts == 0 then
     return nil
   end
@@ -3098,6 +3102,9 @@ local function applyInbox(inbox)
         if type(a.tri) == "table" and Feat.Triage then
           safe(Feat.Triage.apply, a.tri) -- quest log triage tags (@gorev)
         end
+        if type(a.tp) == "table" and Feat.TalentPlan then
+          safe(Feat.TalentPlan.set, a.tp) -- talent plan (@yetenek)
+        end
       end
       got = true
     end
@@ -4765,6 +4772,12 @@ Feat.Watch.RULES = {
       if now - W.talentSince < W.TALENT_WAIT or W.shownPrefix("level") then
         return nil
       end
+      -- With a talent plan the suggestion names the next planned talent and shows the plan
+      -- on a click, without asking Claude.
+      local planned = Feat.TalentPlan and safe(Feat.TalentPlan.offerText, s.points)
+      if planned then
+        return planned, nil, Feat.TalentPlan.command
+      end
       return string.format(L"%d harcanmamış yetenek puanın var", s.points),
         string.format(L"%d harcanmamış yetenek puanım var. Sınıfıma ve seviyeme göre hangi ağaçta hangi yeteneğe vermeliyim?", s.points)
     end,
@@ -4810,12 +4823,12 @@ function Feat.Watch.check()
   for _, rule in ipairs(W.RULES) do
     local id = "watch-" .. rule.key
     local s = safe(rule.read)
-    local text, question
+    local text, question, run
     if rule.key == "pet" then
       W.lastHappy = s and s.happy or 0 -- onEvent mutluluk değişmedikçe yeniden baktırmaz
     end
     if s then
-      text, question = safe(rule.test, s)
+      text, question, run = safe(rule.test, s)
     end
     if text and rule.key == "bags" and W.shown("batch") then
       text = nil -- toplu teslim önerisi çantayı da söylüyor; ikisi birden çıkmasın
@@ -4831,7 +4844,7 @@ function Feat.Watch.check()
         added = added + 1
         seen[rule.key] = now
         local extra = rule.extra and DB.richContext == false and safe(rule.extra) or nil
-        offer(id, text, question, extra, nil, true)
+        offer(id, text, question, extra, run, true)
       end
     end
   end
@@ -4906,6 +4919,164 @@ function Feat.Watch.start()
     safe(Feat.Watch.check)
     Feat.Watch.login = nil
   end)
+end
+
+---------------------------------------------------------------------------
+-- Talent plan: when the player asks for a talent plan, Claude adds "@yetenek <level> <Talent>
+-- <rank>" lines; the app sends them as `tp`. Each step is checked against the game's own talent
+-- list (GetTalentInfo, pcall) and saved per character (DB.talentPlan[charKey()]). The talent
+-- watcher's suggestion then names the next planned talent itself (no question to Claude), the
+-- talent context line says what comes next, /ai yetenek shows the plan, /ai yetenek sil clears
+-- it. The addon never learns a talent itself (no learn API is called): the player clicks it in the talent frame.
+---------------------------------------------------------------------------
+
+Feat.TalentPlan = { MAX = 51, SHOW = 8 }
+
+-- The game's talents by lower-case name: { name, tab, index, rank, max }. nil without the API.
+function Feat.TalentPlan.read()
+  local tabs = Feat.api("GetNumTalentTabs")
+  if type(tabs) ~= "number" or type(_G.GetNumTalents) ~= "function" or type(_G.GetTalentInfo) ~= "function" then
+    return nil
+  end
+  local all = {}
+  for tab = 1, tabs do
+    local n = Feat.api("GetNumTalents", tab)
+    for i = 1, type(n) == "number" and n or 0 do
+      -- Classic order: name, icon, tier, column, rank, maxRank (a talent ID first on newer clients).
+      local r = { pcall(GetTalentInfo, tab, i) }
+      if r[1] then
+        local name, rank, max = r[2], r[6], r[7]
+        if type(name) ~= "string" then
+          name, rank, max = r[3], r[7], r[8]
+        end
+        if type(name) == "string" and name ~= "" then
+          all[name:lower()] = { name = name, tab = tab, index = i, rank = tonumber(rank) or 0, max = tonumber(max) or 0 }
+        end
+      end
+    end
+  end
+  return next(all) and all or nil
+end
+
+-- "Improved Aspect of the Hawk (Rank 2)" -> "improved aspect of the hawk"
+function Feat.TalentPlan.key(name)
+  return strtrim((tostring(name or ""):gsub("%s*%(.-%)%s*$", ""):gsub("|", ""))):lower()
+end
+
+-- The app's tp list: { {lv, n, r} }. Valid steps are kept (level 1-100, a known talent, a rank
+-- within its maximum; the first step for a level wins), sorted by level.
+function Feat.TalentPlan.set(list)
+  local P = Feat.TalentPlan
+  local talents = P.read()
+  local steps, bad, used = {}, {}, {}
+  for _, s in ipairs(type(list) == "table" and list or {}) do
+    local lv, rank = tonumber(type(s) == "table" and s.lv), tonumber(type(s) == "table" and s.r)
+    local name = type(s) == "table" and type(s.n) == "string" and strtrim((s.n:gsub("|", ""))) or ""
+    local t = talents and talents[P.key(name)]
+    if lv and rank and name ~= "" and lv >= 1 and lv <= 100 and rank >= 1 and not used[lv] and #steps < P.MAX then
+      if t and rank <= math.max(t.max, 1) then
+        steps[#steps + 1] = { lv = math.floor(lv), n = t.name, r = math.floor(rank), tab = t.tab, i = t.index }
+        used[lv] = true
+      elseif not talents then
+        steps[#steps + 1] = { lv = math.floor(lv), n = name, r = math.floor(rank) } -- no talent API: kept unchecked
+        used[lv] = true
+      else
+        bad[#bad + 1] = name
+      end
+    end
+  end
+  table.sort(steps, function(a, b)
+    return a.lv < b.lv
+  end)
+  if #steps == 0 then
+    display("sys", L"Yetenek planı kaydedilmedi: plandaki yetenekler oyunda bulunamadı.")
+    return
+  end
+  DB.talentPlan = DB.talentPlan or {}
+  DB.talentPlan[charKey()] = { at = time(), steps = steps, unchecked = not talents or nil }
+  local note = #bad > 0 and string.format(L" Tanınmayan yetenekler atlandı: %s.", table.concat(bad, ", ")) or ""
+  display("sys", string.format(L"Yetenek planı kaydedildi: %d adım.", #steps) .. note .. L" /ai yetenek gösterir; puanları sen verirsin.")
+  Feat.Watch.check()
+end
+
+-- The saved plan with each step marked done (the talent's rank now is at least the step's).
+-- Returns the plan, the next step (nil when all done) and the number of done steps.
+function Feat.TalentPlan.status()
+  local plan = DB.talentPlan and DB.talentPlan[charKey()]
+  if not plan or type(plan.steps) ~= "table" or #plan.steps == 0 then
+    return nil
+  end
+  local talents = Feat.TalentPlan.read() or {}
+  local nextStep, done = nil, 0
+  for _, s in ipairs(plan.steps) do
+    local t = talents[Feat.TalentPlan.key(s.n)]
+    s.done = t and t.rank >= s.r or nil
+    if s.done then
+      done = done + 1
+    elseif not nextStep then
+      nextStep = s
+    end
+  end
+  return plan, nextStep, done
+end
+
+-- The talent context line's part: "plan: next Improved Aspect of the Hawk 2 (level 11), 3/51 done".
+function Feat.TalentPlan.contextText()
+  local plan, s, done = Feat.TalentPlan.status()
+  if not plan then
+    return nil
+  end
+  if not s then
+    return string.format(L"plan: hepsi yapıldı (%d adım)", #plan.steps)
+  end
+  return string.format(L"plan: sıradaki %s %d (seviye %d), %d/%d yapıldı", s.n, s.r, s.lv, done, #plan.steps)
+end
+
+-- The talent watcher with a plan: the next planned talent, shown in the chat on a click.
+function Feat.TalentPlan.offerText(points)
+  local plan, s = Feat.TalentPlan.status()
+  if not plan or not s then
+    return nil
+  end
+  return string.format(L"%d yetenek puanı: plana göre sıradaki %s %d", points, s.n, s.r)
+end
+
+-- /ai yetenek: the plan (done count, the next steps); /ai yetenek sil: clears it.
+function Feat.TalentPlan.command(arg)
+  arg = strtrim(tostring(arg or "")):lower()
+  if arg == "sil" or arg == "delete" or arg == "clear" then
+    if DB.talentPlan then
+      DB.talentPlan[charKey()] = nil
+    end
+    display("sys", L"Yetenek planı silindi.")
+    return
+  end
+  local plan, s, done = Feat.TalentPlan.status()
+  if not plan then
+    display("sys", L"Yetenek planın yok. \"Bana 60'a kadar yetenek planı çıkar\" diye sorarsan Claude bir plan yazar, addon kaydeder.")
+    return
+  end
+  local lines = { string.format(L"Yetenek planı (%s, %d adım): %d yapıldı.", date("%d.%m", plan.at or 0), #plan.steps, done) }
+  if plan.unchecked then
+    lines[#lines + 1] = L"Oyun yetenek listesini vermedi: adlar denetlenemedi."
+  end
+  local shown = 0
+  for _, step in ipairs(plan.steps) do
+    if not step.done and shown < Feat.TalentPlan.SHOW then
+      shown = shown + 1
+      local mark = step == s and L"|cffffd200sıradaki:|r " or ""
+      lines[#lines + 1] = string.format(L"  %sseviye %d: %s %d", mark, step.lv, step.n, step.r)
+    end
+  end
+  if not s then
+    lines[#lines + 1] = L"Plandaki her yetenek alındı."
+  end
+  lines[#lines + 1] = L"Silmek için: /ai yetenek sil"
+  frame:Show()
+  showChat()
+  for _, l in ipairs(lines) do
+    display("sys", l)
+  end
 end
 
 ---------------------------------------------------------------------------
@@ -8142,6 +8313,7 @@ function Feat.helpSections()
       L"/ai başka bir addon'la çakışırsa aynısı: /aisohbet ya da /claude.",
       L"/sor <soru>: oyunun sohbetinden sor. /cevir <metin>: İngilizceye çevir.",
       L"/ai sozluk [terim]: kısaltma sözlüğü (lfm, oom, cc...).",
+      L"/ai yetenek: Claude'un yazdığı yetenek planı (yapılanlar, sıradaki); /ai yetenek sil siler.",
     } },
     { L"Bilgisayardaki uygulamada", {
       L"Model, web araması, cevap uzunluğu, sesli okuma ve sistem istemi uygulamanın penceresinde.",
@@ -9719,6 +9891,12 @@ SlashCmdList.CLAUDECHAT = function(msg)
   end
   if word == "cevir" or word == "çevir" or word == "translate" then
     Tr.toEnglish(rest or "")
+    return
+  end
+  local sub = (rest or ""):lower()
+  if (word == "yetenek" or word == "talent" or word == "talents")
+    and (sub == "" or sub == "sil" or sub == "delete" or sub == "clear") then
+    Feat.TalentPlan.command(sub) -- /ai yetenek [sil]; "/ai yetenek planı ..." is a question
     return
   end
   if word == "sozluk" or word == "sözlük" or word == "glossary" then
