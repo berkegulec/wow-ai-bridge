@@ -28,3 +28,6 @@ publish/
 .claude/settings.local.json
 .env
 *.secret
+
+# Ajan hafızası yalnız yerelde (herkese açık repoya girmez)
+docs/agent-memory/
