@@ -14,7 +14,7 @@ src = open(sys.argv[1], encoding="utf-8").read()
 body = src[src.index("-- Sessiz bekçiler:"):src.index("-- Çeviri: gelen sohbet")]
 # Talent point readers (Feat.apiIn, Feat.talentTrees, Feat.talentPoints) live in the context block.
 api_in = src[src.index("-- A function inside a C_ namespace"):src.index("function Feat.api(name, ...)")]
-talent_body = api_in + src[src.index("-- Talent trees: names and spent points"):src.index("local function talentText()")]
+talent_body = api_in + src[src.index("-- WoW Forever's talent points through"):src.index("local function talentText()")]
 
 prelude = r'''
 local out, failed = {}, 0
@@ -538,19 +538,11 @@ for _, l in ipairs(lines) do
 end
 check("missing APIs: every rule 'okunamadı'", unread == 6, unread)
 local savedLevel = UnitLevel
--- WoW Forever: no UnitCharacterPoints; trees as specializations (7th value: points spent)
-UnitLevel = function() return 14 end
-GetSpecializationInfo = function(i) local spent = { 2, 1, 0 } return 100 + i, "Tree" .. i, "", 0, "DAMAGER", 1, spent[i] end
+-- WoW Forever: no UnitCharacterPoints. The level, the specializations' 7th value and
+-- HasPlayerEarnedATalentPoint must never give a count (that was the false "10 unspent points").
+UnitLevel = function() return 19 end
+GetSpecializationInfo = function(i) return 100 + i, "Tree" .. i, "", 0, "DAMAGER", 1, 0 end
 GetNumSpecializations = function() return 3 end
-lines = {}
-W.report(add)
-check("Forever: points from level minus spent (14 - 9 - 3 = 2)", lines[6].detail == "2 harcanmamış puan (GetSpecializationInfo (seviyeden hesap))", lines[6].detail)
-W.login = true
-W.check()
-W.login = nil
-check("Forever: talent suggestion with the count", find("watch-talent") and find("watch-talent").text == "2 harcanmamış yetenek puanın var", find("watch-talent") and find("watch-talent").text)
--- Only HasPlayerEarnedATalentPoint: count unknown
-GetSpecializationInfo, GetNumSpecializations = nil, nil
 C_SpecializationInfo = { HasPlayerEarnedATalentPoint = function() return true end }
 offers = {}
 DB.watchSeen = nil
@@ -558,17 +550,37 @@ W.talentSince = nil
 W.login = true
 W.check()
 W.login = nil
-check("Forever, only HasPlayerEarnedATalentPoint: suggestion without a count", find("watch-talent") and find("watch-talent").text == "Harcanmamış yetenek puanın var", find("watch-talent") and find("watch-talent").text)
+check("Forever without C_Traits: no talent warning from the level or HasPlayerEarnedATalentPoint", find("watch-talent") == nil, find("watch-talent") and find("watch-talent").text)
 lines = {}
 W.report(add)
-check("report says the count is unknown", lines[6].detail == "harcanmamış puan var (sayı okunamadı) (HasPlayerEarnedATalentPoint)", lines[6].detail)
-C_SpecializationInfo = { HasPlayerEarnedATalentPoint = function() return false end }
-offers = {}
-DB.watchSeen = nil
-W.talentSince = nil
+check("Forever without C_Traits: report 'okunamadı'", lines[6].detail == "okunamadı" and lines[6].ok == false, lines[6].detail)
+-- C_Traits: the game's own count (sum of the tree's currencies)
+local currency = { { traitCurrencyID = 1, quantity = 0, spent = 10, maxQuantity = 10 } }
+C_ClassTalents = { GetActiveConfigID = function() return 77 end }
+C_Traits = { GetConfigInfo = function(id) if id == 77 then return { treeIDs = { 5 } } end end,
+  GetTreeCurrencyInfo = function(config, tree, exclude) if config == 77 and tree == 5 and exclude == true then return currency end end }
+lines = {}
+W.report(add)
+check("C_Traits: every point spent -> 0", lines[6].detail == "0 harcanmamış puan (C_Traits.GetTreeCurrencyInfo)", lines[6].detail)
+W.login = true
 W.check()
-check("Forever, no point earned: nothing", find("watch-talent") == nil)
-C_SpecializationInfo = nil
+W.login = nil
+check("C_Traits: every point spent -> no warning", find("watch-talent") == nil)
+currency = { { traitCurrencyID = 1, quantity = 2, spent = 8, maxQuantity = 10 } }
+W.talentSince = nil
+W.login = true
+W.check()
+W.login = nil
+check("C_Traits: 2 unspent -> warning with the count", find("watch-talent") and find("watch-talent").text == "2 harcanmamış yetenek puanın var", find("watch-talent") and find("watch-talent").text)
+currency = { { traitCurrencyID = 1, spent = 8 } }
+lines = {}
+W.report(add)
+check("C_Traits without a quantity: 'okunamadı'", lines[6].detail == "okunamadı", lines[6].detail)
+C_Traits = { GetConfigInfo = function() return { treeIDs = {} } end, GetTreeCurrencyInfo = function() return currency end }
+lines = {}
+W.report(add)
+check("C_Traits without a tree: 'okunamadı'", lines[6].detail == "okunamadı", lines[6].detail)
+GetSpecializationInfo, GetNumSpecializations, C_SpecializationInfo, C_ClassTalents, C_Traits = nil, nil, nil, nil, nil
 UnitLevel = savedLevel
 offers = {}
 check("missing APIs: no supplies line", W.supplyText() == nil, W.supplyText())

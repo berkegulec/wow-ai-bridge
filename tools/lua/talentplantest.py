@@ -182,11 +182,18 @@ check("/ai yetenek says the names could not be checked", since(n):find("adlar de
 
 -- WoW Forever: no talent list; points spent per tree from GetSpecializationInfo's 7th value
 GetNumTalentTabs, GetTalentInfo, GetNumTalents = nil, nil, nil
-GetSpecializationInfo = function(i) local spent = { 1, 0, 0 } return 100 + i, "Tree" .. i, "", 0, "DAMAGER", 1, spent[i] end
+GetSpecializationInfo = function(i) return 100 + i, "Tree" .. i, "", 0, "DAMAGER", 1, 5 end
 n = #lines()
 SlashCmdList.CLAUDECHAT("yetenek")
 shown = since(n)
-check("Forever: done estimated from points spent", shown:find("1 yapıldı.", 1, true) and shown:find("Yapılanlar harcanan puan sayısından tahmin edildi", 1, true), shown)
+check("Forever without C_Traits: nothing marked done (the 7th value is not trusted)", shown:find("0 yapıldı.", 1, true) and not shown:find("tahmin edildi", 1, true), shown)
+C_ClassTalents = { GetActiveConfigID = function() return 1 end }
+C_Traits = { GetConfigInfo = function() return { treeIDs = { 9 } } end,
+  GetTreeCurrencyInfo = function() return { { quantity = 0, spent = 1 } } end }
+n = #lines()
+SlashCmdList.CLAUDECHAT("yetenek")
+shown = since(n)
+check("Forever with C_Traits: done estimated from the points spent", shown:find("1 yapıldı.", 1, true) and shown:find("Yapılanlar harcanan puan sayısından tahmin edildi", 1, true), shown)
 
 log(failed == 0 and "all passed" or (failed .. " FAILED"))
 return table.concat(out, "\n")

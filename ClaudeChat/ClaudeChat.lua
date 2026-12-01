@@ -621,11 +621,42 @@ local function bagText()
   return string.format(L"Çanta: %d/%d yer boş", free, total)
 end
 
+-- WoW Forever's talent points through the newer talent system (C_Traits): the active config
+-- (C_ClassTalents.GetActiveConfigID), its tree (C_Traits.GetConfigInfo(config).treeIDs[1]) and the
+-- tree's currency (C_Traits.GetTreeCurrencyInfo(config, tree, true): quantity = unspent, spent).
+-- The game's own numbers; a WoW Forever addon (Road to Forever 0.11.0) reads the unspent count this
+-- way and it matched the talent window. Not yet checked with this addon in game. Returns unspent,
+-- spent (sums over the tree's currencies) or nil when any step is missing.
+function Feat.traitPoints()
+  local config = Feat.apiIn("C_ClassTalents", "GetActiveConfigID")
+  if type(config) ~= "number" then
+    return nil
+  end
+  local info = Feat.apiIn("C_Traits", "GetConfigInfo", config)
+  local tree = type(info) == "table" and type(info.treeIDs) == "table" and info.treeIDs[1]
+  if not tree then
+    return nil
+  end
+  local currencies = Feat.apiIn("C_Traits", "GetTreeCurrencyInfo", config, tree, true)
+  if type(currencies) ~= "table" or #currencies == 0 then
+    return nil
+  end
+  local unspent, spent = 0, 0
+  for _, c in ipairs(currencies) do
+    if type(c) ~= "table" or type(c.quantity) ~= "number" then
+      return nil
+    end
+    unspent = unspent + c.quantity
+    spent = spent + (tonumber(c.spent) or 0)
+  end
+  return unspent, spent
+end
+
 -- Talent trees: names and spent points. Old clients: GetNumTalentTabs / GetTalentTabInfo. WoW
--- Forever has neither (checked in game); there the trees are specializations and, per community
--- notes, GetSpecializationInfo's 7th value is the points spent in that tree (not confirmed in
--- game: /ai test shows what was read). Returns { {name, spent} }, the source, and the total spent
--- (nil when no tree gave a number).
+-- Forever has neither (checked in game): there only the tree names come from GetSpecializationInfo
+-- (no points: its other values were never confirmed to be spent points), and the total spent from
+-- Feat.traitPoints when it answers. Returns { {name, spent} }, the source, and the total spent (nil
+-- when unknown).
 function Feat.talentTrees()
   local trees, total = {}, nil
   local tabs = tonumber((Feat.api("GetNumTalentTabs")))
@@ -654,32 +685,29 @@ function Feat.talentTrees()
       r = { Feat.apiIn("C_SpecializationInfo", "GetSpecializationInfo", i) }
     end
     if type(r[2]) == "string" and r[2] ~= "" then
-      trees[#trees + 1] = { name = r[2], spent = tonumber(r[7]) }
-      total = tonumber(r[7]) and (total or 0) + tonumber(r[7]) or total
+      trees[#trees + 1] = { name = r[2] }
     end
   end
-  return trees, #trees > 0 and "GetSpecializationInfo" or nil, total
+  local _, spent = Feat.traitPoints()
+  return trees, #trees > 0 and "GetSpecializationInfo" or nil, spent
 end
 
--- Unspent talent points: { points, source, guess }. UnitCharacterPoints / GetUnspentTalentPoints
--- where they exist; else the level minus the spent points (one point per level from 10, Classic
--- rule) when the trees gave numbers; else C_SpecializationInfo.HasPlayerEarnedATalentPoint
--- (true in game with unspent points; then the count is unknown: guess = true). nil: unreadable.
+-- Unspent talent points: { points, source }, only from a function that returns the game's own
+-- count: UnitCharacterPoints / GetUnspentTalentPoints / GetNumUnspentTalents (older clients), else
+-- C_Traits (Feat.traitPoints). Nothing is worked out from the level, and
+-- C_SpecializationInfo.HasPlayerEarnedATalentPoint is not used (true at any level above 9, also
+-- with every point spent: it caused a false "10 unspent talent points"). nil: unreadable, and then
+-- no warning: a false alarm is worse than none.
 function Feat.talentPoints()
-  for _, name in ipairs({ "UnitCharacterPoints", "GetUnspentTalentPoints" }) do
+  for _, name in ipairs({ "UnitCharacterPoints", "GetUnspentTalentPoints", "GetNumUnspentTalents" }) do
     local n = Feat.api(name, "player")
     if type(n) == "number" then
       return { points = n, source = name }
     end
   end
-  local _, source, spent = Feat.talentTrees()
-  local level = tonumber((Feat.api("UnitLevel", "player"))) or 0
-  if spent and level > 0 then
-    return { points = math.max(0, math.max(0, level - 9) - spent), source = source .. L" (seviyeden hesap)" }
-  end
-  local has = Feat.apiIn("C_SpecializationInfo", "HasPlayerEarnedATalentPoint")
-  if has ~= nil then
-    return { points = has and 1 or 0, guess = true, source = "HasPlayerEarnedATalentPoint" }
+  local unspent = Feat.traitPoints()
+  if unspent then
+    return { points = unspent, source = "C_Traits.GetTreeCurrencyInfo" }
   end
   return nil
 end
@@ -725,7 +753,7 @@ local function talentText()
   end
   local tp = Feat.talentPoints()
   if tp and tp.points > 0 then
-    parts[#parts + 1] = tp.guess and L"harcanmamış puan var (sayı okunamadı)" or (tp.points .. L" harcanmamış puan")
+    parts[#parts + 1] = tp.points .. L" harcanmamış puan"
   end
   local plan = Feat.TalentPlan and safe(Feat.TalentPlan.contextText) -- "plan: next X"
   if plan then
@@ -5455,16 +5483,11 @@ Feat.Watch.RULES = {
       if planned then
         return planned, nil, Feat.TalentPlan.command
       end
-      if s.guess then
-        return L"Harcanmamış yetenek puanın var",
-          L"Harcanmamış yetenek puanım var. Sınıfıma ve seviyeme göre hangi ağaçta hangi yeteneğe vermeliyim?"
-      end
       return string.format(L"%d harcanmamış yetenek puanın var", s.points),
         string.format(L"%d harcanmamış yetenek puanım var. Sınıfıma ve seviyeme göre hangi ağaçta hangi yeteneğe vermeliyim?", s.points)
     end,
     show = function(s)
-      local n = s.guess and (s.points > 0 and L"harcanmamış puan var (sayı okunamadı)" or L"harcanmamış puan yok")
-        or string.format(L"%d harcanmamış puan", s.points)
+      local n = string.format(L"%d harcanmamış puan", s.points)
       return n .. " (" .. tostring(s.source) .. ")"
     end,
   },
@@ -6952,7 +6975,7 @@ function Feat.levelCard(level)
   local parts = { string.format(L"YENİ SEVİYE %d", level) }
   local tp = safe(Feat.talentPoints)
   if tp and tp.points > 0 then
-    parts[#parts + 1] = tp.guess and L"harcanmamış yetenek puanı var" or string.format(L"harcanmamış yetenek puanı: %d", tp.points)
+    parts[#parts + 1] = string.format(L"harcanmamış yetenek puanı: %d", tp.points)
     local planned = Feat.TalentPlan and safe(Feat.TalentPlan.contextText)
     if planned then
       parts[#parts + 1] = planned
