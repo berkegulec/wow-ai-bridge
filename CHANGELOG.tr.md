@@ -6,6 +6,8 @@ Oyundaki addon'un (**AI Sohbet**) ve Windows uygulamasının (**WoW AI Bridge**)
 
 ### Yeni
 
+- **Guild / grup sohbeti özeti.** Son guild, subay, grup, raid ve zindan grubu sohbet satırları bellekte tutulur (en fazla 60, yalnız bu oturum; kaydedilmez, kendiliğinden gönderilmez). `/ai sohbetozeti` (isteğe bağlı `guild` ya da `grup`) ya da *Hazır sorular*daki yeni satır Claude'dan kısa bir özet ister: kim ne istiyor, seni ilgilendiren bir şey var mı (davet, soru, ilan, buluşma).
+
 - **Harita noktaları geçmişi.** `/ai noktalar` Claude'un herhangi bir sohbette verdiği son 10 harita noktasını en yenisi üstte listeler; her satır cevabın kendi *Haritada göster* bağlantısı, tek tıkla yeniden işaretler (eskisi gibi ilgili görevi de seçer).
 
 - **Farm raporu.** `/ai farm` bir farm başlatır, yeniden `/ai farm` (ya da `/ai farm bitir`) bitirir. Sürerken kendi ganimet satırların eşya başına sayılır (başkalarınınki sayılmaz), `/reload`'da kaybolmaz. Sonunda sohbete süre, net para ve saatlik para, eşyalar da satıcı değeri ve müzayede aramalarında görüldüyse müzayede değeriyle yazılır; bir öneri Claude'un yorumunu sunar ("saatlik kazancım iyi mi, satıcıya mı müzayedeye mi?").

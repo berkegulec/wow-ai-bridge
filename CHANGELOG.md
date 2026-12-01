@@ -6,6 +6,8 @@ Changes to the in-game addon (**AI Chat**) and the Windows app (**WoW AI Bridge*
 
 ### Added
 
+- **Guild / group chat summary.** The last guild, officer, party, raid and instance chat lines are kept in memory (60 at most, this session only, never saved and never sent by themselves). `/ai chatsummary` (`/ai sohbetozeti`, optionally `guild` or `group`) or the new *Quick questions* row asks Claude for a short summary in your language: who wants what, and whether anything is for you (an invite, a question, an ad, a meeting).
+
 - **Map points history.** `/ai points` (`/ai noktalar`) lists the last 10 map points Claude gave in any chat, newest first; each line is the answer's own *Show on map* link, so one click marks it again (and selects the related quest, as before).
 
 - **Farm report.** `/ai farm` starts a farm run and `/ai farm` again (or `/ai farm stop`) ends it. While it runs, your own loot lines are counted per item (other players' loot is ignored), and the run survives a `/reload`. At the end the chat shows the minutes, your net money and money per hour, and the items with their vendor value and, if your auction searches showed them, their auction value; a suggestion offers Claude's take ("is this good money per hour, vendor or auction?").

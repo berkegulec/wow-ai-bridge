@@ -882,4 +882,9 @@ ns.EN = {
   ["Claude henüz haritada bir yer göstermedi."] = "Claude has not shown a place on the map yet.",
   ["Son harita noktaları (en yenisi üstte, %d / %d); tıklayınca yeniden işaretlenir:"] = "Last map points (newest first, %d of %d); click one to mark it again:",
   ["/ai noktalar: Claude'un verdiği son harita noktaları; tıklayınca yeniden işaretler."] = "/ai points: the last map points Claude gave; click one to mark it again.",
+  ["Özetlenecek guild ya da grup sohbeti yok (addon yalnız bu oturumda gelen satırları tutar)."] = "No guild or group chat to sum up (the addon only keeps the lines from this session).",
+  ["SOHBET (son satırlar, eskiden yeniye):"] = "CHAT (last lines, oldest first):",
+  ["Sohbeti kısaca özetle (%d satır): kim ne istiyor, beni ilgilendiren bir şey var mı (davet, soru, ilan, buluşma)?"] = "Briefly sum up the chat (lines: %d): who wants what, is there anything for me (an invite, a question, an ad, a meeting)?",
+  ["Guild / grup sohbetini özetle (%d satır)"] = "Sum up guild / group chat (lines: %d)",
+  ["/ai sohbetozeti [guild|grup]: son guild / grup sohbetinin özeti (yalnız istenince)."] = "/ai chatsummary [guild|group]: a summary of the last guild / group chat (only when asked).",
 }

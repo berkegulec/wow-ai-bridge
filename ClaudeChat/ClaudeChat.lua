@@ -4102,6 +4102,15 @@ local function quickMenu()
       end,
     }
   end
+  if Feat.ChatLog and #Feat.ChatLog.lines > 0 then
+    items[#items + 1] = {
+      text = string.format(L"Guild / grup sohbetini özetle (%d satır)", #Feat.ChatLog.lines),
+      color = { 0.55, 0.8, 1 },
+      onClick = function()
+        Feat.ChatLog.ask("")
+      end,
+    }
+  end
   if Feat.Phrase then
     items[#items + 1] = {
       text = L"İfadeler: hazır İngilizce cümleler ›",
@@ -6211,6 +6220,75 @@ function Feat.pointsHistory()
     messages:AddMessage("    " .. actionLink("wp", x.e.n, x.i, string.format(L"Haritada göster: %s  (%s %.0f, %.0f)", label,
       tostring(x.p.map), tonumber(x.p.x) or 0, tonumber(x.p.y) or 0)))
   end
+end
+
+---------------------------------------------------------------------------
+-- Chat summary: the last lines of the guild and group chats are kept in memory only (never
+-- saved, never sent by themselves). /ai sohbetozeti [guild|grup] or the quick menu asks Claude
+-- for a short summary of them in the player's language: who wants what, anything for me.
+---------------------------------------------------------------------------
+
+Feat.ChatLog = { MAX = 60, SEND = 40, CHARS = 3000, lines = {},
+  KIND = { CHAT_MSG_GUILD = "guild", CHAT_MSG_OFFICER = "guild", CHAT_MSG_PARTY = "group", CHAT_MSG_PARTY_LEADER = "group",
+    CHAT_MSG_RAID = "group", CHAT_MSG_RAID_LEADER = "group", CHAT_MSG_RAID_WARNING = "group",
+    CHAT_MSG_INSTANCE_CHAT = "group", CHAT_MSG_INSTANCE_CHAT_LEADER = "group" } }
+
+function Feat.ChatLog.add(event, msg, author)
+  local C = Feat.ChatLog
+  local kind = C.KIND[event]
+  if not kind or type(msg) ~= "string" or type(author) ~= "string" or (issecretvalue and (issecretvalue(msg) or issecretvalue(author))) then
+    return
+  end
+  local text = clean(msg:gsub("|H.-|h(.-)|h", "%1"))
+  if text == "" then
+    return
+  end
+  C.lines[#C.lines + 1] = { t = time(), kind = kind, who = author:match("^[^%-]+") or author, text = text }
+  while #C.lines > C.MAX do
+    table.remove(C.lines, 1)
+  end
+end
+
+-- which: "guild", "group" or nil (both).
+function Feat.ChatLog.text(which)
+  local C = Feat.ChatLog
+  local out, size = {}, 0
+  for i = #C.lines, 1, -1 do
+    local l = C.lines[i]
+    if not which or l.kind == which then
+      local line = string.format("%s [%s] %s: %s", date("%H:%M", l.t), l.kind == "guild" and "guild" or L"grup", l.who, l.text)
+      size = size + #line
+      if #out >= C.SEND or size > C.CHARS then
+        break
+      end
+      table.insert(out, 1, line)
+    end
+  end
+  return out
+end
+
+function Feat.ChatLog.ask(arg)
+  arg = strtrim(tostring(arg or "")):lower()
+  local which = (arg == "guild" or arg == "lonca") and "guild" or (arg == "grup" or arg == "group" or arg == "parti") and "group" or nil
+  local list = Feat.ChatLog.text(which)
+  if #list == 0 then
+    frame:Show()
+    showChat()
+    display("sys", L"Özetlenecek guild ya da grup sohbeti yok (addon yalnız bu oturumda gelen satırları tutar).")
+    return
+  end
+  Feat.extra = L"SOHBET (son satırlar, eskiden yeniye):" .. "\n" .. table.concat(list, "\n")
+  ask(string.format(L"Sohbeti kısaca özetle (%d satır): kim ne istiyor, beni ilgilendiren bir şey var mı (davet, soru, ilan, buluşma)?", #list))
+end
+
+function Feat.ChatLog.start()
+  local f = CreateFrame("Frame")
+  for event in pairs(Feat.ChatLog.KIND) do
+    pcall(f.RegisterEvent, f, event)
+  end
+  f:SetScript("OnEvent", function(_, event, msg, author)
+    safe(Feat.ChatLog.add, event, msg, author)
+  end)
 end
 
 function Feat.Sess.start()
@@ -8445,6 +8523,9 @@ function Feat.start()
   if Feat.Farm then
     safe(Feat.Farm.start) -- farm report: the player's own loot while a farm run is on
   end
+  if Feat.ChatLog then
+    safe(Feat.ChatLog.start) -- guild / group chat lines in memory for /ai sohbetozeti
+  end
 end
 
 end -- 0.6 özellikleri
@@ -9188,6 +9269,7 @@ function Feat.helpSections()
       L"/sor <soru>: oyunun sohbetinden sor. /cevir <metin>: İngilizceye çevir.",
       L"/ai sozluk [terim]: kısaltma sözlüğü (lfm, oom, cc...).",
       L"/ai yetenek: Claude'un yazdığı yetenek planı (yapılanlar, sıradaki); /ai yetenek sil siler.",
+      L"/ai sohbetozeti [guild|grup]: son guild / grup sohbetinin özeti (yalnız istenince).",
       L"/ai noktalar: Claude'un verdiği son harita noktaları; tıklayınca yeniden işaretler.",
       L"/ai farm: farm başlat / bitir (ganimet, saatlik para, satıcı ve müzayede değeri).",
       L"/ai plan <süre>: o süreye sığan rehber planı (ör. /ai plan 2, /ai plan 90dk).",
@@ -10784,6 +10866,10 @@ SlashCmdList.CLAUDECHAT = function(msg)
   end
   if lower == "noktalar" or lower == "points" or lower == "waypoints" then
     Feat.pointsHistory() -- /ai noktalar: the last map points, one click marks again
+    return
+  end
+  if word == "sohbetozeti" or word == "sohbetözeti" or word == "chatsummary" then
+    Feat.ChatLog.ask(rest) -- /ai sohbetozeti [guild|grup]
     return
   end
   if word == "farm" then
