@@ -4818,11 +4818,28 @@ local function onGameEvent(event, ...)
     C_Timer.After(1, function()
       safe(Remind.check) -- UnitLevel bir an sonra güncellenir
     end)
-    offer(
-      "level" .. level,
-      L"Seviye " .. level .. L" oldun: ne öğrenmeliyim, nerede kasmalıyım?",
-      string.format(L"%s. seviyeye geldim. Sınıfım için bu seviyede hangi yetenek ve büyüleri öğrenmeliyim, en yakın eğitmen nerede? Harcanmamış yetenek puanım varsa nereye vermeliyim? Bu seviyede nerede kasmalıyım?", level)
-    )
+    local function levelOffer(extra)
+      offer(
+        "level" .. level,
+        L"Seviye " .. level .. L" oldun: ne öğrenmeliyim, nerede kasmalıyım?",
+        string.format(L"%s. seviyeye geldim. Sınıfım için bu seviyede hangi yetenek ve büyüleri öğrenmeliyim, en yakın eğitmen nerede? Harcanmamış yetenek puanım varsa nereye vermeliyim? Bu seviyede nerede kasmalıyım?", level),
+        extra
+      )
+    end
+    levelOffer(nil)
+    -- A second later (talent points and the level have settled): what this level brings, as the
+    -- suggestion's extra; only while the suggestion is still there.
+    C_Timer.After(1, function()
+      local card = safe(Feat.levelCard, tonumber(level))
+      for _, o in ipairs(offers) do
+        if o.key == "level" .. level then
+          if card then
+            levelOffer(card)
+          end
+          break
+        end
+      end
+    end)
   elseif event == "QUEST_ACCEPTED" then
     -- Classic: (defter sırası, görev id); yeni sürümler: (görev id)
     local a, b = ...
@@ -6725,6 +6742,52 @@ function Feat.Grey.start()
       dropOffers("grey")
     end
   end)
+end
+
+-- Level-up card: what a new level brings, given to Claude with the level-up suggestion. Talent
+-- points (and the talent plan's next step), the trainer (new ranks at even levels in this era),
+-- dungeons that open now and the ones in range (the classic level ranges; the faction is left to
+-- Claude, it knows where each is).
+Feat.DUNGEONS = {
+  { "Ragefire Chasm", 13, 18 }, { "Wailing Caverns", 17, 24 }, { "The Deadmines", 17, 26 }, { "Shadowfang Keep", 22, 30 },
+  { "Blackfathom Deeps", 24, 32 }, { "The Stockade", 24, 32 }, { "Gnomeregan", 29, 38 }, { "Razorfen Kraul", 29, 38 },
+  { "Scarlet Monastery", 30, 45 }, { "Razorfen Downs", 40, 50 }, { "Uldaman", 42, 52 }, { "Zul'Farrak", 44, 54 },
+  { "Maraudon", 46, 55 }, { "Sunken Temple", 50, 60 }, { "Blackrock Depths", 52, 60 }, { "Lower Blackrock Spire", 55, 60 },
+  { "Dire Maul", 55, 60 }, { "Scholomance", 58, 60 }, { "Stratholme", 58, 60 },
+}
+
+function Feat.levelCard(level)
+  level = tonumber(level)
+  if not level then
+    return nil
+  end
+  local parts = { string.format(L"YENİ SEVİYE %d", level) }
+  local tp = safe(Feat.talentPoints)
+  if tp and tp.points > 0 then
+    parts[#parts + 1] = tp.guess and L"harcanmamış yetenek puanı var" or string.format(L"harcanmamış yetenek puanı: %d", tp.points)
+    local planned = Feat.TalentPlan and safe(Feat.TalentPlan.contextText)
+    if planned then
+      parts[#parts + 1] = planned
+    end
+  end
+  if level % 2 == 0 then
+    parts[#parts + 1] = L"çift seviye: sınıf eğitmeninde yeni büyü ya da rütbe olur"
+  end
+  local opened, range = {}, {}
+  for _, d in ipairs(Feat.DUNGEONS) do
+    if d[2] == level then
+      opened[#opened + 1] = string.format("%s (%d-%d)", d[1], d[2], d[3])
+    elseif level >= d[2] and level <= d[3] then
+      range[#range + 1] = string.format("%s (%d-%d)", d[1], d[2], d[3])
+    end
+  end
+  if #opened > 0 then
+    parts[#parts + 1] = L"bu seviyede açılan zindan: " .. table.concat(opened, ", ")
+  end
+  if #range > 0 then
+    parts[#parts + 1] = L"seviyene uygun zindanlar: " .. table.concat(range, ", ")
+  end
+  return table.concat(parts, "; ")
 end
 
 function Feat.Sess.start()

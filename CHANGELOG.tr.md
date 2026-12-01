@@ -6,6 +6,8 @@ Oyundaki addon'un (**AI Sohbet**) ve Windows uygulamasının (**WoW AI Bridge**)
 
 ### Yeni
 
+- **Seviye atlama kartı.** Seviye önerisi artık yeni seviyenin getirdiklerini de taşır: harcanmamış yetenek puanı ve yetenek planındaki sıradaki yetenek, çift seviyelerde eğitmen notu (yeni büyü ya da rütbe), bu seviyede açılan ve seviyene uygun zindanlar ("bu seviyede açılan zindan: Wailing Caverns (17-24), The Deadmines (17-26)"). Tıklayınca Claude buna göre plan yapar.
+
 - **Satıcıda gri eşya satma.** Satıcı penceresi açıkken çantada gri eşya varsa sessiz bir öneri çıkar: "Satıcı: 5 gri eşya (35g). Satayım mı?". Yalnız senin tıklaman (ya da `/ai gri`) satar; dövüş dışında, yalnız satış fiyatı olan gri eşyalar ve bir seferde en fazla 12 tane: satıcının Geri Al (Buyback) sekmesi son 12'yi tuttuğu için satılan her şey geri alınabilir. Satılanlar ve toplam sohbete yazılır. Claude'un satmanı önerdiği eşyaları addon hiçbir zaman satmaz.
 
 - **"Bu sürümde yeni".** Güncellemeden sonra bir kez sessiz bir öneri çıkar: "Bu sürümde yeni: neler eklendi?"; tıklayınca yeni özelliklerin kısa listesi sohbete yazılır (hiçbir şey sorulmaz). Kapatsan da bir daha çıkmaz.

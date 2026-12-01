@@ -938,4 +938,10 @@ ns.EN = {
   ["Yanlışlıkla satılan bir şey varsa satıcının Geri Al (Buyback) sekmesinden geri alabilirsin."] = "If something was sold by mistake, buy it back from the vendor's Buyback tab.",
   ["%d gri eşya daha var (Geri Al sekmesi son 12'yi tutar): yine /ai gri."] = "Gray items left: %d (the Buyback tab keeps the last 12): /ai gray again.",
   ["/ai gri: satıcı açıkken gri eşyaları sat (en fazla 12, Geri Al sekmesinden geri alınabilir)."] = "/ai gray: sell gray items at an open vendor (12 at most, can be bought back).",
+  ["YENİ SEVİYE %d"] = "NEW LEVEL %d",
+  ["harcanmamış yetenek puanı var"] = "unspent talent points",
+  ["harcanmamış yetenek puanı: %d"] = "unspent talent points: %d",
+  ["çift seviye: sınıf eğitmeninde yeni büyü ya da rütbe olur"] = "even level: the class trainer has new spells or ranks",
+  ["bu seviyede açılan zindan: "] = "dungeon opening at this level: ",
+  ["seviyene uygun zindanlar: "] = "dungeons for your level: ",
 }
