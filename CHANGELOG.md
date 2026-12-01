@@ -6,6 +6,8 @@ Changes to the in-game addon (**AI Chat**) and the Windows app (**WoW AI Bridge*
 
 ### Added
 
+- **Two new key bindings.** Game menu → Options → Keybindings → AddOns → AI Chat: *Open the quick questions menu* and *Open the English phrases menu* (out of combat).
+
 - **Break reminder.** Settings → *Break reminder* (off by default; every 45, 60, 90 or 120 minutes): after that much play a short reminder shows in the middle of the screen and in the chat. It waits while you are in combat.
 
 - **Guild / group chat summary.** The last guild, officer, party, raid and instance chat lines are kept in memory (60 at most, this session only, never saved and never sent by themselves). `/ai chatsummary` (`/ai sohbetozeti`, optionally `guild` or `group`) or the new *Quick questions* row asks Claude for a short summary in your language: who wants what, and whether anything is for you (an invite, a question, an ad, a meeting).

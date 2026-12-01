@@ -11,4 +11,10 @@
   <Binding name="CLAUDECHAT_SHOT" category="ADDONS">
     ClaudeChat_Shot()
   </Binding>
+  <Binding name="CLAUDECHAT_QUICK" category="ADDONS">
+    ClaudeChat_Quick()
+  </Binding>
+  <Binding name="CLAUDECHAT_PHRASES" category="ADDONS">
+    ClaudeChat_Phrases()
+  </Binding>
 </Bindings>

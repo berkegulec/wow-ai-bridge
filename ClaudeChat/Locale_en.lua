@@ -901,4 +901,6 @@ ns.EN = {
   ["; boş eğitim puanı %d / %d"] = "; free training points %d / %d",
   ["; Beast Training eğitmen penceresinden okunur"] = "; Beast Training is read from the trainer window",
   ["Yapılanlar harcanan puan sayısından tahmin edildi (plan sırasıyla)."] = "Done steps are estimated from the points spent (in plan order).",
+  ["Soru menüsünü aç"] = "Open the quick questions menu",
+  ["Cümle menüsünü aç (sohbet)"] = "Open the English phrases menu",
 }

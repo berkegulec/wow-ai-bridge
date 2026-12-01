@@ -10851,12 +10851,32 @@ function ClaudeChat_Shot()
   end
 end
 
+-- Key bindings for the quick questions menu and the English phrase menu (out of combat only:
+-- they open the addon's own window, nothing else).
+function ClaudeChat_Quick()
+  if frame and not (InCombatLockdown and InCombatLockdown()) then
+    frame:Show()
+    showChat()
+    quickMenu()
+  end
+end
+
+function ClaudeChat_Phrases()
+  if frame and Feat.Phrase and not (InCombatLockdown and InCombatLockdown()) then
+    frame:Show()
+    showChat()
+    Feat.Phrase.menu()
+  end
+end
+
 -- Tuş atamaları ekranındaki adlar (oyunun varsayılan fontunda ğ, ş, ı yok).
 BINDING_HEADER_CLAUDECHAT = TITLE
 BINDING_NAME_CLAUDECHAT_TOGGLE = "Pencereyi aç / kapat"
 BINDING_NAME_CLAUDECHAT_FOCUS = "Aç ve soru yaz"
 BINDING_NAME_CLAUDECHAT_STOP = "Sesi durdur"
 BINDING_NAME_CLAUDECHAT_SHOT = "Ekran görüntüsüyle sor"
+BINDING_NAME_CLAUDECHAT_QUICK = "Soru menüsünü aç"
+BINDING_NAME_CLAUDECHAT_PHRASES = "Cümle menüsünü aç (sohbet)"
 
 ---------------------------------------------------------------------------
 -- Minimap simgesi
@@ -11172,6 +11192,8 @@ function Feat.localize()
   BINDING_NAME_CLAUDECHAT_FOCUS = L(BINDING_NAME_CLAUDECHAT_FOCUS)
   BINDING_NAME_CLAUDECHAT_STOP = L(BINDING_NAME_CLAUDECHAT_STOP)
   BINDING_NAME_CLAUDECHAT_SHOT = L(BINDING_NAME_CLAUDECHAT_SHOT)
+  BINDING_NAME_CLAUDECHAT_QUICK = L(BINDING_NAME_CLAUDECHAT_QUICK)
+  BINDING_NAME_CLAUDECHAT_PHRASES = L(BINDING_NAME_CLAUDECHAT_PHRASES)
 end
 
 local function loadDB()
