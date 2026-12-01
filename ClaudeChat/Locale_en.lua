@@ -957,4 +957,10 @@ ns.EN = {
   ["Ahır (%s tarihinde görüldü): "] = "Stable (seen on %s): ",
   ["Avcı: hangi hayvanı ehlileştireyim?"] = "Hunter: which beast should I tame?",
   ["Bu bölgede ve yakınında seviyeme uygun hangi hayvanı ehlileştireyim? Her biri pet'ime hangi yeteneği ve rütbeyi öğretir (Bite, Claw, Dash, Cower...), pet'imin bildikleriyle karşılaştır; nerede bulunur, ne zaman ehlileştirebilirim?"] = "Which beast around here, fitting my level, should I tame? What ability and rank does each teach my pet (Bite, Claw, Dash, Cower...), compared with what my pet knows; where is it, and when can I tame it?",
+  ["%s (%s; yapılabilir %d%s)"] = "%s (%s; can make %d%s)",
+  ["malzeme: "] = "reagents: ",
+  ["Meslek penceresi: %s %s/%s (açık). Beceri kazandıranlar (turuncu kesin, sarı çoğunlukla, yeşil bazen): %s. Beceri vermeyen (gri) tarif: %d. Malzemelerde sayılar: çantada / gerekli."] = "Profession window: %s %s/%s (open). Recipes that give skill (orange always, yellow mostly, green sometimes): %s. Gray recipes (no skill): %d. Reagent numbers: in bags / needed.",
+  ["Meslek: %s %s/%s. Nasıl yükselteyim?"] = "Profession: %s %s/%s. How do I level it?",
+  ["Meslek penceremdeki listeye göre becerimi en ucuza nasıl yükseltirim? Hangi tarifleri hangi sırayla, kaçar tane yapayım? Eksik malzemeler için alışveriş listesi çıkar (çantamdakini düş)."] = "From the list in my profession window, how do I level my skill most cheaply? Which recipes, in what order, how many of each? Make a shopping list for the missing reagents (minus what is in my bags).",
+  ["Meslek penceresi"] = "Profession window",
 }

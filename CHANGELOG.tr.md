@@ -6,6 +6,8 @@ Oyundaki addon'un (**AI Sohbet**) ve Windows uygulamasının (**WoW AI Bridge**)
 
 ### Yeni
 
+- **Meslek planı.** Meslek penceresini açınca sessiz bir öneri: "Meslek: Tailoring 74/150. Nasıl yükselteyim?". Tıklarsan Claude hâlâ beceri veren tarifleri (turuncu, sarı, yeşil), kaç tane yapabileceğini ve her malzemeyi "çantada / gerekli" olarak görür; en ucuz yükselme yolunu ve eksikler için alışveriş listesini çıkarır. Pencere açıkken yazdığın soru da listeyi görür. Senin yerine hiçbir şey üretilmez. Eski meslek API'sinden (malzemelerle) ya da yenisinden (yalnız ad ve zorluk), hangisi varsa okunur.
+
 - **Pet ehlileştirme rehberi ve ahır (avcı).** *Hazır sorular*da "Avcı: hangi hayvanı ehlileştireyim?": Claude çevredeki hayvanları ve öğrettikleri yetenekleri pet'inin bildikleriyle kıyaslar. Ahırı açınca oradaki pet'ler (karakter başına) kaydedilir ve *Ayrıntılı karakter bilgisi* ile gider ("Ahır: Wolfie (Wolf, 12)"). Ahır eski ya da yeni API'den, hangisi varsa okunur; WoW Forever'da henüz denenmedi.
 
 - **Aspect bekçisi (avcı).** Yeni sessiz bekçi: bir Aspect bilen ama hiçbiri açık olmayan avcıya (dinlenmiyorken, binekte değilken, ölü değilken) "Aspect açık değil" önerisi çıkar; tıklarsan Claude şu an hangi Aspect'in uygun olduğunu söyler. Öbür bekçiler gibi: dövüşte bakılmaz, en fazla yarım saatte bir, Aspect açılınca kalkar; Ayarlar → *Bekçiler*, ya da yalnız bunu kapatmak için x'e sağ tık. `/ai test` okunan Aspect'i gösterir.

@@ -2446,6 +2446,9 @@ function buildContext(raw)
   Feat.bagStatsLeft = Feat.BAG_STATS_TOTAL -- [Çanta] ve [Banka] tek stat bütçesini paylaşır (Feat.containers)
   local fns = { locationText, characterText, targetText, questDialogText, questText, journalText }
   fns[#fns + 1] = Feat.trainerContext -- açık eğitmen / Beast Training penceresi
+  fns[#fns + 1] = function() -- open profession window: skill line and recipes
+    return Feat.Prof and Feat.Prof.context()
+  end
   fns[#fns + 1] = function() -- "Durum: ölü, ruh hâlinde; ceset ..." while dead
     return Feat.Ghost and Feat.Ghost.text()
   end
@@ -6942,6 +6945,119 @@ function Feat.Stable.start()
   end)
 end
 
+---------------------------------------------------------------------------
+-- Profession plan: while a profession window is open (TRADE_SKILL_SHOW) the addon reads the skill
+-- line and the recipes (old GetTradeSkill* API with reagents and bag counts; or C_TradeSkillUI
+-- names and difficulty only), offers a quiet "Tailoring 74/150: how do I level it?" and gives the
+-- list to a question typed while it is open. Nothing is crafted: the player makes the items.
+---------------------------------------------------------------------------
+
+Feat.Prof = { MAX = 25, ORDER = { optimal = 1, medium = 2, easy = 3, trivial = 4 } }
+
+function Feat.Prof.colorName(kind)
+  local names = { optimal = L"turuncu", medium = L"sarı", easy = L"yeşil", trivial = L"gri" }
+  return names[kind or ""] or tostring(kind or "?")
+end
+
+function Feat.Prof.read()
+  local P = Feat.Prof
+  local line, rank, maxRank = Feat.api("GetTradeSkillLine")
+  local recipes = {}
+  local n = tonumber((Feat.api("GetNumTradeSkills"))) or 0
+  for i = 1, n do
+    local name, kind, available = Feat.api("GetTradeSkillInfo", i)
+    if type(name) == "string" and kind ~= "header" and kind ~= "subheader" then
+      local reagents = {}
+      for r = 1, tonumber((Feat.api("GetTradeSkillNumReagents", i))) or 0 do
+        local rName, _, need, have = Feat.api("GetTradeSkillReagentInfo", i, r)
+        if type(rName) == "string" then
+          reagents[#reagents + 1] = string.format("%s %s/%s", rName, tostring(have or 0), tostring(need or "?"))
+        end
+      end
+      recipes[#recipes + 1] = { name = name, kind = kind, available = tonumber(available) or 0, reagents = reagents }
+    end
+  end
+  if #recipes == 0 then
+    local ids = Feat.apiIn("C_TradeSkillUI", "GetAllRecipeIDs")
+    for _, id in ipairs(type(ids) == "table" and ids or {}) do
+      local info = Feat.apiIn("C_TradeSkillUI", "GetRecipeInfo", id)
+      if type(info) == "table" and type(info.name) == "string" and info.learned ~= false then
+        local kinds = { [0] = "optimal", [1] = "medium", [2] = "easy", [3] = "trivial" }
+        recipes[#recipes + 1] = { name = info.name, kind = kinds[info.relativeDifficulty] or "easy", available = tonumber(info.numAvailable) or 0, reagents = {} }
+      end
+    end
+    if not line then
+      local skill = Feat.apiIn("C_TradeSkillUI", "GetProfessionInfoBySkillLineID", Feat.apiIn("C_TradeSkillUI", "GetTradeSkillLine"))
+      if type(skill) == "table" then
+        line, rank, maxRank = skill.professionName, skill.skillLevel, skill.maxSkillLevel
+      end
+    end
+  end
+  table.sort(recipes, function(a, b)
+    local oa, ob = P.ORDER[a.kind] or 5, P.ORDER[b.kind] or 5
+    if oa ~= ob then
+      return oa < ob
+    end
+    return a.name < b.name
+  end)
+  return line, tonumber(rank), tonumber(maxRank), recipes
+end
+
+function Feat.Prof.text()
+  local line, rank, maxRank, recipes = Feat.Prof.read()
+  if type(line) ~= "string" or #recipes == 0 then
+    return nil
+  end
+  local rows, gray = {}, 0
+  for _, r in ipairs(recipes) do
+    if r.kind == "trivial" then
+      gray = gray + 1
+    elseif #rows < Feat.Prof.MAX then
+      rows[#rows + 1] = string.format(L"%s (%s; yapılabilir %d%s)", r.name, Feat.Prof.colorName(r.kind), r.available,
+        #r.reagents > 0 and ("; " .. L"malzeme: " .. table.concat(r.reagents, ", ")) or "")
+    end
+  end
+  return string.format(L"Meslek penceresi: %s %s/%s (açık). Beceri kazandıranlar (turuncu kesin, sarı çoğunlukla, yeşil bazen): %s. Beceri vermeyen (gri) tarif: %d. Malzemelerde sayılar: çantada / gerekli.",
+    line, tostring(rank or "?"), tostring(maxRank or "?"), #rows > 0 and table.concat(rows, "; ") or L"yok", gray), line, rank, maxRank
+end
+
+function Feat.Prof.offer()
+  if not Feat.Prof.open then
+    return
+  end
+  local text, line, rank, maxRank = Feat.Prof.text()
+  if not text then
+    return
+  end
+  offer("prof", string.format(L"Meslek: %s %s/%s. Nasıl yükselteyim?", line, tostring(rank or "?"), tostring(maxRank or "?")),
+    L"Meslek penceremdeki listeye göre becerimi en ucuza nasıl yükseltirim? Hangi tarifleri hangi sırayla, kaçar tane yapayım? Eksik malzemeler için alışveriş listesi çıkar (çantamdakini düş).",
+    text, nil, true)
+end
+
+-- A question typed while the window is open sees the list (not twice when it came from the offer).
+function Feat.Prof.context()
+  if not Feat.Prof.open or (type(Feat.extra) == "string" and Feat.extra:find(L"Meslek penceresi", 1, true)) then
+    return nil
+  end
+  return (Feat.Prof.text())
+end
+
+function Feat.Prof.start()
+  local f = CreateFrame("Frame")
+  for _, e in ipairs({ "TRADE_SKILL_SHOW", "TRADE_SKILL_CLOSE" }) do
+    pcall(f.RegisterEvent, f, e)
+  end
+  f:SetScript("OnEvent", function(_, event)
+    if event == "TRADE_SKILL_SHOW" then
+      Feat.Prof.open = true
+      Feat.later("prof", 0.5, Feat.Prof.offer)
+    else
+      Feat.Prof.open = nil
+      dropOffers("prof")
+    end
+  end)
+end
+
 function Feat.Sess.start()
   local S = Feat.Sess
   S.begin()
@@ -9186,6 +9302,9 @@ function Feat.start()
   end
   if Feat.Stable then
     safe(Feat.Stable.start) -- stabled pets, saved when the stable window opens
+  end
+  if Feat.Prof then
+    safe(Feat.Prof.start) -- profession window: skill, recipes, reagents
   end
   if Feat.Break then
     Feat.Break.since = time()
