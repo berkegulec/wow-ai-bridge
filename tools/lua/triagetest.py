@@ -562,6 +562,29 @@ runTimers()
 local g = ClaudeChatGuide
 check("guide: next step with its tag", g and g.rows[1].text._text:find("[şimdi]", 1, true) and g.rows[2].text._text:find("[grup]", 1, true), g and g.rows[1].text._text)
 
+-- Guide window: minimize keeps the title and the next step; Clear drops the steps marked done
+local function guideButton(text)
+  for _, f in ipairs(frames) do
+    if f._kind == "Button" and f._text == text and f._parent == g then return f end
+  end
+end
+local minB, clearB = guideButton("-"), guideButton("Temizle")
+check("guide: minimize and clear buttons", minB and clearB, tostring(minB) .. " " .. tostring(clearB))
+if minB and clearB then
+  clearB:Click()
+  check("guide: clear with nothing done keeps the steps", #DB.guide.steps == 2)
+  g.rows[1]:Click("RightButton") -- step 1 done; step 2 is next
+  minB:Click()
+  check("guide: minimized shows only the next step", DB.guideMin and not g.rows[1]._shown and g.rows[2]._shown and minB._text == "+")
+  minB:Click()
+  check("guide: restored shows every step", not DB.guideMin and g.rows[1]._shown and g.rows[2]._shown and minB._text == "-")
+  clearB:Click()
+  check("guide: clear drops the done step", #DB.guide.steps == 1 and DB.guide.steps[1].t == "Prospector için grup kur" and g._shown and not g.rows[2]._shown)
+  g.rows[1]:Click("RightButton")
+  clearB:Click()
+  check("guide: clearing the last step ends the guide", DB.guide == nil and not g._shown)
+end
+
 -- /ai test: the quest tag line with the 3rd GetQuestLogTitle value
 K.usedSlots, K.voiceBroken, K.soundOK = 0, false, true -- K's mock answers every field with a function
 NUM_TOTAL_EQUIPPED_BAG_SLOTS = 4

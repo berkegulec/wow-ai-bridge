@@ -652,6 +652,41 @@ function Feat.traitPoints()
   return unspent, spent
 end
 
+-- WoW Forever's talent trees are a C_Traits tree (checked in game, 2026-12-02: config "Hunter",
+-- one tree of 52 nodes for the three classic trees; GetNodeInfo gives activeRank / maxRanks /
+-- activeEntry, while GetMaxTalentTier is 0 and GetNumUnspentTalents says 0 with a point unspent).
+-- Every node with its name (entry -> definition -> overrideName or the spell's name), in the
+-- tree's order. Same shape as Feat.talentTiers: { {tier, column, name, rank, max, selected} }.
+function Feat.traitTalents()
+  local config = Feat.apiIn("C_ClassTalents", "GetActiveConfigID")
+  local info = type(config) == "number" and Feat.apiIn("C_Traits", "GetConfigInfo", config)
+  local tree = type(info) == "table" and type(info.treeIDs) == "table" and info.treeIDs[1]
+  local nodes = tree and Feat.apiIn("C_Traits", "GetTreeNodes", tree)
+  if type(nodes) ~= "table" then
+    return nil
+  end
+  local spellName = (C_Spell and C_Spell.GetSpellName) or GetSpellInfo
+  local list = {}
+  for _, id in ipairs(nodes) do
+    local n = Feat.apiIn("C_Traits", "GetNodeInfo", config, id)
+    local entryID = type(n) == "table" and (type(n.activeEntry) == "table" and n.activeEntry.entryID
+      or type(n.entryIDs) == "table" and n.entryIDs[1])
+    local entry = entryID and Feat.apiIn("C_Traits", "GetEntryInfo", config, entryID)
+    local def = type(entry) == "table" and entry.definitionID and Feat.apiIn("C_Traits", "GetDefinitionInfo", entry.definitionID)
+    local name = type(def) == "table" and def.overrideName ~= "" and def.overrideName or nil
+    if not name and type(def) == "table" and def.spellID and spellName then
+      local ok, s = pcall(spellName, def.spellID)
+      name = ok and s or nil
+    end
+    if type(name) == "string" and name ~= "" and n.isVisible ~= false then
+      local rank = tonumber(n.activeRank or n.currentRank or n.ranksPurchased) or 0
+      list[#list + 1] = { tier = tonumber(n.posY) or 0, column = tonumber(n.posX) or 0, name = name,
+        rank = rank, max = tonumber(n.maxRanks) or 1, selected = rank > 0 }
+    end
+  end
+  return #list > 0 and list or nil
+end
+
 -- WoW Forever's talents (checked in game, 2026-12-01): no GetNumTalentTabs / GetTalentInfo /
 -- GetTalentTabInfo, but a tiered API: GetMaxTalentTier, GetTalentTierInfo(tier, specGroup),
 -- C_SpecializationInfo.GetTalentInfo({ tier, column, ... }) and GetTalentInfoBySpecialization;
@@ -661,6 +696,10 @@ end
 -- no rank. Return values not yet seen in game: all through pcall and type checks. Returns
 -- { {tier, column, name, rank, max, selected} } and the source, or nil.
 function Feat.talentTiers()
+  local traits = Feat.traitTalents()
+  if traits then
+    return traits, "C_Traits"
+  end
   local maxTier = tonumber((Feat.api("GetMaxTalentTier")))
   if not maxTier or maxTier <= 0 then
     return nil
@@ -741,15 +780,21 @@ end
 -- with every point spent: it caused a false "10 unspent talent points"). nil: unreadable, and then
 -- no warning: a false alarm is worse than none.
 function Feat.talentPoints()
-  for _, name in ipairs({ "UnitCharacterPoints", "GetUnspentTalentPoints", "GetNumUnspentTalents" }) do
+  for _, name in ipairs({ "UnitCharacterPoints", "GetUnspentTalentPoints" }) do
     local n = Feat.api(name, "player")
     if type(n) == "number" then
       return { points = n, source = name }
     end
   end
+  -- C_Traits before GetNumUnspentTalents: in WoW Forever the latter said 0 while the talent tree's
+  -- currency had a point unspent (checked in game, 2026-12-02).
   local unspent = Feat.traitPoints()
   if unspent then
     return { points = unspent, source = "C_Traits.GetTreeCurrencyInfo" }
+  end
+  local n = Feat.api("GetNumUnspentTalents")
+  if type(n) == "number" then
+    return { points = n, source = "GetNumUnspentTalents" }
   end
   return nil
 end
@@ -8170,7 +8215,39 @@ function Guide.build()
     f:Hide()
   end)
   finish:SetPoint("RIGHT", close, "LEFT", -2, 0)
+  -- Clear: drops the steps marked done (the rest keep their order).
+  local clear = makeButton(f, L"Temizle", 56, Guide.clearDone)
+  clear:SetPoint("RIGHT", finish, "LEFT", -2, 0)
+  -- Minimize: only the title and the next step stay on screen.
+  f.minButton = makeButton(f, "-", 22, function()
+    DB.guideMin = not DB.guideMin or nil
+    Guide.refresh()
+  end)
+  f.minButton:SetPoint("RIGHT", clear, "LEFT", -2, 0)
   f.rows = {}
+end
+
+function Guide.clearDone()
+  local g = DB.guide
+  if not g then
+    return
+  end
+  local left = {}
+  for _, s in ipairs(g.steps) do
+    if not s.done then
+      left[#left + 1] = s
+    end
+  end
+  if #left == #g.steps then
+    display("sys", L"Rehberde yapıldı işaretli adım yok. Adıma sağ tık: yapıldı.")
+    return
+  end
+  if #left == 0 then
+    DB.guide = nil
+  else
+    g.steps = left
+  end
+  Guide.refresh()
 end
 
 function Guide.row(i)
@@ -8195,6 +8272,26 @@ function Guide.row(i)
   return r
 end
 
+-- One step row at y; returns the y below it.
+function Guide.placeRow(r, i, s, isNext, y)
+  local where = s.map and string.format("  |cff6fb6ff(%s %.0f, %.0f)|r", s.map, s.x, s.y) or ""
+  -- The step's quest triage tag (sonra / grup...) after the number.
+  local tri = not s.done and s.quest and Feat.Triage and safe(Feat.Triage.markTitle, s.quest) or ""
+  if s.done then
+    r.text:SetText("|cff777777" .. i .. ". " .. s.t .. L"  (yapıldı)|r")
+  elseif isNext then
+    r.text:SetText("|cffffd200» " .. i .. ".|r " .. tri .. "|cffffd200" .. s.t .. "|r" .. where)
+  else
+    r.text:SetText(i .. ". " .. tri .. s.t .. where)
+  end
+  r:ClearAllPoints()
+  r:SetPoint("TOPLEFT", 12, y)
+  local h = math.max(14, (r.text:GetStringHeight() or 12) + 4)
+  r:SetSize(250, h)
+  r:Show()
+  return y - h - 3
+end
+
 function Guide.refresh()
   local g = DB.guide
   if not g or DB.guideHidden or g.c ~= charKey() then
@@ -8216,26 +8313,22 @@ function Guide.refresh()
     end
   end
   f.title:SetText(string.format(L"Rehber  %d / %d", done, #g.steps))
+  local min = DB.guideMin and true or false
+  if f.minButton then
+    f.minButton:SetText(min and "+" or "-")
+  end
   local y = -34
   for i, s in ipairs(g.steps) do
     local r = Guide.row(i)
     r.index = i
-    local where = s.map and string.format("  |cff6fb6ff(%s %.0f, %.0f)|r", s.map, s.x, s.y) or ""
-    -- The step's quest triage tag (sonra / grup...) after the number.
-    local tri = not s.done and s.quest and Feat.Triage and safe(Feat.Triage.markTitle, s.quest) or ""
-    if s.done then
-      r.text:SetText("|cff777777" .. i .. ". " .. s.t .. L"  (yapıldı)|r")
-    elseif i == nextIndex then
-      r.text:SetText("|cffffd200» " .. i .. ".|r " .. tri .. "|cffffd200" .. s.t .. "|r" .. where)
+    if min and i ~= nextIndex then
+      r:Hide()
     else
-      r.text:SetText(i .. ". " .. tri .. s.t .. where)
+      y = Guide.placeRow(r, i, s, i == nextIndex, y)
     end
-    r:ClearAllPoints()
-    r:SetPoint("TOPLEFT", 12, y)
-    local h = math.max(14, (r.text:GetStringHeight() or 12) + 4)
-    r:SetSize(250, h)
-    r:Show()
-    y = y - h - 3
+  end
+  if min and not nextIndex then
+    y = -30 -- every step done: the title alone
   end
   for i = #g.steps + 1, #f.rows do
     f.rows[i]:Hide()

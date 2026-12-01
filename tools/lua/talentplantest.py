@@ -223,6 +223,41 @@ SlashCmdList.CLAUDECHAT("yetenek")
 check("Forever tiers, multi-value form: both steps done", since(n):find("2 yapıldı.", 1, true), since(n))
 GetMaxTalentTier, GetTalentTierInfo, C_SpecializationInfo, GetTalentInfoBySpecialization = nil, nil, nil, nil
 
+-- WoW Forever as read in game (2026-12-02): the trees are one C_Traits tree. GetMaxTalentTier is 0
+-- and GetNumUnspentTalents says 0, while the tree's currency has a point unspent.
+GetMaxTalentTier = function() return 0 end
+GetNumUnspentTalents = function() return 0 end
+local nodes = {
+  [101] = { entry = 1, rank = 2, max = 2, name = "Improved Aspect of the Hawk" },
+  [102] = { entry = 2, rank = 1, max = 5, name = "Endurance Training" },
+  [103] = { entry = 3, rank = 0, max = 1, name = "Efficiency" },
+  [104] = { entry = 4, rank = 0, max = 1, spell = 19574 }, -- no overrideName: the spell's name
+}
+C_ClassTalents = { GetActiveConfigID = function() return 10145646 end }
+C_Traits = {
+  GetConfigInfo = function() return { name = "Hunter", treeIDs = { 1091 } } end,
+  GetTreeNodes = function() return { 101, 102, 103, 104 } end,
+  GetNodeInfo = function(_, id) local d = nodes[id] return { ID = id, isVisible = true, activeRank = d.rank, currentRank = d.rank, maxRanks = d.max,
+    entryIDs = { d.entry }, activeEntry = d.rank > 0 and { entryID = d.entry, rank = d.rank } or nil, posX = id, posY = 100 } end,
+  GetEntryInfo = function(_, e) return { definitionID = 500 + e } end,
+  GetDefinitionInfo = function(def) for _, d in pairs(nodes) do if 500 + d.entry == def then return { overrideName = d.name, spellID = d.spell } end end end,
+  GetTreeCurrencyInfo = function() return { { quantity = 1, spent = 3, maxQuantity = 11, spentInTree = 3 } } end,
+}
+C_Spell = { GetSpellName = function(id) return id == 19574 and "Bestial Wrath" or nil end }
+ask("Sırada ne var?")
+local yet = ctx():match("Yetenekler:[^\n]*") or ""
+check("Forever C_Traits: talents taken with ranks, unspent from the tree currency", yet:find("alınan yetenekler: Improved Aspect of the Hawk 2/2, Endurance Training 1/5", 1, true)
+  and yet:find("Endurance Training 1/5, 1 harcanmamış puan", 1, true), yet) -- Efficiency (rank 0) is not listed as taken
+answer(ask("yetenek planı ver 2"), { { lv = 20, n = "Efficiency", r = 1 }, { lv = 40, n = "Bestial Wrath", r = 1 }, { lv = 41, n = "Nope", r = 1 } })
+local tplan = DB.talentPlan[key]
+check("Forever C_Traits: plan checked against the tree (spell-named node too, unknown skipped)", tplan and #tplan.steps == 2 and not tplan.unchecked
+  and tplan.steps[2].n == "Bestial Wrath", tplan and #tplan.steps)
+nodes[103].rank = 1
+n = #lines()
+SlashCmdList.CLAUDECHAT("yetenek")
+check("Forever C_Traits: a taken talent counts done", since(n):find("1 yapıldı.", 1, true) and since(n):find("seviye 40: Bestial Wrath 1", 1, true), since(n))
+GetMaxTalentTier, GetNumUnspentTalents, C_ClassTalents, C_Traits, C_Spell = nil, nil, nil, nil, nil
+
 log(failed == 0 and "all passed" or (failed .. " FAILED"))
 return table.concat(out, "\n")
 '''
