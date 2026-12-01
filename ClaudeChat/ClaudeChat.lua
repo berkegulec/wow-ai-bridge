@@ -4400,6 +4400,19 @@ local function offerDismiss(_, mouse)
   updateOfferBar()
 end
 
+-- Hovering the suggestion bar: the waiting suggestions in order, and what the buttons do.
+function Feat.offerQueueText()
+  local rest = {}
+  for i = 2, math.min(#offers, 5) do
+    rest[#rest + 1] = utf8sub(tostring(offers[i].text or ""), 50)
+  end
+  local hint = L"Sor: soruyu sorar. x: kapatır; x'e sağ tık: bu türü bir daha gösterme."
+  if #rest == 0 then
+    return hint
+  end
+  return string.format(L"Sırada %d öneri daha: %s. ", #offers - 1, table.concat(rest, " · ")) .. hint
+end
+
 -- /ai oneriler: the muted suggestion kinds; /ai oneriler sifirla: show them all again.
 function Feat.mutedCommand(arg)
   arg = strtrim(tostring(arg or "")):lower()
@@ -11474,7 +11487,9 @@ local function createBottomBars()
   offerBar:EnableMouse(true)
   offerBar:SetScript("OnEnter", function()
     if offers[1] then
-      setStatus(L"Sorulacak: " .. offers[1].question, 1, 0.82, 0)
+      -- What a click asks (suggestions with their own action have no question), then the queue.
+      local q = offers[1].question and (L"Sorulacak: " .. offers[1].question .. "  ") or ""
+      setStatus(q .. Feat.offerQueueText(), 1, 0.82, 0)
     end
   end)
   offerBar:SetScript("OnLeave", function()

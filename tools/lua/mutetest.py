@@ -34,6 +34,11 @@ check("left click does not mute", (offerShown() or ""):find("Zar: Item 2", 1, tr
 inGroup = false fireAll("GROUP_ROSTER_UPDATE") inGroup = true fireAll("GROUP_ROSTER_UPDATE")
 roll(3)
 check("newest roll in front", (offerShown() or ""):find("Zar: Item 3", 1, true), offerShown())
+bar._scripts.OnEnter(bar)
+local statusText
+for _, f in ipairs(frames) do if tostring(f._text):find("Sırada ", 1, true) then statusText = f._text end end
+check("hover lists the waiting ones in order and the x hint", statusText and statusText:find("Sorulacak: Zar penceresindeki", 1, true) == 1 and statusText:find("Sırada 2 öneri daha: Gruba katıldın (3 kişi): bu grupta rolüm ne? · Zar: Item 2. Need mi Greed mi?. ", 1, true)
+  and statusText:find("x'e sağ tık: bu türü bir daha gösterme.", 1, true), statusText)
 x:Click("RightButton")
 check("right click mutes the kind 'roll' (roll3- and roll2-)", DB.mutedOffers and DB.mutedOffers.roll ~= nil, DB.mutedOffers and next(DB.mutedOffers))
 check("the other roll of that kind dropped, another kind stays", (offerShown() or ""):find("Gruba katıldın", 1, true), offerShown())
@@ -46,6 +51,13 @@ check("/ai oneriler lists it", since(n):find("Bir daha gösterilmeyen öneri tü
 SlashCmdList.CLAUDECHAT("oneriler sifirla")
 roll(5)
 check("after reset: offered again", DB.mutedOffers == nil and (offerShown() or ""):find("Zar: Item 5", 1, true), offerShown())
+for _ = 1, 10 do if offerShown() then x:Click("LeftButton") end end
+DB.newsSeen = nil
+fire(frameFor("ADDON_LOADED"), "OnEvent", "PLAYER_LOGIN")
+runTimers()
+check("a suggestion with its own action (no question) in front", (offerShown() or ""):find("Bu sürümde yeni", 1, true), offerShown())
+local ok = pcall(bar._scripts.OnEnter, bar)
+check("hover over it: no error", ok)
 return finish()
 '''
 
