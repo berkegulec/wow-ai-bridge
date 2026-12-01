@@ -929,4 +929,5 @@ ns.EN = {
   ["Bu sürümde yeni: neler eklendi?"] = "New in this version: what was added?",
   ["Bu sürümde yeni"] = "New in this version",
   ["Ayrıntılar: /ai yardim ve CHANGELOG."] = "Details: /ai help and the CHANGELOG.",
+  ["zor"] = "hard",
 }

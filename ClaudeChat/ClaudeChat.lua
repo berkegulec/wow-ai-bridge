@@ -4180,7 +4180,9 @@ local function questMenu()
     -- Triage mark first, the level in the game's difficulty color, group / elite after the title.
     local tri = Feat.Triage and safe(Feat.Triage.mark, q.id) or ""
     local hex = Feat.QUEST_HEX[q.color or ""]
-    local level = hex and ("|cff" .. hex .. "[" .. (q.level or "?") .. "]|r") or ("[" .. (q.level or "?") .. "]")
+    -- The color is also said in words where it matters (not only by color): hard and gray quests.
+    local word = (q.color == "red" or q.color == "orange") and (" " .. L"zor") or q.color == "gray" and (" " .. L"gri") or ""
+    local level = hex and ("|cff" .. hex .. "[" .. (q.level or "?") .. word .. "]|r") or ("[" .. (q.level or "?") .. word .. "]")
     local tags = (q.group and string.format(L" [grup %d]", q.group) or "")
       .. (q.elite and L" [elit]" or q.tag and (" [" .. q.tag .. "]") or "")
     items[#items + 1] = {
