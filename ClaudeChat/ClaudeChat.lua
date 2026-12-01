@@ -621,6 +621,69 @@ local function bagText()
   return string.format(L"Çanta: %d/%d yer boş", free, total)
 end
 
+-- Talent trees: names and spent points. Old clients: GetNumTalentTabs / GetTalentTabInfo. WoW
+-- Forever has neither (checked in game); there the trees are specializations and, per community
+-- notes, GetSpecializationInfo's 7th value is the points spent in that tree (not confirmed in
+-- game: /ai test shows what was read). Returns { {name, spent} }, the source, and the total spent
+-- (nil when no tree gave a number).
+function Feat.talentTrees()
+  local trees, total = {}, nil
+  local tabs = tonumber((Feat.api("GetNumTalentTabs")))
+  if tabs and type(_G.GetTalentTabInfo) == "function" then
+    for t = 1, tabs do
+      local r = { pcall(GetTalentTabInfo, t) }
+      if r[1] then
+        local name, points
+        if type(r[2]) == "string" then
+          name, points = r[2], r[4] -- Classic: name, icon, points
+        else
+          name, points = r[3], r[6] -- later: id, name, description, icon, points
+        end
+        if type(name) == "string" then
+          trees[#trees + 1] = { name = name, spent = tonumber(points) }
+          total = tonumber(points) and (total or 0) + tonumber(points) or total
+        end
+      end
+    end
+    return trees, "GetTalentTabInfo", total
+  end
+  local count = tonumber((Feat.api("GetNumSpecializations"))) or tonumber((Feat.apiIn("C_SpecializationInfo", "GetNumSpecializations"))) or 3
+  for i = 1, math.min(count, 4) do
+    local r = { Feat.api("GetSpecializationInfo", i) }
+    if r[2] == nil then
+      r = { Feat.apiIn("C_SpecializationInfo", "GetSpecializationInfo", i) }
+    end
+    if type(r[2]) == "string" and r[2] ~= "" then
+      trees[#trees + 1] = { name = r[2], spent = tonumber(r[7]) }
+      total = tonumber(r[7]) and (total or 0) + tonumber(r[7]) or total
+    end
+  end
+  return trees, #trees > 0 and "GetSpecializationInfo" or nil, total
+end
+
+-- Unspent talent points: { points, source, guess }. UnitCharacterPoints / GetUnspentTalentPoints
+-- where they exist; else the level minus the spent points (one point per level from 10, Classic
+-- rule) when the trees gave numbers; else C_SpecializationInfo.HasPlayerEarnedATalentPoint
+-- (true in game with unspent points; then the count is unknown: guess = true). nil: unreadable.
+function Feat.talentPoints()
+  for _, name in ipairs({ "UnitCharacterPoints", "GetUnspentTalentPoints" }) do
+    local n = Feat.api(name, "player")
+    if type(n) == "number" then
+      return { points = n, source = name }
+    end
+  end
+  local _, source, spent = Feat.talentTrees()
+  local level = tonumber((Feat.api("UnitLevel", "player"))) or 0
+  if spent and level > 0 then
+    return { points = math.max(0, math.max(0, level - 9) - spent), source = source .. L" (seviyeden hesap)" }
+  end
+  local has = Feat.apiIn("C_SpecializationInfo", "HasPlayerEarnedATalentPoint")
+  if has ~= nil then
+    return { points = has and 1 or 0, guess = true, source = "HasPlayerEarnedATalentPoint" }
+  end
+  return nil
+end
+
 local function talentText()
   local parts = {}
   if GetSpecialization and GetSpecializationInfo then
@@ -649,11 +712,20 @@ local function talentText()
       parts[#parts + 1] = L"ağaçlar " .. table.concat(trees, " / ")
     end
   end
-  if UnitCharacterPoints then
-    local unspent = UnitCharacterPoints("player")
-    if type(unspent) == "number" and unspent > 0 then
-      parts[#parts + 1] = unspent .. L" harcanmamış puan"
+  if not (GetNumTalentTabs and GetTalentTabInfo) then
+    -- WoW Forever: trees as specializations (Feat.talentTrees)
+    local trees = Feat.talentTrees()
+    local list = {}
+    for _, t in ipairs(trees or {}) do
+      list[#list + 1] = t.name .. " " .. (t.spent and tostring(t.spent) or "?")
     end
+    if #list > 0 then
+      parts[#parts + 1] = L"ağaçlar " .. table.concat(list, " / ")
+    end
+  end
+  local tp = Feat.talentPoints()
+  if tp and tp.points > 0 then
+    parts[#parts + 1] = tp.guess and L"harcanmamış puan var (sayı okunamadı)" or (tp.points .. L" harcanmamış puan")
   end
   local plan = Feat.TalentPlan and safe(Feat.TalentPlan.contextText) -- "plan: next X"
   if plan then
@@ -1824,6 +1896,22 @@ end
 -- seviye içinde alınabilecek olanlar, fiyatları ve oyuncunun parası (Beast Training'de pet'in
 -- rütbeleri ve eğitim puanı). Yalnız okunur, hiçbir şey satın alınmaz ya da öğretilmez.
 -- İkinci değer öneri şeridi için özet. API'ler _G'den, korumalı: bu istemcide yoksa nil.
+-- A function inside a C_ namespace (nil when either is missing); all values, or nil on error.
+function Feat.apiIn(space, name, ...)
+  local t = _G[space]
+  local fn = type(t) == "table" and t[name]
+  if type(fn) ~= "function" then
+    return nil
+  end
+  local function pass(ok, ...)
+    if ok then
+      return ...
+    end
+    return nil
+  end
+  return pass(pcall(fn, ...))
+end
+
 function Feat.api(name, ...)
   local fn = _G[name]
   if type(fn) ~= "function" and type(C_PetInfo) == "table" then
@@ -1842,6 +1930,36 @@ end
 
 Feat.TRAINER_MAX = 40 -- satır
 
+-- Is the open trainer window the hunter's pet trainer? WoW Forever has no Craft (Beast Training)
+-- window; there pet training goes through the trainer window with training points (the game has
+-- ClassTrainerFrameTrainingPointsLabel). Checked in order: C_Trainer.GetTrainerType naming a pet
+-- trainer, the training points label shown, or (for a hunter) a service with a training point
+-- cost (GetTrainerServiceCost's 2nd value). None of this is confirmed in game yet: /ai test says
+-- what it saw.
+function Feat.isPetTrainer(n)
+  local kind = Feat.apiIn("C_Trainer", "GetTrainerType")
+  if type(kind) == "string" then
+    return kind:lower():find("pet", 1, true) ~= nil, "GetTrainerType " .. kind
+  end
+  local label = _G.ClassTrainerFrameTrainingPointsLabel
+  if type(label) == "table" and type(label.IsShown) == "function" then
+    local ok, shown = pcall(label.IsShown, label)
+    if ok and shown then
+      return true, "TrainingPointsLabel"
+    end
+  end
+  local _, class = Feat.api("UnitClass", "player")
+  if class == "HUNTER" then
+    for i = 1, math.min(tonumber(n) or 0, 60) do
+      local _, tp = Feat.api("GetTrainerServiceCost", i)
+      if (tonumber(tp) or 0) > 0 then
+        return true, "GetTrainerServiceCost"
+      end
+    end
+  end
+  return false, kind ~= nil and ("GetTrainerType " .. tostring(kind)) or nil
+end
+
 function Feat.trainerText()
   local api = Feat.api
   local n = tonumber((api("GetNumTrainerServices"))) or 0
@@ -1850,15 +1968,19 @@ function Feat.trainerText()
   end
   local level = tonumber((api("UnitLevel", "player"))) or 0
   local profession = api("IsTradeskillTrainer") and true or false
+  local pet, petHow = Feat.isPetTrainer(n)
+  Feat.petTrainerHow = petHow -- /ai test
+  pet = pet and not profession
   local avail, soon, count, total = {}, {}, 0, 0
   for i = 1, n do
     local name, rank, kind = api("GetTrainerServiceInfo", i)
     if type(name) == "string" and name ~= "" and (kind == "available" or kind == "unavailable") then
-      local cost = tonumber((api("GetTrainerServiceCost", i))) or 0
+      local cost, tp = api("GetTrainerServiceCost", i)
+      cost, tp = tonumber(cost) or 0, tonumber(tp) or 0
       local req = tonumber((api("GetTrainerServiceLevelReq", i))) or 0
       if kind == "available" or (req > 0 and req <= level + 2) then
         local row = name .. ((type(rank) == "string" and rank ~= "") and (" (" .. rank .. ")") or "") .. " "
-          .. (coins(cost) or L"bedava")
+          .. (coins(cost) or L"bedava") .. ((pet and tp > 0) and string.format(L", %d eğitim puanı", tp) or "")
         if req > 0 then
           row = row .. string.format(L", seviye %d", req)
         end
@@ -1887,8 +2009,16 @@ function Feat.trainerText()
       end
     end
   end
-  local text = L"Eğitmen listesi" .. " (" .. (profession and L"meslek eğitmeni" or L"sınıf eğitmeni")
-    .. (type(npc) == "string" and npc ~= "" and (" " .. npc) or "") .. L", pencere açık" .. "): "
+  local free, totalTP
+  if pet then
+    local total, spent = api("GetPetTrainingPoints") -- C_PetInfo on Forever (Feat.apiFn)
+    totalTP = tonumber(total)
+    free = totalTP and (totalTP - (tonumber(spent) or 0)) or nil
+  end
+  local text = (pet and L"Pet eğitim listesi" or L"Eğitmen listesi") .. " ("
+    .. (pet and L"pet eğitmeni" or profession and L"meslek eğitmeni" or L"sınıf eğitmeni")
+    .. (type(npc) == "string" and npc ~= "" and (" " .. npc) or "") .. L", pencere açık"
+    .. (free and string.format(L"; boş eğitim puanı %d / %d", free, totalTP) or "") .. "): "
     .. L"ALINABİLİR: " .. (#avail > 0 and table.concat(rows, "; ", 1, math.min(#avail, #rows)) or L"yok")
   if #rows > #avail then
     text = text .. string.format(L". %d. SEVİYEYE KADAR ALINAMAYANLAR: ", level + 2) .. table.concat(rows, "; ", #avail + 1, #rows)
@@ -1907,7 +2037,8 @@ function Feat.trainerText()
       end
     end
   end
-  return text, { count = count, cost = coins(total) or L"bedava", money = coins(money) or "0", profession = profession }
+  return text, { count = count, cost = coins(total) or L"bedava", money = coins(money) or "0", profession = profession,
+    pet = pet or nil, free = free }
 end
 
 -- Craft penceresi Beast Training mi? (Classic'te Enchanting de bu pencerede.) Yerelleştirilmiş
@@ -4935,11 +5066,11 @@ function Feat.Watch.readBags()
 end
 
 function Feat.Watch.readTalent()
-  local n = Feat.Watch.call("UnitCharacterPoints", "player")
-  if type(n) ~= "number" then
+  local tp = safe(Feat.talentPoints)
+  if not tp then
     return nil, "api"
   end
-  return { points = n }
+  return tp
 end
 
 -- Bağlama giden kısa satır (ayrıntılı karakter bilgisi açıkken her soruyla).
@@ -5077,11 +5208,17 @@ Feat.Watch.RULES = {
       if planned then
         return planned, nil, Feat.TalentPlan.command
       end
+      if s.guess then
+        return L"Harcanmamış yetenek puanın var",
+          L"Harcanmamış yetenek puanım var. Sınıfıma ve seviyeme göre hangi ağaçta hangi yeteneğe vermeliyim?"
+      end
       return string.format(L"%d harcanmamış yetenek puanın var", s.points),
         string.format(L"%d harcanmamış yetenek puanım var. Sınıfıma ve seviyeme göre hangi ağaçta hangi yeteneğe vermeliyim?", s.points)
     end,
     show = function(s)
-      return string.format(L"%d harcanmamış puan", s.points)
+      local n = s.guess and (s.points > 0 and L"harcanmamış puan var (sayı okunamadı)" or L"harcanmamış puan yok")
+        or string.format(L"%d harcanmamış puan", s.points)
+      return n .. " (" .. tostring(s.source) .. ")"
     end,
   },
 }
@@ -5305,11 +5442,20 @@ function Feat.TalentPlan.status()
   if not plan or type(plan.steps) ~= "table" or #plan.steps == 0 then
     return nil
   end
-  local talents = Feat.TalentPlan.read() or {}
+  local talents = Feat.TalentPlan.read()
+  -- No talent list (WoW Forever): the plan is one point per level in order, so the first
+  -- "points spent" steps count as done (an estimate; /ai yetenek says so).
+  local spent = not talents and select(3, Feat.talentTrees()) or nil
+  plan.approx = spent and true or nil
+  talents = talents or {}
   local nextStep, done = nil, 0
-  for _, s in ipairs(plan.steps) do
+  for i, s in ipairs(plan.steps) do
     local t = talents[Feat.TalentPlan.key(s.n)]
-    s.done = t and t.rank >= s.r or nil
+    if spent then
+      s.done = i <= spent or nil
+    else
+      s.done = t and t.rank >= s.r or nil
+    end
     if s.done then
       done = done + 1
     elseif not nextStep then
@@ -5358,6 +5504,9 @@ function Feat.TalentPlan.command(arg)
   local lines = { string.format(L"Yetenek planı (%s, %d adım): %d yapıldı.", date("%d.%m", plan.at or 0), #plan.steps, done) }
   if plan.unchecked then
     lines[#lines + 1] = L"Oyun yetenek listesini vermedi: adlar denetlenemedi."
+  end
+  if plan.approx then
+    lines[#lines + 1] = L"Yapılanlar harcanan puan sayısından tahmin edildi (plan sırasıyla)."
   end
   local shown = 0
   for _, step in ipairs(plan.steps) do
@@ -5412,6 +5561,12 @@ function Feat.Trainer.offerTrainer()
   DB.trainerSeen = DB.trainerSeen or {}
   DB.trainerSeen[charKey()] = { count = info.count, at = time(), profession = info.profession or nil }
   local strip, question
+  if info.pet then
+    offer("trainer", string.format(L"Pet eğitimi: %d yeni rütbe, %d boş eğitim puanı. Hangilerini öğreteyim?", info.count, info.free or 0),
+      L"Beast Training listesi bağlamda. Pet'imin boş eğitim puanıyla hangi rütbeleri hangi sırayla öğreteyim? Puanı yetmeyenleri ve bekleyebilecekleri ayrıca söyle.",
+      text)
+    return
+  end
   if info.profession then
     strip = L"Meslek eğitmeni: %d yeni tarif (toplam %s, sende %s). Hangilerini alayım?"
     question = L"Meslek eğitmeninin listesi bağlamda. Hangi tarifleri hangi sırayla alayım? Önce paramın yettiklerini ve becerimi en çok yükseltenleri söyle; bekleyebilecekler hangileri?"
@@ -5475,7 +5630,10 @@ function Feat.Trainer.report(add)
   local detail = not has and L"eğitmen API'si yok"
     or seen and string.format(L"son eğitmen %s: %d yeni", date("%d.%m %H:%M", seen.at or 0), seen.count or 0)
     or L"var (eğitmen penceresini aç)"
-  add("info", L"Eğitmen danışmanı", detail .. (craft and L"; Beast Training okunabilir" or L"; Beast Training okunamıyor"))
+  local beast = craft and L"; Beast Training okunabilir"
+    or has and (L"; Beast Training eğitmen penceresinden okunur" .. (Feat.petTrainerHow and (" (" .. Feat.petTrainerHow .. ")") or ""))
+    or L"; Beast Training okunamıyor"
+  add("info", L"Eğitmen danışmanı", detail .. beast)
 end
 
 function Feat.Trainer.start()

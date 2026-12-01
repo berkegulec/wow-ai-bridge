@@ -180,6 +180,14 @@ n = #lines()
 SlashCmdList.CLAUDECHAT("yetenek")
 check("/ai yetenek says the names could not be checked", since(n):find("adlar denetlenemedi", 1, true))
 
+-- WoW Forever: no talent list; points spent per tree from GetSpecializationInfo's 7th value
+GetNumTalentTabs, GetTalentInfo, GetNumTalents = nil, nil, nil
+GetSpecializationInfo = function(i) local spent = { 1, 0, 0 } return 100 + i, "Tree" .. i, "", 0, "DAMAGER", 1, spent[i] end
+n = #lines()
+SlashCmdList.CLAUDECHAT("yetenek")
+shown = since(n)
+check("Forever: done estimated from points spent", shown:find("1 yapıldı.", 1, true) and shown:find("Yapılanlar harcanan puan sayısından tahmin edildi", 1, true), shown)
+
 log(failed == 0 and "all passed" or (failed .. " FAILED"))
 return table.concat(out, "\n")
 '''

@@ -373,6 +373,39 @@ T.report(add)
 check("/ai test: no API", rowsT[1] and rowsT[1].detail == "eğitmen API'si yok; Beast Training okunamıyor", rowsT[1] and rowsT[1].detail)
 GetNumTrainerServices = realN2
 
+-- WoW Forever: no Craft API; the hunter's pet trainer goes through the trainer window with
+-- training points (GetTrainerServiceCost's 2nd value) and C_PetInfo.GetPetTrainingPoints.
+reset()
+local saved = { GetNumCrafts, GetCraftInfo, GetCraftName, GetPetTrainingPoints, GetTrainerServiceCost, UnitClass }
+GetNumCrafts, GetCraftInfo, GetCraftName, GetPetTrainingPoints = nil, nil, nil, nil
+C_PetInfo = { GetPetTrainingPoints = function() return 90, 37 end }
+UnitClass = function() return "Avcı", "HUNTER" end
+services = { { name = "Arcane Resistance", rank = "Rank 1", kind = "available", cost = 396, tp = 15, req = 0 },
+  { name = "Bite", rank = "Rank 2", kind = "available", cost = 0, tp = 7, req = 0 },
+  { name = "Bite", rank = "Rank 3", kind = "unavailable", cost = 0, tp = 12, req = 12 } }
+GetTrainerServiceCost = function(i) return services[i].cost or 0, services[i].tp or 0, 0 end
+T.onEvent("TRAINER_SHOW")
+runTimers()
+check("Forever pet trainer: pet training suggestion with free points", offers[1] and offers[1].key == "trainer"
+  and offers[1].text == "Pet eğitimi: 2 yeni rütbe, 53 boş eğitim puanı. Hangilerini öğreteyim?", offers[1] and offers[1].text)
+check("Forever pet trainer: list with training point costs", offers[1] and find(offers[1].extra, "Pet eğitim listesi (pet eğitmeni Dazalar, pencere açık; boş eğitim puanı 53 / 90): ALINABİLİR: Arcane Resistance (Rank 1) 3g 96b, 15 eğitim puanı; Bite (Rank 2) bedava, 7 eğitim puanı")
+  and find(offers[1].extra, "Bite (Rank 3) bedava, 12 eğitim puanı, seviye 12"), offers[1] and offers[1].extra)
+check("Forever pet trainer: the Beast Training question", offers[1] and find(offers[1].question, "Beast Training listesi bağlamda"))
+rowsT = {}
+T.report(add)
+check("/ai test: Beast Training through the trainer window", rowsT[1] and find(rowsT[1].detail, "; Beast Training eğitmen penceresinden okunur (GetTrainerServiceCost)"), rowsT[1] and rowsT[1].detail)
+-- C_Trainer.GetTrainerType naming the trainer wins; a class trainer for a warrior stays a class trainer
+reset()
+C_Trainer = { GetTrainerType = function() return "CLASS" end }
+UnitClass = function() return "Savaşçı", "WARRIOR" end
+GetTrainerServiceCost = function(i) return services[i].cost or 0, 0, 0 end
+T.onEvent("TRAINER_SHOW")
+runTimers()
+check("class trainer stays a class trainer", offers[1] and find(offers[1].text, "Eğitmen: ") and not find(offers[1].extra, "eğitim puanı"), offers[1] and offers[1].text)
+C_Trainer = nil
+GetNumCrafts, GetCraftInfo, GetCraftName, GetPetTrainingPoints, GetTrainerServiceCost, UnitClass = saved[1], saved[2], saved[3], saved[4], saved[5], saved[6]
+C_PetInfo = nil
+
 -- Event frame
 reset()
 local registered, handler = {}, nil
