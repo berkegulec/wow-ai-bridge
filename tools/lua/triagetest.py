@@ -567,8 +567,11 @@ K.usedSlots, K.voiceBroken, K.soundOK = 0, false, true -- K's mock answers every
 NUM_TOTAL_EQUIPPED_BAG_SLOTS = 4
 SlashCmdList.CLAUDECHAT("test")
 runTimers()
+-- The report opens in its own window (help window), not in the chat.
 local testLine
-for _, l in ipairs(lines()) do if l:find("Görev etiketleri:", 1, true) then testLine = l end end
+if ClaudeChatHelp and ClaudeChatHelp.scroll then ClaudeChatHelp.scroll:SetSize(500, 380) end -- layout needs a width
+local report = ClaudeChatHelp and ClaudeChatHelp.text and ClaudeChatHelp.text:GetText() or ""
+for l in (report .. "\n"):gmatch("([^\n]*)\n") do if l:find("Görev etiketleri:", 1, true) then testLine = l end end
 check("/ai test line", testLine and testLine:find("defter 3/20; grup 1, elit 1, renkli 3; ayıklama etiketi 3; GetQuestLogTitle 3. değer: number 3", 1, true), testLine)
 
 log(failed == 0 and "all passed" or (failed .. " FAILED"))
