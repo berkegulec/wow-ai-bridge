@@ -73,6 +73,7 @@ Oyuna tuş gönderilmez, oyunun belleği okunmaz, ekran okunmaz. Blizzard'ın bu
 - **Harita noktaları geçmişi:** `/ai noktalar` Claude'un verdiği son 10 harita noktasını listeler, tek tıkla yeniden işaretler.
 - **Mola hatırlatıcısı:** isteğe bağlı (Ayarlar), varsayılan kapalı.
 - **Tuş atamaları:** soru menüsü ve İngilizce cümle menüsü için de tuş atanabilir (dövüş dışında).
+- **Aspect bekçisi:** Aspect'i açık olmayan avcıya sessiz hatırlatma.
 - **Kaldığın yer:** 15 dakikadan uzun aradan sonra oyuna girince öneri şeridinde "Kaldığın yer: ... Özet ister misin?" çıkar; **Sor** derse önceki oturumun son olayları ve rehberin sıradaki adımı soruyla gider. `/reload`da çıkmaz.
 - **Zindan kartı:** zindana girince öneri şeridi kartı önerir; kart ekranın solunda durur (sürüklenebilir): özet, bosslar ve taktikleri, tuzaklar, sınıfına değerli ganimet, defterindeki zindan görevleri, ipucu. Kart bir kez hazırlanır ve saklanır, sonra hemen açılır; **Yenile** yeniden sorar, **Sohbette sor** ayrıntılı rehberi sohbette ister. `/ai zindan` (bulunduğun zindan), `/ai zindan <ad>`, `/ai zindan yenile`.
 - **Hazır sorular:** tek tıkla sorulan hazır sorular. Kutuya yazdığın bir soruyu menüden kendi hazır sorun yapabilirsin; silmek için üstüne sağ tık.

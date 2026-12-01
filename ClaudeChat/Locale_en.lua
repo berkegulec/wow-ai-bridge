@@ -948,4 +948,10 @@ ns.EN = {
   ["\"%s\" görevini teslim ettim. Bu zincirin devamı var mı, sıradaki görevi kimden ve nerede alırım? Devamı yoksa yakında ne yapayım?"] = "I turned in \"%s\". Does the chain go on, and who gives the next quest, where? If not, what should I do nearby?",
   ["Görev zinciri önerisi"] = "Quest chain suggestion",
   ["Bir görevi teslim edince sessiz bir öneri: \"Teslim edildi: X. Devamı var mı?\". Tıklarsan Claude zincirin devamını ve nereden alınacağını söyler. Arka arkaya teslimlerde 3 dakikada bir; yeni görev alınca kalkar."] = "After you turn in a quest, a quiet suggestion: \"Turned in: X. Is there a follow-up?\". Click it and Claude tells you the next step of the chain and where to get it. Once every 3 minutes during a run of turn-ins; gone when you take a new quest.",
+  ["Aspect açık değil"] = "No Aspect on",
+  ["Avcıyım ve hiçbir Aspect açık değil. Şu an hangi Aspect'i açmalıyım (Hawk, Monkey, Cheetah...)? Kısa söyle."] = "I am a hunter and no Aspect is on. Which Aspect should I use right now (Hawk, Monkey, Cheetah...)? Keep it short.",
+  ["Aspect bilinmiyor"] = "no Aspect learned",
+  ["açık: %s"] = "on: %s",
+  ["avcı değil"] = "not a hunter",
+  ["Bekçi: Aspect"] = "Watcher: Aspect",
 }

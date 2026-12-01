@@ -5127,6 +5127,55 @@ function Feat.Watch.readBags()
   return { free = free }
 end
 
+-- Hunter aspects (all ranks of Hawk, Monkey, Cheetah, Pack, Beast, Wild).
+Feat.Watch.ASPECTS = { 13165, 14318, 14319, 14320, 14321, 14322, 25296, 13163, 5118, 13159, 13161, 20043, 20190 }
+
+-- Hunter only: knows an aspect, and which one is on (aura spell ID, or the aura's name compared with
+-- the aspects' names). "none" for other classes; "api" when no aura or spell API answers.
+function Feat.Watch.readAspect()
+  local W = Feat.Watch
+  local _, class = W.call("UnitClass", "player")
+  if class ~= "HUNTER" then
+    return nil, "none"
+  end
+  local ids, names, known = {}, {}, false
+  for _, id in ipairs(W.ASPECTS) do
+    ids[id] = true
+    local name = W.call("GetSpellInfo", id) or Feat.apiIn("C_Spell", "GetSpellName", id)
+    if type(name) == "string" then
+      names[name] = true
+    end
+    known = known or W.call("IsSpellKnown", id) == true or W.call("IsPlayerSpell", id) == true
+  end
+  local auraAPI = type(C_UnitAuras) == "table" and type(C_UnitAuras.GetAuraDataByIndex) == "function"
+  if not auraAPI and type(_G.UnitBuff) ~= "function" then
+    return nil, "api"
+  end
+  local active
+  for i = 1, 40 do
+    local name, spellId
+    if auraAPI then
+      local a = Feat.apiIn("C_UnitAuras", "GetAuraDataByIndex", "player", i, "HELPFUL")
+      if type(a) ~= "table" then
+        break
+      end
+      name, spellId = a.name, a.spellId
+    else
+      local r = { W.call("UnitBuff", "player", i) }
+      if not r[1] then
+        break
+      end
+      name, spellId = r[1], select(10, W.call("UnitBuff", "player", i))
+    end
+    if (spellId and ids[spellId]) or (type(name) == "string" and names[name]) then
+      active = name or tostring(spellId)
+      break
+    end
+  end
+  return { known = known, active = active, resting = W.call("IsResting") and true or false,
+    mounted = W.call("IsMounted") and true or false, dead = W.call("UnitIsDeadOrGhost", "player") and true or false }
+end
+
 function Feat.Watch.readTalent()
   local tp = safe(Feat.talentPoints)
   if not tp then
@@ -5245,6 +5294,23 @@ Feat.Watch.RULES = {
     end,
     show = function(s)
       return string.format(L"%d boş yer", s.free)
+    end,
+  },
+  {
+    key = "aspect",
+    read = Feat.Watch.readAspect,
+    test = function(s)
+      if not s.known or s.active or s.resting or s.mounted or s.dead then
+        return nil
+      end
+      return L"Aspect açık değil",
+        L"Avcıyım ve hiçbir Aspect açık değil. Şu an hangi Aspect'i açmalıyım (Hawk, Monkey, Cheetah...)? Kısa söyle."
+    end,
+    show = function(s)
+      return not s.known and L"Aspect bilinmiyor" or s.active and string.format(L"açık: %s", s.active) or L"Aspect açık değil"
+    end,
+    none = function()
+      return L"avcı değil"
     end,
   },
   {
@@ -5378,7 +5444,7 @@ end
 -- /ai test: her kural için okunan değer, "gerekmiyor" ya da "okunamadı".
 function Feat.Watch.report(add)
   local names = { pet = L"Bekçi: pet", ammo = L"Bekçi: cephane", durability = L"Bekçi: dayanıklılık", bags = L"Bekçi: çanta",
-    talent = L"Bekçi: yetenek puanı" }
+    talent = L"Bekçi: yetenek puanı", aspect = L"Bekçi: Aspect" }
   for _, rule in ipairs(Feat.Watch.RULES) do
     local s, why = safe(rule.read)
     local detail

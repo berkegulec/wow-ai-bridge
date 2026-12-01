@@ -460,12 +460,12 @@ reset()
 local lines = {}
 local function add(ok, name, detail) lines[#lines + 1] = { ok = ok, name = name, detail = detail } end
 W.report(add)
-check("report: one line per rule", #lines == 5, #lines)
+check("report: one line per rule", #lines == 6, #lines)
 check("report: pet", lines[1].name == "Bekçi: pet" and lines[1].detail == "mutluluk 3/3" and lines[1].ok == true, lines[1].detail)
 check("report: ammo", lines[2].detail == "1000 Rough Arrow", lines[2].detail)
 check("report: durability", lines[3].detail == "en düşük %80", lines[3].detail)
 check("report: bags", lines[4].detail == "15 boş yer", lines[4].detail)
-check("report: talent", lines[5].detail == "0 harcanmamış puan (UnitCharacterPoints)", lines[5].detail)
+check("report: talent", lines[6].detail == "0 harcanmamış puan (UnitCharacterPoints)", lines[6].detail)
 state.pet = false
 lines = {}
 W.report(add)
@@ -508,7 +508,7 @@ local unread = 0
 for _, l in ipairs(lines) do
   if l.detail == "okunamadı" and l.ok == false then unread = unread + 1 end
 end
-check("missing APIs: every rule 'okunamadı'", unread == 5, unread)
+check("missing APIs: every rule 'okunamadı'", unread == 6, unread)
 local savedLevel = UnitLevel
 -- WoW Forever: no UnitCharacterPoints; trees as specializations (7th value: points spent)
 UnitLevel = function() return 14 end
@@ -516,7 +516,7 @@ GetSpecializationInfo = function(i) local spent = { 2, 1, 0 } return 100 + i, "T
 GetNumSpecializations = function() return 3 end
 lines = {}
 W.report(add)
-check("Forever: points from level minus spent (14 - 9 - 3 = 2)", lines[5].detail == "2 harcanmamış puan (GetSpecializationInfo (seviyeden hesap))", lines[5].detail)
+check("Forever: points from level minus spent (14 - 9 - 3 = 2)", lines[6].detail == "2 harcanmamış puan (GetSpecializationInfo (seviyeden hesap))", lines[6].detail)
 W.login = true
 W.check()
 W.login = nil
@@ -533,7 +533,7 @@ W.login = nil
 check("Forever, only HasPlayerEarnedATalentPoint: suggestion without a count", find("watch-talent") and find("watch-talent").text == "Harcanmamış yetenek puanın var", find("watch-talent") and find("watch-talent").text)
 lines = {}
 W.report(add)
-check("report says the count is unknown", lines[5].detail == "harcanmamış puan var (sayı okunamadı) (HasPlayerEarnedATalentPoint)", lines[5].detail)
+check("report says the count is unknown", lines[6].detail == "harcanmamış puan var (sayı okunamadı) (HasPlayerEarnedATalentPoint)", lines[6].detail)
 C_SpecializationInfo = { HasPlayerEarnedATalentPoint = function() return false end }
 offers = {}
 DB.watchSeen = nil
@@ -554,6 +554,38 @@ W.login = true
 W.check()
 W.login = nil
 check("failing API: other rules still work", find("watch-talent") ~= nil and find("watch-pet") == nil, #offers)
+
+-- Aspect (hunter): known aspect, none on, not resting / mounted / dead -> one suggestion
+reset()
+offers = {}
+DB.watchSeen = nil
+local auras = {}
+C_UnitAuras = { GetAuraDataByIndex = function(unit, i) return auras[i] end }
+IsSpellKnown = function(id) return id == 13165 end
+GetSpellInfo = function(id) if id == 13165 then return "Aspect of the Hawk" end end
+local resting = false
+IsResting = function() return resting end
+W.login = true
+W.check()
+W.login = nil
+check("aspect: hunter without an aspect gets the suggestion", find("watch-aspect") and find("watch-aspect").text == "Aspect açık değil", find("watch-aspect") and find("watch-aspect").text)
+auras = { { name = "Aspect of the Hawk", spellId = 14318 } }
+W.check()
+check("aspect on (by spell ID of another rank): dropped", find("watch-aspect") == nil)
+auras = { { name = "Aspect of the Hawk" } }
+lines = {}
+W.report(add)
+check("aspect on (by name): report", lines[5].name == "Bekçi: Aspect" and lines[5].detail == "açık: Aspect of the Hawk", lines[5].detail)
+auras = {}
+resting = true
+DB.watchSeen = nil
+W.check()
+check("resting: no aspect suggestion", find("watch-aspect") == nil)
+state.class = "WARRIOR"
+lines = {}
+W.report(add)
+check("not a hunter: info line", lines[5].detail == "avcı değil" and lines[5].ok == "info", lines[5].detail)
+C_UnitAuras, IsSpellKnown, IsResting = nil, nil, nil
 
 -- start registers the events
 local registered

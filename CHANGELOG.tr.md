@@ -6,6 +6,8 @@ Oyundaki addon'un (**AI Sohbet**) ve Windows uygulamasının (**WoW AI Bridge**)
 
 ### Yeni
 
+- **Aspect bekçisi (avcı).** Yeni sessiz bekçi: bir Aspect bilen ama hiçbiri açık olmayan avcıya (dinlenmiyorken, binekte değilken, ölü değilken) "Aspect açık değil" önerisi çıkar; tıklarsan Claude şu an hangi Aspect'in uygun olduğunu söyler. Öbür bekçiler gibi: dövüşte bakılmaz, en fazla yarım saatte bir, Aspect açılınca kalkar; Ayarlar → *Bekçiler*, ya da yalnız bunu kapatmak için x'e sağ tık. `/ai test` okunan Aspect'i gösterir.
+
 - **Görev zinciri devamı.** Bir görevi teslim edince sessiz bir öneri sorar: "Teslim edildi: Webwood Venom. Devamı var mı?"; tıklarsan Claude zincirin sürüp sürmediğini ve sıradaki görevi kimin, nerede verdiğini söyler. Arka arkaya teslimlerde en fazla 3 dakikada bir; yeni görev alınca kalkar. Ayarlar → *Görev zinciri önerisi*.
 
 - **Seviye atlama kartı.** Seviye önerisi artık yeni seviyenin getirdiklerini de taşır: harcanmamış yetenek puanı ve yetenek planındaki sıradaki yetenek, çift seviyelerde eğitmen notu (yeni büyü ya da rütbe), bu seviyede açılan ve seviyene uygun zindanlar ("bu seviyede açılan zindan: Wailing Caverns (17-24), The Deadmines (17-26)"). Tıklayınca Claude buna göre plan yapar.
