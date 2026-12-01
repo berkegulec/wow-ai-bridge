@@ -973,4 +973,10 @@ ns.EN = {
   ["%s öldü. Sıradaki: %s (taktik?)"] = "%s is dead. Next: %s (tactic?)",
   ["%s öldü: karttaki son boss."] = "%s is dead: the last boss on the card.",
   ["/ai simdi: zindan kartındaki sıradaki boss ve taktiği."] = "/ai now: the next boss on the dungeon card and its tactic.",
+  ["Sohbet ve çeviri"] = "Chat and translation",
+  ["Öneriler ve bekçiler"] = "Suggestions and watchers",
+  ["Bütün ayarlar varsayılana dönecek (dil, sohbetler ve kayıtlar kalır). Onaylamak için Varsayılanlar'a yeniden tıkla."] = "Every setting will go back to its default (language, chats and saved data stay). Click Defaults again to confirm.",
+  ["Ayarlar varsayılana döndü."] = "Settings are back to their defaults.",
+  ["Varsayılanlar"] = "Defaults",
+  ["Bu penceredeki bütün ayarları varsayılana döndürür (iki tık). Dil, sohbetler, planlar ve kayıtlar kalır."] = "Puts every setting in this window back to its default (two clicks). Language, chats, plans and saved data stay.",
 }

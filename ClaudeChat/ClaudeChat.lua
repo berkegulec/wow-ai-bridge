@@ -9627,14 +9627,15 @@ Feat.SETTINGS = {
         end,
       },
       {
-        kind = "cycle",
-        label = "Mola hatırlatıcısı",
-        help = "Seçilen süre kadar oynayınca ekranın ortasında ve sohbette kısa bir mola hatırlatması. Varsayılan kapalı. Dövüşte beklenir.",
+        kind = "check",
+        label = "Takip soruları",
+        help = "Cevabın altında Claude'un önerdiği en fazla 3 kısa soru; tıklayınca o soru bu sohbette sorulur. Cevap altı bağlantılar da açık olmalı. Kapalıyken Claude'dan istenmez, eski cevaplardakiler de gizlenir.",
         get = function()
-          return Feat.Break.label()
+          return DB.followUps ~= false
         end,
-        set = function(step)
-          Feat.Break.step(step)
+        set = function(on)
+          DB.followUps = on
+          renderSession()
         end,
       },
       {
@@ -9646,18 +9647,6 @@ Feat.SETTINGS = {
         end,
         set = function(on)
           DB.mobHints = on
-        end,
-      },
-      {
-        kind = "check",
-        label = "Takip soruları",
-        help = "Cevabın altında Claude'un önerdiği en fazla 3 kısa soru; tıklayınca o soru bu sohbette sorulur. Cevap altı bağlantılar da açık olmalı. Kapalıyken Claude'dan istenmez, eski cevaplardakiler de gizlenir.",
-        get = function()
-          return DB.followUps ~= false
-        end,
-        set = function(on)
-          DB.followUps = on
-          renderSession()
         end,
       },
     },
@@ -9696,6 +9685,48 @@ Feat.SETTINGS = {
     },
   },
   {
+    title = "Sohbet ve çeviri",
+    rows = {
+      {
+        kind = "cycle",
+        label = "Sohbette [Çevir]",
+        help = "Gelen fısıltı, grup, raid ve guild mesajlarının yanına [Çevir] bağlantısı. \"Bütün kanallar\" genel ve ticaret kanallarını da katar.",
+        get = function()
+          return Tr.MODE_TEXT[Tr.mode()]
+        end,
+        set = function(step)
+          local mode = Tr.NEXT[Tr.mode()]
+          if step < 0 then
+            mode = Tr.NEXT[mode] -- üç seçenek: iki ileri bir geri demek
+          end
+          DB.translate = mode
+        end,
+      },
+      {
+        kind = "check",
+        label = "Sohbette kısaltma ipucu [?]",
+        help = "LFM, OOM, CC gibi kısaltma geçen mesajların yanına küçük [?] bağlantısı; tıklayınca anlamları sohbete yazılır. Genel ve ticaret kanallarında da. Sözlüğün tamamı: /ai sozluk",
+        get = function()
+          return DB.glossHints ~= false
+        end,
+        set = function(on)
+          DB.glossHints = on
+        end,
+      },
+      {
+        kind = "check",
+        label = "Yeni sohbette hafıza",
+        help = "Hafızası açık sohbet bilgisayarda gerçek bir Claude oturumudur, bütün konuşmayı hatırlar. Her sohbetin başlığındaki Hafıza düğmesiyle ayrıca açılıp kapanır; bu ayar yalnız yeni sohbetler için.",
+        get = function()
+          return DB.memDefault ~= false
+        end,
+        set = function(on)
+          DB.memDefault = on
+        end,
+      },
+    },
+  },
+  {
     title = "Claude'a giden bilgiler",
     rows = {
       {
@@ -9709,6 +9740,11 @@ Feat.SETTINGS = {
           DB.richContext = on
         end,
       },
+    },
+  },
+  {
+    title = "Öneriler ve bekçiler",
+    rows = {
       {
         kind = "check",
         label = "Akıllı öneriler",
@@ -9802,40 +9838,14 @@ Feat.SETTINGS = {
         end,
       },
       {
-        kind = "check",
-        label = "Yeni sohbette hafıza",
-        help = "Hafızası açık sohbet bilgisayarda gerçek bir Claude oturumudur, bütün konuşmayı hatırlar. Her sohbetin başlığındaki Hafıza düğmesiyle ayrıca açılıp kapanır; bu ayar yalnız yeni sohbetler için.",
-        get = function()
-          return DB.memDefault ~= false
-        end,
-        set = function(on)
-          DB.memDefault = on
-        end,
-      },
-      {
         kind = "cycle",
-        label = "Sohbette [Çevir]",
-        help = "Gelen fısıltı, grup, raid ve guild mesajlarının yanına [Çevir] bağlantısı. \"Bütün kanallar\" genel ve ticaret kanallarını da katar.",
+        label = "Mola hatırlatıcısı",
+        help = "Seçilen süre kadar oynayınca ekranın ortasında ve sohbette kısa bir mola hatırlatması. Varsayılan kapalı. Dövüşte beklenir.",
         get = function()
-          return Tr.MODE_TEXT[Tr.mode()]
+          return Feat.Break.label()
         end,
         set = function(step)
-          local mode = Tr.NEXT[Tr.mode()]
-          if step < 0 then
-            mode = Tr.NEXT[mode] -- üç seçenek: iki ileri bir geri demek
-          end
-          DB.translate = mode
-        end,
-      },
-      {
-        kind = "check",
-        label = "Sohbette kısaltma ipucu [?]",
-        help = "LFM, OOM, CC gibi kısaltma geçen mesajların yanına küçük [?] bağlantısı; tıklayınca anlamları sohbete yazılır. Genel ve ticaret kanallarında da. Sözlüğün tamamı: /ai sozluk",
-        get = function()
-          return DB.glossHints ~= false
-        end,
-        set = function(on)
-          DB.glossHints = on
+          Feat.Break.step(step)
         end,
       },
     },
@@ -9854,6 +9864,34 @@ local function setHelp(text)
   if f then
     f.help:SetText(text or defaultHelp())
   end
+end
+
+-- "Defaults": every setting in the settings window back to its default (the language, the window's
+-- place, chats, plans and saved data stay). Two clicks, like posting to the group.
+Feat.SETTING_KEYS = { "autoSidebar", "closeToMini", "hideButton", "answerLinks", "followUps", "mobHints", "soundAlert",
+  "autoOpen", "toast", "translate", "glossHints", "memDefault", "richContext", "offers", "watchers", "batchOffer",
+  "travelOffer", "chainOffer", "triageOffer", "breakEvery", "mutedOffers" }
+
+function Feat.resetSettings(confirmed)
+  if not confirmed then
+    Feat.resetArmed = time()
+    setStatus(L"Bütün ayarlar varsayılana dönecek (dil, sohbetler ve kayıtlar kalır). Onaylamak için Varsayılanlar'a yeniden tıkla.", 1, 0.82, 0)
+    return false
+  end
+  Feat.resetArmed = nil
+  for _, key in ipairs(Feat.SETTING_KEYS) do
+    DB[key] = nil
+  end
+  DB.fontSize = 13
+  safe(setupFont)
+  safe(applyFontLayout)
+  safe(placeMinimapButton)
+  Feat.sideOverride = nil
+  safe(Feat.applySidebar)
+  safe(renderSession)
+  Feat.settingsRefresh()
+  setStatus(L"Ayarlar varsayılana döndü.", 0.45, 0.9, 0.45)
+  return true
 end
 
 function Feat.settingsRefresh()
@@ -10053,6 +10091,10 @@ local function createSettingsWindow()
   help:SetPoint("LEFT", test, "RIGHT", 6, 0)
   local reset = makeButton(f, L"Pencereyi sıfırla", 128, resetWindow)
   reset:SetPoint("LEFT", help, "RIGHT", 6, 0)
+  local defaults = makeButton(f, L"Varsayılanlar", 96, function()
+    Feat.resetSettings(Feat.resetArmed and time() - Feat.resetArmed <= 5)
+  end)
+  defaults:SetPoint("LEFT", reset, "RIGHT", 6, 0)
   -- Künye: geliştiren ve GitHub, sağ altta. Oyun bağlantı açamaz: tık adresi kopyalama kutusunda açar.
   local credit = CreateFrame("Button", nil, f)
   credit.text = credit:CreateFontString(nil, "OVERLAY")
@@ -10066,11 +10108,12 @@ local function createSettingsWindow()
   end)
   hoverHelp(credit, { help = TITLE .. " " .. VERSION .. "  ·  " .. Feat.SITE:gsub("^https?://", "") .. "  ·  " .. L"tıkla: adresi kopyala" })
   f:HookScript("OnSizeChanged", function(_, width)
-    credit:SetShown((width or f:GetWidth() or 0) >= 520) -- dar pencerede düğmelerin üstüne binmesin
+    credit:SetShown((width or f:GetWidth() or 0) >= 680) -- dar pencerede düğmelerin üstüne binmesin
   end)
   hoverHelp(test, { help = L"Oyunda denenebilen her şeyi dener (ses, posta kutuları, font, harita, makro...) ve raporu uygulamaya gönderir. Aynısı: /ai test" })
   hoverHelp(help, { help = L"Neler yapılabildiği ve komutlar, ayrı pencerede. Aynısı: /ai yardim ya da üst çubuktaki ?" })
   hoverHelp(reset, { help = L"Sohbet penceresini varsayılan boyutuna ve ekranın ortasına getirir; küçültme şeridinin yeri de sıfırlanır." })
+  hoverHelp(defaults, { help = L"Bu penceredeki bütün ayarları varsayılana döndürür (iki tık). Dil, sohbetler, planlar ve kayıtlar kalır." })
 
   f.help = f:CreateFontString(nil, "OVERLAY")
   f.help:SetFontObject(buttonFontHighlight)
