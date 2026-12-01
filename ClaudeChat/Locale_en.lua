@@ -930,4 +930,12 @@ ns.EN = {
   ["Bu sürümde yeni"] = "New in this version",
   ["Ayrıntılar: /ai yardim ve CHANGELOG."] = "Details: /ai help and the CHANGELOG.",
   ["zor"] = "hard",
+  ["Satıcı: %d gri eşya (%s). Satayım mı?"] = "Vendor: gray items %d (%s). Sell them?",
+  ["Gri eşya satmak için önce bir satıcıyla konuş (satıcı penceresi açık olmalı)."] = "To sell gray items, talk to a vendor first (the vendor window must be open).",
+  ["Dövüşteyken satış yapılmaz."] = "Nothing is sold in combat.",
+  ["Satılacak gri eşya yok."] = "No gray items to sell.",
+  ["Satılan gri eşya: %d, toplam %s: %s"] = "Gray items sold: %d, total %s: %s",
+  ["Yanlışlıkla satılan bir şey varsa satıcının Geri Al (Buyback) sekmesinden geri alabilirsin."] = "If something was sold by mistake, buy it back from the vendor's Buyback tab.",
+  ["%d gri eşya daha var (Geri Al sekmesi son 12'yi tutar): yine /ai gri."] = "Gray items left: %d (the Buyback tab keeps the last 12): /ai gray again.",
+  ["/ai gri: satıcı açıkken gri eşyaları sat (en fazla 12, Geri Al sekmesinden geri alınabilir)."] = "/ai gray: sell gray items at an open vendor (12 at most, can be bought back).",
 }

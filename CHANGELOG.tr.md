@@ -6,6 +6,8 @@ Oyundaki addon'un (**AI Sohbet**) ve Windows uygulamasının (**WoW AI Bridge**)
 
 ### Yeni
 
+- **Satıcıda gri eşya satma.** Satıcı penceresi açıkken çantada gri eşya varsa sessiz bir öneri çıkar: "Satıcı: 5 gri eşya (35g). Satayım mı?". Yalnız senin tıklaman (ya da `/ai gri`) satar; dövüş dışında, yalnız satış fiyatı olan gri eşyalar ve bir seferde en fazla 12 tane: satıcının Geri Al (Buyback) sekmesi son 12'yi tuttuğu için satılan her şey geri alınabilir. Satılanlar ve toplam sohbete yazılır. Claude'un satmanı önerdiği eşyaları addon hiçbir zaman satmaz.
+
 - **"Bu sürümde yeni".** Güncellemeden sonra bir kez sessiz bir öneri çıkar: "Bu sürümde yeni: neler eklendi?"; tıklayınca yeni özelliklerin kısa listesi sohbete yazılır (hiçbir şey sorulmaz). Kapatsan da bir daha çıkmaz.
 
 - **Hataya dayanıklı komutlar ve yardım konuları.** Tek kelimelik komutlar Türkçe harflerle ve büyük harfle de çalışır (`/ai hatırlat`, `/ai ÖZET`). Bir komuta çok yakın bilinmeyen tek kelime (`/ai hatirla`) Claude'a gitmez, "Bunu mu demek istedin: /ai hatirlat?" der; cümleler yine Claude'a gider. `/ai yardim <konu>` (ör. `komutlar`) o yardım bölümünü sohbete yazar; bilinmeyen konuda konuları sayar.

@@ -6,6 +6,8 @@ Changes to the in-game addon (**AI Chat**) and the Windows app (**WoW AI Bridge*
 
 ### Added
 
+- **Sell gray items at a vendor.** With a vendor window open and gray items in your bags, a quiet suggestion says "Vendor: gray items 5 (35s). Sell them?". Only your click (or `/ai gray`) sells, out of combat, only gray items with a sell price, and at most 12 at a time: the vendor's Buyback tab keeps the last 12, so anything sold can be bought back. The sold items and the total are listed in the chat. Items Claude suggests selling are never sold by the addon.
+
 - **"New in this version".** Once after updating, a quiet suggestion "New in this version: what was added?" appears; a click writes a short list of the new features into the chat (nothing is asked). It does not come back after that, also if you just close it.
 
 - **Forgiving commands and help topics.** One-word commands work with Turkish letters and capitals (`/ai hatırlat`, `/ai ÖZET`). An unknown single word close to a command (`/ai hatirla`) gets "Did you mean /ai hatirlat?" instead of going to Claude; sentences still go to Claude. `/ai help <topic>` (`/ai yardim <konu>`, e.g. `commands`) writes that help section into the chat; an unknown topic lists the topics.

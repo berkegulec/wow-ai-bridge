@@ -6620,6 +6620,113 @@ function Feat.newsOffer()
   end, true)
 end
 
+---------------------------------------------------------------------------
+-- Sell gray items: at an open vendor (MERCHANT_SHOW) with gray (poor quality) items that have a
+-- sell price, a quiet suggestion "Vendor: 5 gray items (35s). Sell them?". Only the player's
+-- click (or /ai gri) sells, out of combat, only gray items, and at most 12 per click: the
+-- vendor's Buyback tab keeps the last 12, so everything sold can be bought back. The sold items
+-- are listed in the chat. Items Claude suggests selling are never sold by the addon.
+---------------------------------------------------------------------------
+
+Feat.Grey = { MAX = 12 }
+
+function Feat.Grey.scan()
+  local getSlots = (C_Container and C_Container.GetContainerNumSlots) or GetContainerNumSlots
+  local getInfo = (C_Container and C_Container.GetContainerItemInfo) or nil
+  local itemInfo = (C_Item and C_Item.GetItemInfo) or GetItemInfo
+  local list = {}
+  if type(getSlots) ~= "function" or type(itemInfo) ~= "function" then
+    return list
+  end
+  for _, bag in ipairs(Feat.bagIDs()) do
+    local ok, n = pcall(getSlots, bag)
+    for slot = 1, (ok and tonumber(n) or 0) do
+      local link, count, quality, locked
+      if getInfo then
+        local okI, info = pcall(getInfo, bag, slot)
+        if okI and type(info) == "table" then
+          link, count, quality, locked = info.hyperlink, info.stackCount, info.quality, info.isLocked
+        end
+      elseif type(GetContainerItemInfo) == "function" then
+        local okI, _, c, l, q, _, _, h = pcall(GetContainerItemInfo, bag, slot)
+        if okI then
+          link, count, quality, locked = h, c, q, l
+        end
+      end
+      if type(link) == "string" and quality == 0 and not locked then
+        local price = select(12, pcall(itemInfo, link))
+        price = tonumber(price) or 0
+        if price > 0 then
+          list[#list + 1] = { bag = bag, slot = slot, link = link, count = tonumber(count) or 1, price = price * (tonumber(count) or 1) }
+        end
+      end
+    end
+  end
+  return list
+end
+
+function Feat.Grey.onShow()
+  if not Feat.Grey.open then
+    return
+  end
+  local list, total = Feat.Grey.scan(), 0
+  for _, g in ipairs(list) do
+    total = total + g.price
+  end
+  if #list == 0 then
+    dropOffers("grey")
+    return
+  end
+  offer("grey", string.format(L"Satıcı: %d gri eşya (%s). Satayım mı?", #list, Feat.coins(total) or "0"), nil, nil, Feat.Grey.sell, true)
+end
+
+function Feat.Grey.sell()
+  frame:Show()
+  showChat()
+  if not Feat.Grey.open then
+    display("sys", L"Gri eşya satmak için önce bir satıcıyla konuş (satıcı penceresi açık olmalı).")
+    return
+  end
+  if InCombatLockdown and InCombatLockdown() then
+    display("sys", L"Dövüşteyken satış yapılmaz.")
+    return
+  end
+  local use = (C_Container and C_Container.UseContainerItem) or UseContainerItem
+  local list = Feat.Grey.scan()
+  if type(use) ~= "function" or #list == 0 then
+    display("sys", L"Satılacak gri eşya yok.")
+    return
+  end
+  local sold, total = {}, 0
+  for i = 1, math.min(#list, Feat.Grey.MAX) do
+    local g = list[i]
+    if pcall(use, g.bag, g.slot) then
+      sold[#sold + 1] = string.format("%s x%d (%s)", g.link:match("%[(.-)%]") or "?", g.count, Feat.coins(g.price) or "0")
+      total = total + g.price
+    end
+  end
+  display("sys", string.format(L"Satılan gri eşya: %d, toplam %s: %s", #sold, Feat.coins(total) or "0", table.concat(sold, ", ")))
+  display("sys", L"Yanlışlıkla satılan bir şey varsa satıcının Geri Al (Buyback) sekmesinden geri alabilirsin.")
+  if #list > Feat.Grey.MAX then
+    display("sys", string.format(L"%d gri eşya daha var (Geri Al sekmesi son 12'yi tutar): yine /ai gri.", #list - Feat.Grey.MAX))
+  end
+end
+
+function Feat.Grey.start()
+  local f = CreateFrame("Frame")
+  pcall(f.RegisterEvent, f, "MERCHANT_SHOW")
+  pcall(f.RegisterEvent, f, "MERCHANT_CLOSED")
+  f:SetScript("OnEvent", function(_, event)
+    if event == "MERCHANT_SHOW" then
+      Feat.Grey.open = true
+      Feat.later("grey", 0.3, Feat.Grey.onShow)
+    else
+      Feat.Grey.open = nil
+      dropOffers("grey")
+    end
+  end)
+end
+
 function Feat.Sess.start()
   local S = Feat.Sess
   S.begin()
@@ -8859,6 +8966,9 @@ function Feat.start()
   if Feat.Ghost then
     safe(Feat.Ghost.start) -- corpse run or spirit healer?
   end
+  if Feat.Grey then
+    safe(Feat.Grey.start) -- sell gray items at a vendor (player's click, 12 at most)
+  end
   if Feat.Break then
     Feat.Break.since = time()
     C_Timer.NewTicker(60, function()
@@ -9619,6 +9729,7 @@ function Feat.helpSections()
       L"/sor <soru>: oyunun sohbetinden sor. /cevir <metin>: İngilizceye çevir.",
       L"/ai sozluk [terim]: kısaltma sözlüğü (lfm, oom, cc...).",
       L"/ai yetenek: Claude'un yazdığı yetenek planı (yapılanlar, sıradaki); /ai yetenek sil siler.",
+      L"/ai gri: satıcı açıkken gri eşyaları sat (en fazla 12, Geri Al sekmesinden geri alınabilir).",
       L"/ai oneriler [sifirla]: bir daha gösterilmeyen öneri türleri (önerinin x'ine sağ tık kapatır).",
       L"/ai sohbetozeti [guild|grup]: son guild / grup sohbetinin özeti (yalnız istenince).",
       L"/ai noktalar: Claude'un verdiği son harita noktaları; tıklayınca yeniden işaretler.",
@@ -11158,7 +11269,7 @@ Feat.COMMANDS = { "yardim", "help", "durum", "status", "yildiz", "star", "ayarla
   "temizle", "clear", "sus", "dur", "stop", "ekran", "screen", "test", "rehber", "guide", "hatirlat", "remind",
   "cevir", "translate", "zindan", "dungeon", "vazgec", "cancel", "bilgisayarda", "oku", "read", "buton", "button",
   "sozluk", "glossary", "yetenek", "talent", "ozet", "summary", "plan", "farm", "noktalar", "points", "sohbetozeti",
-  "chatsummary", "oneriler", "suggestions" }
+  "chatsummary", "oneriler", "suggestions", "gri", "gray" }
 
 function Feat.fold(text)
   local t = tostring(text or ""):lower()
@@ -11338,6 +11449,10 @@ SlashCmdList.CLAUDECHAT = function(msg)
   end
   if word == "oneriler" or word == "öneriler" or word == "suggestions" then
     Feat.mutedCommand(rest) -- /ai oneriler [sifirla]
+    return
+  end
+  if lower == "gri" or lower == "grey" or lower == "gray" then
+    Feat.Grey.sell() -- /ai gri: sell gray items at an open vendor
     return
   end
   if word == "plan" then
