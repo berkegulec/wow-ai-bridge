@@ -870,4 +870,13 @@ ns.EN = {
   ["Seviye hızı: bu oturumda saatte yaklaşık %d XP; sıradaki seviyeye %d XP, bu hızla yaklaşık %d sa %d dk"] = "Leveling pace: about %d XP per hour this session; %d XP to the next level, about %d h %d min at this pace",
   [" (dinlenme bonusu bitene kadar daha hızlı)"] = " (faster while rested XP lasts)",
   ["seviye hızı: henüz ölçülmedi (bu oturumda 10 dakika ve biraz XP gerekir)"] = "leveling pace: not measured yet (needs 10 minutes and some XP this session)",
+  ["Farm raporu: %d dk; para %s (saatte %s); eşya çeşidi %d, satıcı değeri %s%s."] = "Farm report: %d min; money %s (%s per hour); kinds of items: %d, vendor value %s%s.",
+  [", müzayede fiyatıyla %s"] = ", at auction prices %s",
+  ["satıcı "] = "vendor ",
+  ["müzayede "] = "auction ",
+  ["Farm başladı: topladığın ganimet ve para sayılıyor. Bitirmek için yine /ai farm."] = "Farm run started: your loot and money are counted. To end it: /ai farm again.",
+  ["Süren bir farm yok. Başlatmak için: /ai farm"] = "No farm run going. To start one: /ai farm",
+  ["Farm bitti: Claude değerlendirsin mi?"] = "Farm run over: want Claude's take?",
+  ["Farm oturumumu değerlendir: saatlik kazancım iyi mi, bu seviyede daha verimli ne yapabilirim, topladıklarımı satıcıya mı müzayedeye mi satayım?"] = "Assess my farm run: is my money per hour good, what could I do more efficiently at this level, and should I vendor or auction what I collected?",
+  ["/ai farm: farm başlat / bitir (ganimet, saatlik para, satıcı ve müzayede değeri)."] = "/ai farm: start / end a farm run (loot, money per hour, vendor and auction value).",
 }

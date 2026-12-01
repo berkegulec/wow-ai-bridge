@@ -6066,6 +6066,119 @@ function Feat.Rare.start()
   end)
 end
 
+---------------------------------------------------------------------------
+-- Farm report: /ai farm starts a farm run, /ai farm again (or "bitir" / "stop") ends it. While it
+-- runs, the player's own loot lines (CHAT_MSG_LOOT, matched with the game's LOOT_ITEM_SELF texts)
+-- are counted per item; at the end the chat gets the time, the net money and money per hour, and
+-- the items with their vendor value and, if seen, auction price; a suggestion offers Claude's
+-- comment with the report as extra. Saved per character, so a /reload does not lose a run.
+---------------------------------------------------------------------------
+
+Feat.Farm = { SHOW = 10 }
+
+-- A game format text ("You receive loot: %sx%d.") as a Lua pattern.
+function Feat.Farm.pattern(fmt)
+  if type(fmt) ~= "string" or fmt == "" then
+    return nil
+  end
+  local p = fmt:gsub("([%%%(%)%.%+%-%*%?%[%]%^%$])", "%%%1"):gsub("%%%%s", "(.-)"):gsub("%%%%d", "(%%d+)")
+  return "^" .. p .. "$"
+end
+
+function Feat.Farm.run()
+  return DB.farm and DB.farm[charKey()]
+end
+
+-- Item and count from one of the player's own loot lines; nil for other players' loot.
+function Feat.Farm.parse(msg)
+  local F = Feat.Farm
+  for _, fmt in ipairs({ LOOT_ITEM_SELF_MULTIPLE, LOOT_ITEM_SELF, "You receive loot: %sx%d.", "You receive loot: %s." }) do
+    local p = F.pattern(fmt)
+    local link, n
+    if p then
+      link, n = msg:match(p) -- not "p and msg:match(p)": that keeps only the first capture
+    end
+    if link and link:find("|Hitem:", 1, true) then
+      return link, tonumber(n) or 1
+    end
+  end
+end
+
+function Feat.Farm.onLoot(msg)
+  local r = Feat.Farm.run()
+  if not r or type(msg) ~= "string" or (issecretvalue and issecretvalue(msg)) then
+    return
+  end
+  local link, n = Feat.Farm.parse(msg)
+  local id = link and tonumber(link:match("item:(%d+)"))
+  if id then
+    local e = r.items[id] or { n = 0, name = link:match("%[(.-)%]") or ("item " .. id) }
+    e.n = e.n + n
+    r.items[id] = e
+  end
+end
+
+function Feat.Farm.report(r)
+  local mins = math.max(1, math.floor((time() - r.at) / 60 + 0.5))
+  local net = ((GetMoney and GetMoney()) or 0) - (r.money0 or 0)
+  local list, vendor, auction = {}, 0, 0
+  local info = (C_Item and C_Item.GetItemInfo) or GetItemInfo
+  for id, e in pairs(r.items) do
+    local sell = info and select(12, pcall(info, id)) -- pcall's ok first, then sellPrice is the 11th
+    sell = tonumber(sell) or 0
+    local seen = Feat.AH and Feat.AH.seen(id)
+    list[#list + 1] = { id = id, e = e, sell = sell * e.n, ah = seen and seen.p and seen.p * e.n or nil }
+    vendor = vendor + sell * e.n
+    auction = auction + (seen and seen.p and seen.p * e.n or 0)
+  end
+  table.sort(list, function(a, b)
+    return (a.ah or a.sell) > (b.ah or b.sell)
+  end)
+  local lines = { string.format(L"Farm raporu: %d dk; para %s (saatte %s); eşya çeşidi %d, satıcı değeri %s%s.", mins,
+    Remind.signed(net), Remind.signed(math.floor(net * 60 / mins)), #list, Feat.coins(vendor) or "0",
+    auction > 0 and string.format(L", müzayede fiyatıyla %s", Feat.coins(auction)) or "") }
+  for i = 1, math.min(#list, Feat.Farm.SHOW) do
+    local x = list[i]
+    lines[#lines + 1] = string.format("  %s x%d: %s%s", x.e.name, x.e.n, L"satıcı " .. (Feat.coins(x.sell) or "0"),
+      x.ah and (", " .. L"müzayede " .. Feat.coins(x.ah)) or "")
+  end
+  return lines
+end
+
+function Feat.Farm.command(arg)
+  local F = Feat.Farm
+  arg = strtrim(tostring(arg or "")):lower()
+  DB.farm = DB.farm or {}
+  local r = F.run()
+  frame:Show()
+  showChat()
+  if not r and arg ~= "bitir" and arg ~= "stop" then
+    DB.farm[charKey()] = { at = time(), money0 = (GetMoney and GetMoney()) or 0, items = {} }
+    display("sys", L"Farm başladı: topladığın ganimet ve para sayılıyor. Bitirmek için yine /ai farm.")
+    return
+  end
+  if not r then
+    display("sys", L"Süren bir farm yok. Başlatmak için: /ai farm")
+    return
+  end
+  DB.farm[charKey()] = nil
+  local lines = F.report(r)
+  for _, l in ipairs(lines) do
+    display("sys", l)
+  end
+  offer("farmreport", L"Farm bitti: Claude değerlendirsin mi?",
+    L"Farm oturumumu değerlendir: saatlik kazancım iyi mi, bu seviyede daha verimli ne yapabilirim, topladıklarımı satıcıya mı müzayedeye mi satayım?",
+    table.concat(lines, "\n"))
+end
+
+function Feat.Farm.start()
+  local f = CreateFrame("Frame")
+  pcall(f.RegisterEvent, f, "CHAT_MSG_LOOT")
+  f:SetScript("OnEvent", function(_, _, msg)
+    safe(Feat.Farm.onLoot, msg)
+  end)
+end
+
 function Feat.Sess.start()
   local S = Feat.Sess
   S.begin()
@@ -8295,6 +8408,9 @@ function Feat.start()
   if Feat.Rare then
     safe(Feat.Rare.start) -- quiet warning for a dangerous elite / rare target
   end
+  if Feat.Farm then
+    safe(Feat.Farm.start) -- farm report: the player's own loot while a farm run is on
+  end
 end
 
 end -- 0.6 özellikleri
@@ -9038,6 +9154,7 @@ function Feat.helpSections()
       L"/sor <soru>: oyunun sohbetinden sor. /cevir <metin>: İngilizceye çevir.",
       L"/ai sozluk [terim]: kısaltma sözlüğü (lfm, oom, cc...).",
       L"/ai yetenek: Claude'un yazdığı yetenek planı (yapılanlar, sıradaki); /ai yetenek sil siler.",
+      L"/ai farm: farm başlat / bitir (ganimet, saatlik para, satıcı ve müzayede değeri).",
       L"/ai plan <süre>: o süreye sığan rehber planı (ör. /ai plan 2, /ai plan 90dk).",
       L"/ai ozet: bu ve geçen oyun oturumunun özeti (seviye, XP, görev, para, ölüm).",
     } },
@@ -10628,6 +10745,10 @@ SlashCmdList.CLAUDECHAT = function(msg)
   end
   if lower == "ozet" or lower == "özet" or lower == "summary" or lower == "session" then
     Feat.Sess.command() -- /ai ozet: this and the last play session
+    return
+  end
+  if word == "farm" then
+    Feat.Farm.command(rest) -- /ai farm: start / stop a farm run
     return
   end
   if word == "plan" then

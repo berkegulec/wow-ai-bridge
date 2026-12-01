@@ -6,6 +6,8 @@ Oyundaki addon'un (**AI Sohbet**) ve Windows uygulamasının (**WoW AI Bridge**)
 
 ### Yeni
 
+- **Farm raporu.** `/ai farm` bir farm başlatır, yeniden `/ai farm` (ya da `/ai farm bitir`) bitirir. Sürerken kendi ganimet satırların eşya başına sayılır (başkalarınınki sayılmaz), `/reload`'da kaybolmaz. Sonunda sohbete süre, net para ve saatlik para, eşyalar da satıcı değeri ve müzayede aramalarında görüldüyse müzayede değeriyle yazılır; bir öneri Claude'un yorumunu sunar ("saatlik kazancım iyi mi, satıcıya mı müzayedeye mi?").
+
 - **Seviye hızı.** Bir oturumda 10 dakika ve biraz XP'den sonra *Ayrıntılı karakter bilgisi* ile bir "Seviye hızı" satırı gider: bu oturumda saatte yaklaşık kaç XP aldığın, sıradaki seviyeye ne kadar kaldığı ve bu hızla ne kadar süreceği (dinlenme bonusu varken notuyla). "20 olmama ne kadar var?" sorusu gerçek bir tahminle cevaplanır. `/ai durum` aynı satırı gösterir.
 
 - **Tehlikeli hedef uyarısı.** Seviyende ya da üstünde ("??" dahil) düşman bir elit, nadir elit ya da dünya boss'unu, ya da senden en az iki seviye yüksek bir nadir yaratığı hedef alınca sessiz bir öneri çıkar: "Hedef: elit Mor'Ladim, seviye 13: kesebilir miyim?". Tıklarsan Claude sınıfın, seviyen ve petinle tek başına kesip kesemeyeceğini ve nasıl keseceğini söyler. Dövüşte hiç çıkmaz, aynı ad için 10 dakikada bir, hedef değişince kalkar. Addon hedefi yalnız okur.
