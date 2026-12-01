@@ -6,6 +6,8 @@ Changes to the in-game addon (**AI Chat**) and the Windows app (**WoW AI Bridge*
 
 ### Added
 
+- **Quest chain follow-up.** After you turn in a quest, a quiet suggestion asks "Turned in: Webwood Venom. Is there a follow-up?"; click it and Claude tells you whether the chain goes on and who gives the next quest, where. During a run of turn-ins at most one every 3 minutes; gone when you take a new quest. Settings → *Quest chain suggestion*.
+
 - **Level-up card.** The level-up suggestion now carries what the new level brings: unspent talent points and the talent plan's next talent, a trainer note on even levels (new spells or ranks), dungeons that open at this level and the ones in your range ("dungeon opening at this level: Wailing Caverns (17-24), The Deadmines (17-26)"). Click it and Claude plans from that.
 
 - **Sell gray items at a vendor.** With a vendor window open and gray items in your bags, a quiet suggestion says "Vendor: gray items 5 (35s). Sell them?". Only your click (or `/ai gray`) sells, out of combat, only gray items with a sell price, and at most 12 at a time: the vendor's Buyback tab keeps the last 12, so anything sold can be bought back. The sold items and the total are listed in the chat. Items Claude suggests selling are never sold by the addon.

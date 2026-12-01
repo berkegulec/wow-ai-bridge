@@ -944,4 +944,8 @@ ns.EN = {
   ["çift seviye: sınıf eğitmeninde yeni büyü ya da rütbe olur"] = "even level: the class trainer has new spells or ranks",
   ["bu seviyede açılan zindan: "] = "dungeon opening at this level: ",
   ["seviyene uygun zindanlar: "] = "dungeons for your level: ",
+  ["Teslim edildi: %s. Devamı var mı?"] = "Turned in: %s. Is there a follow-up?",
+  ["\"%s\" görevini teslim ettim. Bu zincirin devamı var mı, sıradaki görevi kimden ve nerede alırım? Devamı yoksa yakında ne yapayım?"] = "I turned in \"%s\". Does the chain go on, and who gives the next quest, where? If not, what should I do nearby?",
+  ["Görev zinciri önerisi"] = "Quest chain suggestion",
+  ["Bir görevi teslim edince sessiz bir öneri: \"Teslim edildi: X. Devamı var mı?\". Tıklarsan Claude zincirin devamını ve nereden alınacağını söyler. Arka arkaya teslimlerde 3 dakikada bir; yeni görev alınca kalkar."] = "After you turn in a quest, a quiet suggestion: \"Turned in: X. Is there a follow-up?\". Click it and Claude tells you the next step of the chain and where to get it. Once every 3 minutes during a run of turn-ins; gone when you take a new quest.",
 }

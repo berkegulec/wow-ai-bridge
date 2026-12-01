@@ -4841,6 +4841,7 @@ local function onGameEvent(event, ...)
       end
     end)
   elseif event == "QUEST_ACCEPTED" then
+    dropOffers("chain") -- a new quest taken (maybe the follow-up itself)
     -- Classic: (defter sırası, görev id); yeni sürümler: (görev id)
     local a, b = ...
     local questID = b or a
@@ -4865,6 +4866,7 @@ local function onGameEvent(event, ...)
     if Feat.Triage then
       safe(Feat.Triage.forget, questID)
     end
+    safe(Feat.chainOffer, questID, questTitle(questID)) -- "is there a follow-up?"
   elseif event == "QUEST_REMOVED" then
     -- Abandoned (or turned in): its triage tag goes. Missing on some clients (pcall'd register).
     if Feat.Triage then
@@ -6788,6 +6790,22 @@ function Feat.levelCard(level)
     parts[#parts + 1] = L"seviyene uygun zindanlar: " .. table.concat(range, ", ")
   end
   return table.concat(parts, "; ")
+end
+
+-- Quest chain: after a turn-in, a quiet "Turned in: X. Is there a follow-up?" (not again within
+-- 3 minutes: batch turn-ins give one); taking a new quest drops it. Setting DB.chainOffer.
+Feat.CHAIN_AGAIN = 3 * 60
+function Feat.chainOffer(questID, title)
+  if DB.chainOffer == false or type(title) ~= "string" or title == "" then
+    return
+  end
+  if Feat.chainAt and time() - Feat.chainAt < Feat.CHAIN_AGAIN then
+    return
+  end
+  Feat.chainAt = time()
+  offer("chain", string.format(L"Teslim edildi: %s. Devamı var mı?", utf8sub(title, 40)),
+    string.format(L"\"%s\" görevini teslim ettim. Bu zincirin devamı var mı, sıradaki görevi kimden ve nerede alırım? Devamı yoksa yakında ne yapayım?", title),
+    nil, nil, true)
 end
 
 function Feat.Sess.start()
@@ -9350,6 +9368,20 @@ Feat.SETTINGS = {
           if not on then
             dropOffers("taxi")
             dropOffers("inn")
+          end
+        end,
+      },
+      {
+        kind = "check",
+        label = "Görev zinciri önerisi",
+        help = "Bir görevi teslim edince sessiz bir öneri: \"Teslim edildi: X. Devamı var mı?\". Tıklarsan Claude zincirin devamını ve nereden alınacağını söyler. Arka arkaya teslimlerde 3 dakikada bir; yeni görev alınca kalkar.",
+        get = function()
+          return DB.chainOffer ~= false
+        end,
+        set = function(on)
+          DB.chainOffer = on
+          if not on then
+            dropOffers("chain")
           end
         end,
       },
