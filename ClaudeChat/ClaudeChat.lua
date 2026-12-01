@@ -7294,8 +7294,13 @@ end
 
 function Feat.Dungeon.start()
   local f = CreateFrame("Frame")
-  for _, e in ipairs({ "PLAYER_ENTERING_WORLD", "ZONE_CHANGED_NEW_AREA", "ENCOUNTER_END", "BOSS_KILL", "COMBAT_LOG_EVENT_UNFILTERED" }) do
+  for _, e in ipairs({ "PLAYER_ENTERING_WORLD", "ZONE_CHANGED_NEW_AREA", "ENCOUNTER_END", "BOSS_KILL" }) do
     pcall(f.RegisterEvent, f, e)
+  end
+  -- The combat log only when Death.start could open it: in Forever it is closed to addons and
+  -- registering it anyway is a blocked action (the "only Blizzard UI" popup); pcall does not stop that.
+  if Death.logging then
+    pcall(f.RegisterEvent, f, "COMBAT_LOG_EVENT_UNFILTERED")
   end
   f:SetScript("OnEvent", function(_, event, ...)
     safe(Feat.Dungeon.onEvent, event, ...)
