@@ -604,6 +604,90 @@ static class Program
             Check("Lang en: the triage and quest tag rules have no Turkish letters",
                 triEn.Substring(triEn.IndexOf("QUEST TAGS: ")).IndexOfAny("çğıöşüÇĞİÖŞÜ".ToCharArray()) < 0);
 
+            Console.WriteLine("   Translate + reply (cevap, @yanit)");
+            const string replySample = "Nerede olduğunu soruyor.\n@yanit In Darkshore, omw | Darkshore'dayım, geliyorum\n- @yanıt: `Busy rn, sorry`\n@yanit \"in darkshore, omw\"\n@yanit\n@yanit Why? | (Neden?)\n@yanit Fourth one too many\n@yanitlar not a marker";
+            var replies = Bridge.ExtractReplies(replySample, out string replyRest);
+            foreach (var rp in replies) Console.WriteLine($"  reply: [{rp.Text}] ({rp.Meaning})");
+            Console.WriteLine("  rest: " + replyRest.Replace("\n", " / "));
+            Check("3 replies with their meanings, repeat and empty line dropped, format marks removed",
+                replies.Count == 3 && replies[0].Text == "In Darkshore, omw" && replies[0].Meaning == "Darkshore'dayım, geliyorum"
+                && replies[1].Text == "Busy rn, sorry" && replies[1].Meaning == null && replies[2].Text == "Why?" && replies[2].Meaning == "Neden?");
+            Check("@yanit lines (extra ones too) removed, the translation kept",
+                replyRest == "Nerede olduğunu soruyor.\n@yanitlar not a marker");
+            var longReply = Bridge.ExtractReplies("@yanit " + new string('a', 300) + " | " + new string('b', 300), out _);
+            Check("reply at most 180 characters, meaning at most 100, no |", longReply.Count == 1 && longReply[0].Text.Length <= Bridge.ReplyChars
+                && longReply[0].Meaning.Length <= Bridge.ReplyMeaning && !longReply[0].Text.Contains('|'));
+            var replyInbox = Bridge.InboxSource(new[] { new Bridge.StoredAnswer { Id = "8", Ok = true, Text = "Nerede olduğunu soruyor.", Replies = replies } }, cfg);
+            Check("replies in the mailbox", replyInbox.Contains("rp = { { t = \"In Darkshore, omw\", m = \"Darkshore'dayım, geliyorum\" }, { t = \"Busy rn, sorry\" }, { t = \"Why?\", m = \"Neden?\" }, }"));
+            Check("no rp field without replies", !Bridge.InboxSource(new[] { new Bridge.StoredAnswer { Id = "9", Ok = true, Text = "x" } }, cfg).Contains("rp ="));
+            var replyJson = System.Text.Json.JsonSerializer.Deserialize<Bridge.Request>("{\"kind\":\"cevap\",\"q\":\"where r u\",\"from\":\"Thrall-Forever\",\"ch\":\"whisper\",\"ctx\":\"Karakter: seviye 12 Gece Elfi Avcı, Alliance; bölge: Darkshore; grupta değil\"}");
+            string replyTr = Prompts.Reply(replyJson);
+            var replyEnReq = new Bridge.Request { Kind = "cevap", Question = "where r u", From = "Thrall-Forever", Channel = "channel", Context = "Character: level 12 Night Elf Hunter, Alliance; zone: Darkshore; not in a group", Lang = "en" };
+            string replyEn = Prompts.Reply(replyEnReq);
+            Check("cevap request: ch read, prompt in both languages with the author, chat and player",
+                replyJson.Channel == "whisper" && replyTr.Contains("Yazan: Thrall-Forever. Kanal: fısıltı.") && replyTr.Contains("Oyuncu: Karakter: seviye 12")
+                && replyTr.Contains("@yanit <oyuncunun sohbete yazabileceği kısa, doğal İngilizce cevap> | <Türkçe anlamı>") && replyTr.EndsWith("MESAJ: where r u")
+                && replyEn.Contains("From: Thrall-Forever. Chat: public channel (the reply goes as a whisper).") && replyEn.Contains("@yanit <a short, natural English reply")
+                && replyEn.Contains("Write @yanit exactly like this") && replyEn.EndsWith("MESSAGE: where r u"));
+            Check("Lang en: the reply prompt and system have no Turkish letters",
+                (Prompts.ReplySystemFor("en") + replyEn).IndexOfAny("çğıöşüÇĞİÖŞÜ".ToCharArray()) < 0 && Prompts.ReplySystemFor("tr") == Prompts.ReplySystem);
+            Check("the reply prompt's template lines do not parse, its example does",
+                Bridge.ExtractReplies(replyTr, out _).Count == 0 && Bridge.ExtractReplies(replyEn, out _).Count == 0
+                && Bridge.ExtractReplies(replyTr.Split('\n').First(l => l.StartsWith("Örnek: ")).Substring(7), out _).Count == 1
+                && Bridge.ExtractReplies(replyEn.Split('\n').First(l => l.StartsWith("Example: ")).Substring(9), out _)[0].Text == "Sure, inv me please");
+
+            Console.WriteLine("   Money goal (@hatirlat para)");
+            Check("money amounts: Turkish a/g/b, English g/s/c, words, bare number is gold, g alone by language",
+                Bridge.ParseMoney("90a") == 900000 && Bridge.ParseMoney("1a 50g") == 15000 && Bridge.ParseMoney("75g 20b") == 7520
+                && Bridge.ParseMoney("90g", "en") == 900000 && Bridge.ParseMoney("1g 50s 20c", "en") == 15020 && Bridge.ParseMoney("1g 50s") == 15000
+                && Bridge.ParseMoney("90 altın") == 900000 && Bridge.ParseMoney("12 gold 40 silver") == 124000 && Bridge.ParseMoney("90") == 900000
+                && Bridge.ParseMoney("75g") == 7500 && Bridge.ParseMoney("75g", "en") == 750000 && Bridge.ParseMoney("2,5a") == 0 + Bridge.ParseMoney("2 5a")
+                && Bridge.ParseMoney("<miktar>") == 0 && Bridge.ParseMoney("") == 0 && Bridge.ParseMoney("lots") == 0 && Bridge.ParseMoney("0a") == 0);
+            const string moneySample = "Binek için para biriktir.\n@hatirlat para 90a | Binek\n- @hatırlat: para 1a 50g | Eğitmen\n@hatirlat para çok | Bozuk\n@hatirlat money 5g 20s | Bags\nBitti.";
+            var money = Bridge.ExtractReminders(moneySample, out string moneyRest);
+            foreach (var m in money) Console.WriteLine($"  reminder: {m.When} {m.Value} [{m.Text}]");
+            Check("money reminders in copper, a broken amount dropped, the lines removed",
+                money.Count == 3 && money[0].When == "money" && money[0].Value == "900000" && money[0].Text == "Binek"
+                && money[1].Value == "15000" && money[2].Value == "52000" && moneyRest == "Binek için para biriktir.\n\nBitti.");
+            Check("money reminder: g alone follows the request language", Bridge.ExtractReminders("@hatirlat para 90g | Mount", out _, "en")[0].Value == "900000"
+                && Bridge.ExtractReminders("@hatirlat para 90g | Binek", out _, "tr")[0].Value == "9000");
+            var moneyInbox = Bridge.InboxSource(new[] { new Bridge.StoredAnswer { Id = "10", Ok = true, Text = "x", Reminders = money } }, cfg);
+            Check("money reminder in the mailbox", moneyInbox.Contains("{ when = \"money\", v = \"900000\", t = \"Binek\" }"));
+            string remindTr = Prompts.Prompt(new Bridge.Request { Question = "90 altınım olunca binek almayı hatırlat", Context = context }, cfg);
+            string remindEn = Prompts.Prompt(new Bridge.Request { Question = "Remind me to buy a mount at 90 gold", Context = "Zone: Darkshore", Lang = "en" }, cfg);
+            Check("money rule in both languages, template not parsed",
+                remindTr.Contains("@hatirlat para <miktar> | ") && remindTr.Contains("a altın, g gümüş, b bakır")
+                && remindEn.Contains("@hatirlat para <amount> | ") && remindEn.Contains("g gold, s silver, c copper")
+                && Bridge.ExtractReminders(remindTr, out _).All(r => r.When != "money") && Bridge.ExtractReminders(remindEn, out _, "en").All(r => r.When != "money"));
+
+            Console.WriteLine("   Talent plan (@yetenek)");
+            const string talentSample = "Beast Mastery önce.\n@yetenek 10 Improved Aspect of the Hawk 1\n- @yetenek: 11 | Improved Aspect of the Hawk | 2\n@yetenek 12 `Endurance Training` (Rank 1)\n@yetenek 12 Duplicate Level 1\n@yetenek 13 No Rank\n@yetenek abc Thick Hide 1\n@yetenek 14 Thick Hide 12\n@yeteneklerim bu satır işaret değil\nBitti.";
+            var talentPlan = Bridge.ExtractTalentPlan(talentSample, out string talentRest);
+            foreach (var t in talentPlan) Console.WriteLine($"  talent: {t.Level} [{t.Name}] {t.Rank}");
+            Console.WriteLine("  rest: " + talentRest.Replace("\n", " / "));
+            Check("3 talent steps: plain, | separated, (Rank N); same level, no rank, bad level and rank 12 dropped",
+                talentPlan.Count == 3 && talentPlan[0].Level == 10 && talentPlan[0].Name == "Improved Aspect of the Hawk" && talentPlan[0].Rank == 1
+                && talentPlan[1].Level == 11 && talentPlan[1].Name == "Improved Aspect of the Hawk" && talentPlan[1].Rank == 2
+                && talentPlan[2].Name == "Endurance Training" && talentPlan[2].Rank == 1);
+            Check("@yetenek lines (broken ones too) removed, plain text kept",
+                talentRest == "Beast Mastery önce.\n@yeteneklerim bu satır işaret değil\nBitti.");
+            var manyTalents = Bridge.ExtractTalentPlan(string.Join("\n", Enumerable.Range(1, 70).Select(i => $"@yetenek {i} Talent {i} 1").Reverse()), out _);
+            Check("at most 51 talent steps, sorted by level", manyTalents.Count == Bridge.MaxTalentSteps && manyTalents[0].Level < manyTalents[1].Level);
+            var talentInbox = Bridge.InboxSource(new[] { new Bridge.StoredAnswer { Id = "11", Ok = true, Text = "x", TalentPlan = talentPlan } }, cfg);
+            Check("talent plan in the mailbox", talentInbox.Contains("tp = { { lv = 10, n = \"Improved Aspect of the Hawk\", r = 1 }, { lv = 11, n = \"Improved Aspect of the Hawk\", r = 2 }, { lv = 12, n = \"Endurance Training\", r = 1 }, }"));
+            Check("no tp field without a plan", !Bridge.InboxSource(new[] { new Bridge.StoredAnswer { Id = "12", Ok = true, Text = "x" } }, cfg).Contains("tp ="));
+            string talentTr = Prompts.Prompt(new Bridge.Request { Question = "Bana 60'a kadar yetenek planı çıkar", Context = context }, cfg);
+            string talentEn = Prompts.Prompt(new Bridge.Request { Question = "Make me a talent plan up to 60", Context = "Zone: Darkshore", Lang = "en" }, cfg);
+            Check("talent plan rule only with talent questions, in both languages",
+                talentTr.Contains("YETENEK PLANI (") && talentTr.Contains("@yetenek <seviye> <yeteneğin oyundaki adı>")
+                && talentEn.Contains("TALENT PLAN (") && talentEn.Contains("@yetenek <level> <the talent's name as in the game>") && !talentEn.Contains("YETENEK PLANI")
+                && talentEn.Substring(talentEn.IndexOf("TALENT PLAN (")).IndexOfAny("çğıöşüÇĞİÖŞÜ".ToCharArray()) < 0
+                && Prompts.Prompt(new Bridge.Request { Question = "3 harcanmamış yetenek puanım var. Hangi yeteneğe vermeliyim?" }, cfg).Contains("YETENEK PLANI (")
+                && !Prompts.Prompt(new Bridge.Request { Question = "Hogger nerede?", Context = context }, cfg).Contains("@yetenek"));
+            Check("the talent rule's template does not parse, its example does",
+                Bridge.ExtractTalentPlan(talentTr, out _).Count == 0 && Bridge.ExtractTalentPlan(talentEn, out _).Count == 0
+                && Bridge.ExtractTalentPlan(talentEn.Split('\n').First(l => l.StartsWith("Example: @yetenek")).Substring(9), out _)[0].Rank == 2);
+
             Console.WriteLine("   Cevap dili (lang)");
             var json = System.Text.Json.JsonSerializer.Deserialize<Bridge.Request>("{\"q\":\"Where is Hogger?\",\"lang\":\"en\"}");
             Check("lang alanı okunuyor", json.Lang == "en");
@@ -667,7 +751,7 @@ static class Program
             string[] tokens = { "@nokta <", "@adim <", "@hatirlat seviye <N> | ", "@hatirlat bolge <", "@hatirlat dakika <N> | ", "@makro <", "\n@makro-son", "@cubuk <", "@cubuk 1 Charge", "@sor <" };
             string trAll = Prompts.Prompt(new Bridge.Request { Question = "x", Context = context }, cfg) + Prompts.Prompt(trGuideReq, cfg);
             Check("işaretler ve anahtar kelimeler iki dilde aynen", tokens.All(enAll.Contains) && tokens.All(trAll.Contains)
-                && new[] { "seviye, bolge and dakika exactly", "@makro and @makro-son exactly", "@cubuk exactly", "@sor exactly", "@nokta exactly", "@adim exactly" }.All(enAll.Contains));
+                && new[] { "seviye, bolge, dakika and para exactly", "@makro and @makro-son exactly", "@cubuk exactly", "@sor exactly", "@nokta exactly", "@adim exactly" }.All(enAll.Contains));
             int[] Marks(string p) => new[] { Bridge.ExtractPoints(p, out _).Count, Bridge.ExtractSteps(p, out _).Count, Bridge.ExtractReminders(p, out _).Count,
                 Bridge.ExtractMacros(p, out _).Count, Bridge.ExtractBar(p, out _).Count, Bridge.ExtractFollow(p, out _).Count };
             var enPlainMarks = Marks(Prompts.Prompt(enFull, cfg)); var trPlainMarks = Marks(Prompts.Prompt(new Bridge.Request { Question = "x", Context = context }, cfg));

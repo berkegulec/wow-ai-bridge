@@ -65,6 +65,10 @@ for m in re.finditer(r"BINDING_NAME_CLAUDECHAT_\w+ = " + LIT, code):
 seg = block("Feat.SETTINGS = {", "local function defaultHelp()")
 for m in re.finditer(r"(?:title|label|help) = " + LIT, seg):
     file_level.append(m.group(1))
+# Phrase categories (L(c.cat) at use); the tr/en texts are picked by language, not translated.
+seg = block("Feat.PHRASES = {", "\n}\n")
+for m in re.finditer(r"cat = " + LIT, seg):
+    file_level.append(m.group(1))
 seg = block("Feat.CARD_COLORS, Feat.CARD_LABELS", "end\n")
 for m in re.finditer(r'\[' + LIT + r'\]|(\b[A-Z][a-z]+) =', seg):
     file_level.append(m.group(1) or m.group(2))

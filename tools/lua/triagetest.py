@@ -500,9 +500,9 @@ end
 openAdd()
 local prospector, turtle, ashore = row("The Absent Minded Prospector"), row("Beached Sea Turtle"), row("Washed Ashore")
 check("menu: level in difficulty color, group and elite after the title",
-  prospector and prospector.text._text == "|cffff8040[20]|r The Absent Minded Prospector [grup 3] [elit]", prospector and prospector.text._text)
+  prospector and prospector.text._text == "|cffff8040[20 zor]|r The Absent Minded Prospector [grup 3] [elit]", prospector and prospector.text._text)
 check("menu: yellow and gray levels", turtle and turtle.text._text:find("|cffffff00[17]|r", 1, true) == 1
-  and ashore and ashore.text._text:find("|cff808080[9]|r", 1, true) == 1, ashore and ashore.text._text)
+  and ashore and ashore.text._text:find("|cff808080[9 gri]|r", 1, true) == 1, ashore and ashore.text._text)
 check("menu: triage item and right-click hint", row("Defterimi ayıkla: şimdi / sonra / grup / bırak") ~= nil
   and row("(Sağ tık: görevi oyunun görev defterinde aç)") ~= nil)
 

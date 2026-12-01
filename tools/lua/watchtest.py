@@ -12,6 +12,9 @@ import sys
 
 src = open(sys.argv[1], encoding="utf-8").read()
 body = src[src.index("-- Sessiz bekçiler:"):src.index("-- Çeviri: gelen sohbet")]
+# Talent point readers (Feat.apiIn, Feat.talentTrees, Feat.talentPoints) live in the context block.
+api_in = src[src.index("-- A function inside a C_ namespace"):src.index("function Feat.api(name, ...)")]
+talent_body = api_in + src[src.index("-- Talent trees: names and spent points"):src.index("local function talentText()")]
 
 prelude = r'''
 local out, failed = {}, 0
@@ -27,6 +30,12 @@ local function safe(fn, ...)
 end
 local DB = {}
 local Feat = {}
+function Feat.api(name, ...)
+  local fn = _G[name]
+  if type(fn) ~= "function" then return nil end
+  local function pass(ok, ...) if ok then return ... end end
+  return pass(pcall(fn, ...))
+end
 function Feat.bagIDs() return { 0, 1, 2 } end
 function Feat.petText() return "Pet: Shadowclaw (Cat)" end
 local laters = {}
@@ -479,12 +488,12 @@ reset()
 local lines = {}
 local function add(ok, name, detail) lines[#lines + 1] = { ok = ok, name = name, detail = detail } end
 W.report(add)
-check("report: one line per rule", #lines == 5, #lines)
+check("report: one line per rule", #lines == 6, #lines)
 check("report: pet", lines[1].name == "Bekçi: pet" and lines[1].detail == "mutluluk 3/3" and lines[1].ok == true, lines[1].detail)
 check("report: ammo", lines[2].detail == "1000 Rough Arrow", lines[2].detail)
 check("report: durability", lines[3].detail == "en düşük %80", lines[3].detail)
 check("report: bags", lines[4].detail == "15 boş yer", lines[4].detail)
-check("report: talent", lines[5].detail == "0 harcanmamış puan", lines[5].detail)
+check("report: talent", lines[6].detail == "0 harcanmamış puan (UnitCharacterPoints)", lines[6].detail)
 state.pet = false
 lines = {}
 W.report(add)
@@ -527,7 +536,41 @@ local unread = 0
 for _, l in ipairs(lines) do
   if l.detail == "okunamadı" and l.ok == false then unread = unread + 1 end
 end
-check("missing APIs: every rule 'okunamadı'", unread == 5, unread)
+check("missing APIs: every rule 'okunamadı'", unread == 6, unread)
+local savedLevel = UnitLevel
+-- WoW Forever: no UnitCharacterPoints; trees as specializations (7th value: points spent)
+UnitLevel = function() return 14 end
+GetSpecializationInfo = function(i) local spent = { 2, 1, 0 } return 100 + i, "Tree" .. i, "", 0, "DAMAGER", 1, spent[i] end
+GetNumSpecializations = function() return 3 end
+lines = {}
+W.report(add)
+check("Forever: points from level minus spent (14 - 9 - 3 = 2)", lines[6].detail == "2 harcanmamış puan (GetSpecializationInfo (seviyeden hesap))", lines[6].detail)
+W.login = true
+W.check()
+W.login = nil
+check("Forever: talent suggestion with the count", find("watch-talent") and find("watch-talent").text == "2 harcanmamış yetenek puanın var", find("watch-talent") and find("watch-talent").text)
+-- Only HasPlayerEarnedATalentPoint: count unknown
+GetSpecializationInfo, GetNumSpecializations = nil, nil
+C_SpecializationInfo = { HasPlayerEarnedATalentPoint = function() return true end }
+offers = {}
+DB.watchSeen = nil
+W.talentSince = nil
+W.login = true
+W.check()
+W.login = nil
+check("Forever, only HasPlayerEarnedATalentPoint: suggestion without a count", find("watch-talent") and find("watch-talent").text == "Harcanmamış yetenek puanın var", find("watch-talent") and find("watch-talent").text)
+lines = {}
+W.report(add)
+check("report says the count is unknown", lines[6].detail == "harcanmamış puan var (sayı okunamadı) (HasPlayerEarnedATalentPoint)", lines[6].detail)
+C_SpecializationInfo = { HasPlayerEarnedATalentPoint = function() return false end }
+offers = {}
+DB.watchSeen = nil
+W.talentSince = nil
+W.check()
+check("Forever, no point earned: nothing", find("watch-talent") == nil)
+C_SpecializationInfo = nil
+UnitLevel = savedLevel
+offers = {}
 check("missing APIs: no supplies line", W.supplyText() == nil, W.supplyText())
 
 -- A failing API only drops its own rule
@@ -539,6 +582,38 @@ W.login = true
 W.check()
 W.login = nil
 check("failing API: other rules still work", find("watch-talent") ~= nil and find("watch-pet") == nil, #offers)
+
+-- Aspect (hunter): known aspect, none on, not resting / mounted / dead -> one suggestion
+reset()
+offers = {}
+DB.watchSeen = nil
+local auras = {}
+C_UnitAuras = { GetAuraDataByIndex = function(unit, i) return auras[i] end }
+IsSpellKnown = function(id) return id == 13165 end
+GetSpellInfo = function(id) if id == 13165 then return "Aspect of the Hawk" end end
+local resting = false
+IsResting = function() return resting end
+W.login = true
+W.check()
+W.login = nil
+check("aspect: hunter without an aspect gets the suggestion", find("watch-aspect") and find("watch-aspect").text == "Aspect açık değil", find("watch-aspect") and find("watch-aspect").text)
+auras = { { name = "Aspect of the Hawk", spellId = 14318 } }
+W.check()
+check("aspect on (by spell ID of another rank): dropped", find("watch-aspect") == nil)
+auras = { { name = "Aspect of the Hawk" } }
+lines = {}
+W.report(add)
+check("aspect on (by name): report", lines[5].name == "Bekçi: Aspect" and lines[5].detail == "açık: Aspect of the Hawk", lines[5].detail)
+auras = {}
+resting = true
+DB.watchSeen = nil
+W.check()
+check("resting: no aspect suggestion", find("watch-aspect") == nil)
+state.class = "WARRIOR"
+lines = {}
+W.report(add)
+check("not a hunter: info line", lines[5].detail == "avcı değil" and lines[5].ok == "info", lines[5].detail)
+C_UnitAuras, IsSpellKnown, IsResting = nil, nil, nil
 
 -- start registers the events
 local registered
@@ -583,7 +658,7 @@ return table.concat(out, "\n")
 locale_src = open(os.path.join(os.path.dirname(os.path.abspath(sys.argv[1])), "Locale_en.lua"), encoding="utf-8").read()
 # loadEN() returns the English table (Locale_en.lua run as a function body with its "..." arguments)
 loader = "local function loadEN() local function chunk(...) " + locale_src + " end local ns = {} chunk(nil, ns) return ns.EN end "
-chunk = (loader + prelude + body + tests).encode("utf-8")
+chunk = (loader + prelude + talent_body + body + tests).encode("utf-8")
 lua = ctypes.CDLL(os.environ.get("LUA51_DLL", r"C:\Program Files\obs-studio\bin\64bit\lua51.dll"))
 lua.luaL_newstate.restype = ctypes.c_void_p
 lua.luaL_openlibs.argtypes = [ctypes.c_void_p]

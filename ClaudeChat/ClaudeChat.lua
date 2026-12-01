@@ -621,6 +621,69 @@ local function bagText()
   return string.format(L"Çanta: %d/%d yer boş", free, total)
 end
 
+-- Talent trees: names and spent points. Old clients: GetNumTalentTabs / GetTalentTabInfo. WoW
+-- Forever has neither (checked in game); there the trees are specializations and, per community
+-- notes, GetSpecializationInfo's 7th value is the points spent in that tree (not confirmed in
+-- game: /ai test shows what was read). Returns { {name, spent} }, the source, and the total spent
+-- (nil when no tree gave a number).
+function Feat.talentTrees()
+  local trees, total = {}, nil
+  local tabs = tonumber((Feat.api("GetNumTalentTabs")))
+  if tabs and type(_G.GetTalentTabInfo) == "function" then
+    for t = 1, tabs do
+      local r = { pcall(GetTalentTabInfo, t) }
+      if r[1] then
+        local name, points
+        if type(r[2]) == "string" then
+          name, points = r[2], r[4] -- Classic: name, icon, points
+        else
+          name, points = r[3], r[6] -- later: id, name, description, icon, points
+        end
+        if type(name) == "string" then
+          trees[#trees + 1] = { name = name, spent = tonumber(points) }
+          total = tonumber(points) and (total or 0) + tonumber(points) or total
+        end
+      end
+    end
+    return trees, "GetTalentTabInfo", total
+  end
+  local count = tonumber((Feat.api("GetNumSpecializations"))) or tonumber((Feat.apiIn("C_SpecializationInfo", "GetNumSpecializations"))) or 3
+  for i = 1, math.min(count, 4) do
+    local r = { Feat.api("GetSpecializationInfo", i) }
+    if r[2] == nil then
+      r = { Feat.apiIn("C_SpecializationInfo", "GetSpecializationInfo", i) }
+    end
+    if type(r[2]) == "string" and r[2] ~= "" then
+      trees[#trees + 1] = { name = r[2], spent = tonumber(r[7]) }
+      total = tonumber(r[7]) and (total or 0) + tonumber(r[7]) or total
+    end
+  end
+  return trees, #trees > 0 and "GetSpecializationInfo" or nil, total
+end
+
+-- Unspent talent points: { points, source, guess }. UnitCharacterPoints / GetUnspentTalentPoints
+-- where they exist; else the level minus the spent points (one point per level from 10, Classic
+-- rule) when the trees gave numbers; else C_SpecializationInfo.HasPlayerEarnedATalentPoint
+-- (true in game with unspent points; then the count is unknown: guess = true). nil: unreadable.
+function Feat.talentPoints()
+  for _, name in ipairs({ "UnitCharacterPoints", "GetUnspentTalentPoints" }) do
+    local n = Feat.api(name, "player")
+    if type(n) == "number" then
+      return { points = n, source = name }
+    end
+  end
+  local _, source, spent = Feat.talentTrees()
+  local level = tonumber((Feat.api("UnitLevel", "player"))) or 0
+  if spent and level > 0 then
+    return { points = math.max(0, math.max(0, level - 9) - spent), source = source .. L" (seviyeden hesap)" }
+  end
+  local has = Feat.apiIn("C_SpecializationInfo", "HasPlayerEarnedATalentPoint")
+  if has ~= nil then
+    return { points = has and 1 or 0, guess = true, source = "HasPlayerEarnedATalentPoint" }
+  end
+  return nil
+end
+
 local function talentText()
   local parts = {}
   if GetSpecialization and GetSpecializationInfo then
@@ -649,11 +712,24 @@ local function talentText()
       parts[#parts + 1] = L"ağaçlar " .. table.concat(trees, " / ")
     end
   end
-  if UnitCharacterPoints then
-    local unspent = UnitCharacterPoints("player")
-    if type(unspent) == "number" and unspent > 0 then
-      parts[#parts + 1] = unspent .. L" harcanmamış puan"
+  if not (GetNumTalentTabs and GetTalentTabInfo) then
+    -- WoW Forever: trees as specializations (Feat.talentTrees)
+    local trees = Feat.talentTrees()
+    local list = {}
+    for _, t in ipairs(trees or {}) do
+      list[#list + 1] = t.name .. " " .. (t.spent and tostring(t.spent) or "?")
     end
+    if #list > 0 then
+      parts[#parts + 1] = L"ağaçlar " .. table.concat(list, " / ")
+    end
+  end
+  local tp = Feat.talentPoints()
+  if tp and tp.points > 0 then
+    parts[#parts + 1] = tp.guess and L"harcanmamış puan var (sayı okunamadı)" or (tp.points .. L" harcanmamış puan")
+  end
+  local plan = Feat.TalentPlan and safe(Feat.TalentPlan.contextText) -- "plan: next X"
+  if plan then
+    parts[#parts + 1] = plan
   end
   if #parts == 0 then
     return nil
@@ -874,7 +950,8 @@ Feat.GEAR_WORDS = { "eşya", "esya", "ekipman", "item", "gear", "upgrade", "stat
   "tüfek", "gun", "dps", "saldırı gücü", "attack power", "agility", "çeviklik", "daha iyi", "better", "kıyas", "compare" }
 function Feat.gearWanted(raw)
   raw = tostring(raw or "")
-  if raw:find("|Hitem:", 1, true) or raw:find("[Çanta]", 1, true) or raw:find("[Banka]", 1, true) or Feat.rewardOpen then
+  if raw:find("|Hitem:", 1, true) or raw:find("[Çanta]", 1, true) or raw:find("[Banka]", 1, true) or Feat.rewardOpen
+    or raw:find("[Müzayede]", 1, true) or raw:find("[Auction]", 1, true) then
     return true
   end
   local q = " " .. clean(raw):lower()
@@ -1323,6 +1400,7 @@ local function coins(c)
   end
   return table.concat(parts, " ")
 end
+Feat.coins = coins -- for code outside this block (money goals)
 
 -- Bir çanta yuvası: link, adet, kalite, eşya id (yeni ve eski API).
 local function bagSlot(bag, slot)
@@ -1431,6 +1509,216 @@ local function fullBagText()
   end
   return string.format(L"ÇANTA (tamamı, %d çeşit eşya; %s; satış fiyatı tanesi için, a = altın, g = gümüş, b = bakır):\n%s",
     kinds, ((bagText() or ""):gsub("^[^:]+: ", "")), table.concat(lines, "\n"))
+end
+
+-- Auction house (WoW Forever has the modern C_AuctionHouse, not QueryAuctionItems). The addon only
+-- reads what the player's own search in the Blizzard auction window shows: it never searches,
+-- buys, bids or posts. (a) "[Müzayede]" in a question adds the open search's results (top
+-- Feat.AH.MAX, with stats and what is worn in that slot); (b) an item link in a question gets
+-- its auction price when the window is open (or the last price seen); (c) every browse result
+-- seen is remembered per realm (lowest price, when), and "[Çanta]" questions get the remembered
+-- prices of bag items, for "vendor or auction?". Every API is called through pcall; missing
+-- ones give nothing. Events: Feat.AH.start (from Feat.start).
+Feat.AH = { MAX = 20, STATS_MAX = 160, KEEP = 300, OLD = 7 * 24 * 3600 }
+
+function Feat.AH.call(name, ...)
+  local api = C_AuctionHouse
+  local fn = type(api) == "table" and api[name]
+  if type(fn) ~= "function" then
+    return nil
+  end
+  local function pass(ok, ...)
+    if ok then
+      return ...
+    end
+    return nil
+  end
+  return pass(pcall(fn, ...))
+end
+
+-- The open search's results: GetBrowseResults, else GetNumBrowseResults + GetBrowseResultInfo.
+function Feat.AH.results()
+  local A = Feat.AH
+  local list = A.call("GetBrowseResults")
+  if type(list) ~= "table" then
+    list = {}
+    local n = tonumber(A.call("GetNumBrowseResults")) or 0
+    for i = 1, math.min(n, 500) do
+      local info = A.call("GetBrowseResultInfo", i)
+      if type(info) == "table" then
+        list[#list + 1] = info
+      end
+    end
+  end
+  local out = {}
+  for _, info in ipairs(list) do
+    local key = type(info) == "table" and info.itemKey
+    local id = type(key) == "table" and tonumber(key.itemID)
+    if id then
+      out[#out + 1] = { id = id, key = key, ilvl = tonumber(key.itemLevel), price = tonumber(info.minPrice), qty = tonumber(info.totalQuantity) }
+    end
+  end
+  return out
+end
+
+-- Name, quality, link and slot of a result (GetItemKeyInfo, else the item cache).
+function Feat.AH.itemInfo(r)
+  local k = Feat.AH.call("GetItemKeyInfo", r.key)
+  local name, link, quality, _, _, _, _, _, equipLoc = GetItemInfoAny(r.id)
+  if type(k) == "table" then
+    name = name or k.itemName
+    quality = quality or k.quality
+  end
+  return name, link, quality, equipLoc
+end
+
+-- (c) Remembers the lowest price of every browse result seen (per realm, at most KEEP items).
+function Feat.AH.remember()
+  local results = Feat.AH.results()
+  if #results == 0 then
+    return 0
+  end
+  DB.ahPrices = DB.ahPrices or {}
+  local realm = (GetRealmName and GetRealmName()) or "?"
+  local book = DB.ahPrices[realm] or {}
+  DB.ahPrices[realm] = book
+  local now, n = time(), 0
+  for _, r in ipairs(results) do
+    if r.price and r.price > 0 then
+      book[r.id] = { p = r.price, q = r.qty, at = now }
+      n = n + 1
+    end
+  end
+  local ids = {}
+  for id in pairs(book) do
+    ids[#ids + 1] = id
+  end
+  if #ids > Feat.AH.KEEP then
+    table.sort(ids, function(a, b)
+      return (book[a].at or 0) < (book[b].at or 0)
+    end)
+    for i = 1, #ids - Feat.AH.KEEP do
+      book[ids[i]] = nil
+    end
+  end
+  return n
+end
+
+function Feat.AH.seen(id)
+  local book = DB.ahPrices and DB.ahPrices[(GetRealmName and GetRealmName()) or "?"]
+  return book and book[tonumber(id) or 0]
+end
+
+-- (a) "[Müzayede]": the open search's results with stats, and the worn item of each slot once.
+function Feat.AH.browseText()
+  local A = Feat.AH
+  if type(C_AuctionHouse) ~= "table" then
+    return L"MÜZAYEDE: bu oyun sürümünde müzayede bilgisi addon'lara açık değil."
+  end
+  if not A.open then
+    return L"MÜZAYEDE: müzayede penceresi açık değil (sonuçlar yalnız pencere açıkken, oyuncunun yaptığı aramadan okunur)."
+  end
+  local results = A.results()
+  if #results == 0 then
+    return L"MÜZAYEDE: açık bir arama sonucu yok (oyuncu müzayede penceresinde henüz arama yapmamış ya da sonuç boş)."
+  end
+  local lines, slots = {}, {}
+  for i = 1, math.min(#results, A.MAX) do
+    local r = results[i]
+    local name, _, quality, equipLoc = A.itemInfo(r)
+    local stats = safe(Feat.itemStats, "link", "item:" .. r.id)
+    local q = QUALITY_NAMES[quality or -1]
+    local line = string.format(L"%d. %s (%s%s): en ucuz %s, %s adet", i, name or ("item " .. r.id),
+      r.ilvl and r.ilvl > 0 and ("ilvl " .. r.ilvl) or "?", q and (", " .. L(q)) or "", coins(r.price) or "?", tostring(r.qty or "?"))
+    if stats and stats ~= "" then
+      line = line .. " | " .. utf8sub(stats, A.STATS_MAX)
+    end
+    lines[#lines + 1] = line
+    for _, slot in ipairs((equipLoc and INV_SLOTS[equipLoc]) or {}) do
+      slots[slot] = true
+    end
+  end
+  local worn = {}
+  for slot = 1, 19 do
+    if slots[slot] then
+      local label = SLOT_NAMES[slot] and L(SLOT_NAMES[slot]) or tostring(slot)
+      local link = GetInventoryItemLink("player", slot)
+      local stats = link and safe(Feat.itemStats, "inv", "player", slot)
+      worn[#worn + 1] = string.format(L"ŞU AN GİYİLİ (%s): %s", label,
+        link and ((link:match("%[(.-)%]") or "?") .. (stats and (" | " .. utf8sub(stats, A.STATS_MAX)) or "")) or L"boş")
+    end
+  end
+  local money = GetMoney and coins(GetMoney()) or nil
+  local head = string.format(L"MÜZAYEDE (oyuncunun açık aramasının sonuçları, ilk %d / %d; fiyat en ucuz tanesinin; paran %s; addon satın alamaz, oyuncu kendisi alır):",
+    #lines, #results, money or "0")
+  return head .. "\n" .. table.concat(lines, "\n") .. (#worn > 0 and ("\n" .. table.concat(worn, "\n")) or "")
+end
+
+-- (b) An item link in a question: its auction price from the open search, else the last seen.
+function Feat.AH.priceNote(itemString)
+  local id = tonumber(tostring(itemString or ""):match("item:(%d+)"))
+  if not id then
+    return nil
+  end
+  if Feat.AH.open then
+    for _, r in ipairs(Feat.AH.results()) do
+      if r.id == id and r.price then
+        return string.format(L" | MÜZAYEDE (açık arama): en ucuz %s, %s adet", coins(r.price) or "?", tostring(r.qty or "?"))
+      end
+    end
+  end
+  local s = Feat.AH.seen(id)
+  if s and s.p then
+    return string.format(L" | MÜZAYEDE: en son %s tarihinde en ucuz %s görüldü", date("%d.%m", s.at or 0), coins(s.p) or "?")
+  end
+  return nil
+end
+
+-- (c) "[Çanta]": the remembered auction prices of the bag items (for "vendor or auction?").
+function Feat.AH.bagMemory()
+  local getSlots = (C_Container and C_Container.GetContainerNumSlots) or GetContainerNumSlots
+  if not getSlots or not DB.ahPrices then
+    return nil
+  end
+  local parts, done = {}, {}
+  for _, bag in ipairs(Feat.bagIDs()) do
+    for slot = 1, (getSlots(bag) or 0) do
+      local link, _, _, itemID = bagSlot(bag, slot)
+      itemID = itemID or (link and tonumber(link:match("item:(%d+)")))
+      local s = itemID and not done[itemID] and Feat.AH.seen(itemID)
+      if s and s.p and time() - (s.at or 0) <= Feat.AH.OLD then
+        done[itemID] = true
+        parts[#parts + 1] = string.format("%s %s (%s)", link and link:match("%[(.-)%]") or ("item " .. itemID), coins(s.p) or "?", date("%d.%m", s.at or 0))
+      end
+    end
+  end
+  if #parts == 0 then
+    return nil
+  end
+  return L"MÜZAYEDE FİYAT HAFIZASI (çantadaki eşyalardan oyuncunun müzayede aramalarında görülen en ucuz fiyat, tanesi; son 7 gün; satıcıya satış fiyatıyla kıyasla, müzayedenin kesintisini unutma): "
+    .. table.concat(parts, ", ")
+end
+
+function Feat.AH.onEvent(event)
+  local A = Feat.AH
+  if event == "AUCTION_HOUSE_SHOW" then
+    A.open = true
+  elseif event == "AUCTION_HOUSE_CLOSED" then
+    A.open = nil
+  else
+    Feat.later("ah", 0.5, A.remember) -- browse results updated / added: remember the prices
+  end
+end
+
+function Feat.AH.start()
+  local f = CreateFrame("Frame")
+  for _, e in ipairs({ "AUCTION_HOUSE_SHOW", "AUCTION_HOUSE_CLOSED", "AUCTION_HOUSE_BROWSE_RESULTS_UPDATED",
+    "AUCTION_HOUSE_BROWSE_RESULTS_ADDED" }) do
+    pcall(f.RegisterEvent, f, e)
+  end
+  f:SetScript("OnEvent", function(_, event)
+    safe(Feat.AH.onEvent, event)
+  end)
 end
 
 -- Pet durumu: tür, seviye, mutluluk, sadakat, eğitim puanı, deneyim, yediği yemek türleri ve
@@ -1608,6 +1896,22 @@ end
 -- seviye içinde alınabilecek olanlar, fiyatları ve oyuncunun parası (Beast Training'de pet'in
 -- rütbeleri ve eğitim puanı). Yalnız okunur, hiçbir şey satın alınmaz ya da öğretilmez.
 -- İkinci değer öneri şeridi için özet. API'ler _G'den, korumalı: bu istemcide yoksa nil.
+-- A function inside a C_ namespace (nil when either is missing); all values, or nil on error.
+function Feat.apiIn(space, name, ...)
+  local t = _G[space]
+  local fn = type(t) == "table" and t[name]
+  if type(fn) ~= "function" then
+    return nil
+  end
+  local function pass(ok, ...)
+    if ok then
+      return ...
+    end
+    return nil
+  end
+  return pass(pcall(fn, ...))
+end
+
 function Feat.api(name, ...)
   local fn = _G[name]
   if type(fn) ~= "function" and type(C_PetInfo) == "table" then
@@ -1626,6 +1930,36 @@ end
 
 Feat.TRAINER_MAX = 40 -- satır
 
+-- Is the open trainer window the hunter's pet trainer? WoW Forever has no Craft (Beast Training)
+-- window; there pet training goes through the trainer window with training points (the game has
+-- ClassTrainerFrameTrainingPointsLabel). Checked in order: C_Trainer.GetTrainerType naming a pet
+-- trainer, the training points label shown, or (for a hunter) a service with a training point
+-- cost (GetTrainerServiceCost's 2nd value). None of this is confirmed in game yet: /ai test says
+-- what it saw.
+function Feat.isPetTrainer(n)
+  local kind = Feat.apiIn("C_Trainer", "GetTrainerType")
+  if type(kind) == "string" then
+    return kind:lower():find("pet", 1, true) ~= nil, "GetTrainerType " .. kind
+  end
+  local label = _G.ClassTrainerFrameTrainingPointsLabel
+  if type(label) == "table" and type(label.IsShown) == "function" then
+    local ok, shown = pcall(label.IsShown, label)
+    if ok and shown then
+      return true, "TrainingPointsLabel"
+    end
+  end
+  local _, class = Feat.api("UnitClass", "player")
+  if class == "HUNTER" then
+    for i = 1, math.min(tonumber(n) or 0, 60) do
+      local _, tp = Feat.api("GetTrainerServiceCost", i)
+      if (tonumber(tp) or 0) > 0 then
+        return true, "GetTrainerServiceCost"
+      end
+    end
+  end
+  return false, kind ~= nil and ("GetTrainerType " .. tostring(kind)) or nil
+end
+
 function Feat.trainerText()
   local api = Feat.api
   local n = tonumber((api("GetNumTrainerServices"))) or 0
@@ -1634,15 +1968,19 @@ function Feat.trainerText()
   end
   local level = tonumber((api("UnitLevel", "player"))) or 0
   local profession = api("IsTradeskillTrainer") and true or false
+  local pet, petHow = Feat.isPetTrainer(n)
+  Feat.petTrainerHow = petHow -- /ai test
+  pet = pet and not profession
   local avail, soon, count, total = {}, {}, 0, 0
   for i = 1, n do
     local name, rank, kind = api("GetTrainerServiceInfo", i)
     if type(name) == "string" and name ~= "" and (kind == "available" or kind == "unavailable") then
-      local cost = tonumber((api("GetTrainerServiceCost", i))) or 0
+      local cost, tp = api("GetTrainerServiceCost", i)
+      cost, tp = tonumber(cost) or 0, tonumber(tp) or 0
       local req = tonumber((api("GetTrainerServiceLevelReq", i))) or 0
       if kind == "available" or (req > 0 and req <= level + 2) then
         local row = name .. ((type(rank) == "string" and rank ~= "") and (" (" .. rank .. ")") or "") .. " "
-          .. (coins(cost) or L"bedava")
+          .. (coins(cost) or L"bedava") .. ((pet and tp > 0) and string.format(L", %d eğitim puanı", tp) or "")
         if req > 0 then
           row = row .. string.format(L", seviye %d", req)
         end
@@ -1671,8 +2009,16 @@ function Feat.trainerText()
       end
     end
   end
-  local text = L"Eğitmen listesi" .. " (" .. (profession and L"meslek eğitmeni" or L"sınıf eğitmeni")
-    .. (type(npc) == "string" and npc ~= "" and (" " .. npc) or "") .. L", pencere açık" .. "): "
+  local free, totalTP
+  if pet then
+    local total, spent = api("GetPetTrainingPoints") -- C_PetInfo on Forever (Feat.apiFn)
+    totalTP = tonumber(total)
+    free = totalTP and (totalTP - (tonumber(spent) or 0)) or nil
+  end
+  local text = (pet and L"Pet eğitim listesi" or L"Eğitmen listesi") .. " ("
+    .. (pet and L"pet eğitmeni" or profession and L"meslek eğitmeni" or L"sınıf eğitmeni")
+    .. (type(npc) == "string" and npc ~= "" and (" " .. npc) or "") .. L", pencere açık"
+    .. (free and string.format(L"; boş eğitim puanı %d / %d", free, totalTP) or "") .. "): "
     .. L"ALINABİLİR: " .. (#avail > 0 and table.concat(rows, "; ", 1, math.min(#avail, #rows)) or L"yok")
   if #rows > #avail then
     text = text .. string.format(L". %d. SEVİYEYE KADAR ALINAMAYANLAR: ", level + 2) .. table.concat(rows, "; ", #avail + 1, #rows)
@@ -1691,7 +2037,8 @@ function Feat.trainerText()
       end
     end
   end
-  return text, { count = count, cost = coins(total) or L"bedava", money = coins(money) or "0", profession = profession }
+  return text, { count = count, cost = coins(total) or L"bedava", money = coins(money) or "0", profession = profession,
+    pet = pet or nil, free = free }
 end
 
 -- Craft penceresi Beast Training mi? (Classic'te Enchanting de bu pencerede.) Yerelleştirilmiş
@@ -2034,11 +2381,12 @@ local function attachedText(raw)
   for itemString in raw:gmatch("|H(item:[%-%d:]+)|h") do
     if not done[itemString] then
       done[itemString] = true
-      out[#out + 1] = itemText(itemString)
+      out[#out + 1] = itemText(itemString) .. (safe(Feat.AH.priceNote, itemString) or "") -- (b) auction price
     end
   end
   if raw:find("[Çanta]", 1, true) then
     out[#out + 1] = safe(fullBagText) or L"ÇANTA: okunamadı"
+    out[#out + 1] = safe(Feat.AH.bagMemory) -- (c) remembered auction prices of bag items
     if DB.richContext == false then
       out[#out + 1] = safe(gearText, true) -- "giyebileceğim var mı?" için kıyas (ayrıntılı bilgi kapalıyken)
     end
@@ -2048,6 +2396,9 @@ local function attachedText(raw)
   end
   if raw:find("[Karakterlerim]", 1, true) then
     out[#out + 1] = Feat.altsText and safe(Feat.altsText) or L"KARAKTERLER: okunamadı"
+  end
+  if raw:find("[Müzayede]", 1, true) then
+    out[#out + 1] = safe(Feat.AH.browseText) or L"MÜZAYEDE: okunamadı" -- (a) the open search's results
   end
   return out
 end
@@ -2095,18 +2446,34 @@ function buildContext(raw)
   Feat.bagStatsLeft = Feat.BAG_STATS_TOTAL -- [Çanta] ve [Banka] tek stat bütçesini paylaşır (Feat.containers)
   local fns = { locationText, characterText, targetText, questDialogText, questText, journalText }
   fns[#fns + 1] = Feat.trainerContext -- açık eğitmen / Beast Training penceresi
+  fns[#fns + 1] = function() -- inside a dungeon with a saved card: killed and next boss
+    return Feat.Dungeon and Feat.Dungeon.contextText()
+  end
+  fns[#fns + 1] = function() -- open profession window: skill line and recipes
+    return Feat.Prof and Feat.Prof.context()
+  end
+  fns[#fns + 1] = function() -- "Durum: ölü, ruh hâlinde; ceset ..." while dead
+    return Feat.Ghost and Feat.Ghost.text()
+  end
   if DB.richContext ~= false then
     -- Karakter değerleri ve eşya statları yalnız gerektiğinde (Feat.gearContext); yoksa yalnız adlar.
     local charLine, gearLine = safe(Feat.gearContext, raw)
     fns[#fns + 1] = function() -- "Ulaşım:" ocak, dinlenme, bilinen uçuş noktaları
       return Feat.travelText and Feat.travelText()
     end
-    for _, fn in ipairs({ xpText, moneyText, bagText, talentText, Feat.spellbook, Feat.petText, skillText, function()
+    for _, fn in ipairs({ xpText, function()
+      return Feat.Sess and Feat.Sess.paceText and Feat.Sess.paceText() -- "Seviye hızı:" XP/hour, time to level
+    end, moneyText, function()
+      return Remind and Remind.moneyText and Remind.moneyText() -- "Para defteri:" and money goals
+    end, bagText, talentText, Feat.spellbook, Feat.petText, skillText, function()
       return charLine
     end, function()
       return gearLine
     end, groupText }) do
       fns[#fns + 1] = fn
+    end
+    fns[#fns + 1] = function() -- "Ahır:" stabled pets (hunters, saved at the stable)
+      return Feat.Stable and Feat.Stable.isHunter() and Feat.Stable.text()
     end
     fns[#fns + 1] = function() -- "Malzeme:" (cephane, dayanıklılık, boş yer); Feat.Watch aşağıda kurulur
       return Feat.Watch and Feat.Watch.supplyText()
@@ -2295,10 +2662,12 @@ local function displayEntry(entry)
     if lastLink then
       messages:AddMessage(" ")
     end
+    -- The most used ones in the row; tagging, posting to the group / guild and reading aloud in
+    -- "Daha fazla" (Feat.moreMenu). A tagged answer still shows its tags here.
     messages:AddMessage("    " .. (star and actionLink("star", entry.n, 0, L"Yıldızlı", "|cffffd200") or actionLink("star", entry.n, 0, L"Yıldızla", dim))
-      .. "    " .. actionLink("tag", entry.n, 0, tags ~= "" and (L"Etiket: " .. tags) or L"Etiketle", dim)
-      .. "    " .. actionLink("say", entry.n, 0, L"Gruba yaz", dim) .. "    " .. actionLink("tts", entry.n, 0, L"Sesli oku", dim)
-      .. "    " .. actionLink("copy", entry.n, 0, L"Kopyala", dim))
+      .. (tags ~= "" and ("    " .. actionLink("tag", entry.n, 0, L"Etiket: " .. tags, dim)) or "")
+      .. "    " .. actionLink("copy", entry.n, 0, L"Kopyala", dim)
+      .. "    " .. actionLink("more", entry.n, 0, L"Daha fazla ›", dim))
   end
   messages:AddMessage(" ")
   Feat.follow(bottom)
@@ -3158,6 +3527,9 @@ local function applyInbox(inbox)
         if type(a.tri) == "table" and Feat.Triage then
           safe(Feat.Triage.apply, a.tri) -- quest log triage tags (@gorev)
         end
+        if type(a.tp) == "table" and Feat.TalentPlan then
+          safe(Feat.TalentPlan.set, a.tp) -- talent plan (@yetenek)
+        end
       end
       got = true
     end
@@ -3605,6 +3977,8 @@ local function onLink(_, data, _, button)
     end
   elseif kind == "say" then
     sendToGroup(entry, button)
+  elseif kind == "more" then
+    Feat.moreMenu(entry, entrySession)
   elseif kind == "tts" then
     readAloud(entry)
   elseif kind == "macro" then
@@ -3650,6 +4024,8 @@ local function onLinkEnter(_, data)
     setStatus(L"Görevi seçer: takibe alır, görev defterinde açar, yön okunu ona çevirir.", 0.8, 0.8, 0.8)
   elseif kind == "tts" then
     setStatus(L"Cevabı bilgisayarda sesli okur.", 0.8, 0.8, 0.8)
+  elseif kind == "more" then
+    setStatus(L"Etiketle, gruba ya da guild'e yaz, sesli oku.", 0.8, 0.8, 0.8)
   elseif kind == "help" then
     setStatus(L"Yardım penceresini açar.", 0.8, 0.8, 0.8)
   elseif kind == "reload" then
@@ -3747,7 +4123,7 @@ local GREY = { 0.6, 0.6, 0.6 }
 -- İngilizce arayüzün işaretleri ("[Quest: ad]", "[Bags]"...) bağlamda Türkçeleriyle aynı.
 function Feat.trTokens(raw)
   return (tostring(raw or ""):gsub("%[Quest: ", "[Görev: "):gsub("%[Bags%]", "[Çanta]")
-    :gsub("%[Bank%]", "[Banka]"):gsub("%[My characters%]", "[Karakterlerim]"))
+    :gsub("%[Bank%]", "[Banka]"):gsub("%[My characters%]", "[Karakterlerim]"):gsub("%[Auction%]", "[Müzayede]"))
 end
 
 local function insertToken(token, note)
@@ -3789,6 +4165,13 @@ local function questMenu()
         insertToken(L"[Karakterlerim] ", L"Karakterlerin eklendi: her karakterin seviyesi, parası, çantası ve bankası soruyla gider.")
       end,
     },
+    {
+      -- Only reads the player's own search in the auction window (Feat.AH); never searches.
+      text = L"Müzayede sonuçları" .. (Feat.AH and Feat.AH.open and "" or L"  |cff999999(müzayede penceresi açık değil)|r"),
+      onClick = function()
+        insertToken(L"[Müzayede] ", L"Müzayede eklendi: müzayede penceresinde yaptığın aramanın ilk 20 sonucu statlarıyla soruyla gider (ör. \"1 altının altında bana en iyi yay hangisi?\").")
+      end,
+    },
     { text = L"Görevler:", color = GREY },
   }
   -- Takip ettiğin görevler başta ve işaretli (yön oku olan en başta), sonra defterin sırası.
@@ -3812,7 +4195,9 @@ local function questMenu()
     -- Triage mark first, the level in the game's difficulty color, group / elite after the title.
     local tri = Feat.Triage and safe(Feat.Triage.mark, q.id) or ""
     local hex = Feat.QUEST_HEX[q.color or ""]
-    local level = hex and ("|cff" .. hex .. "[" .. (q.level or "?") .. "]|r") or ("[" .. (q.level or "?") .. "]")
+    -- The color is also said in words where it matters (not only by color): hard and gray quests.
+    local word = (q.color == "red" or q.color == "orange") and (" " .. L"zor") or q.color == "gray" and (" " .. L"gri") or ""
+    local level = hex and ("|cff" .. hex .. "[" .. (q.level or "?") .. word .. "]|r") or ("[" .. (q.level or "?") .. word .. "]")
     local tags = (q.group and string.format(L" [grup %d]", q.group) or "")
       .. (q.elite and L" [elit]" or q.tag and (" [" .. q.tag .. "]") or "")
     items[#items + 1] = {
@@ -3868,6 +4253,32 @@ local function quickMenu()
       end,
     }
   end
+  if Feat.Stable and Feat.Stable.isHunter() then
+    items[#items + 1] = {
+      text = L"Avcı: hangi hayvanı ehlileştireyim?",
+      onClick = function()
+        ask(L"Bu bölgede ve yakınında seviyeme uygun hangi hayvanı ehlileştireyim? Her biri pet'ime hangi yeteneği ve rütbeyi öğretir (Bite, Claw, Dash, Cower...), pet'imin bildikleriyle karşılaştır; nerede bulunur, ne zaman ehlileştirebilirim?")
+      end,
+    }
+  end
+  if Feat.ChatLog and #Feat.ChatLog.lines > 0 then
+    items[#items + 1] = {
+      text = string.format(L"Guild / grup sohbetini özetle (%d satır)", #Feat.ChatLog.lines),
+      color = { 0.55, 0.8, 1 },
+      onClick = function()
+        Feat.ChatLog.ask("")
+      end,
+    }
+  end
+  if Feat.Phrase then
+    items[#items + 1] = {
+      text = L"İfadeler: hazır İngilizce cümleler ›",
+      color = { 0.55, 0.8, 1 },
+      onClick = function()
+        Feat.Phrase.menu()
+      end,
+    }
+  end
   local typed = state ~= "copy" and clean(input:GetText() or "") or ""
   if typed ~= "" then
     items[#items + 1] = {
@@ -3884,6 +4295,26 @@ local function quickMenu()
     items[#items + 1] = { text = L"(Kendi sorunu silmek için üstüne sağ tıkla)", color = GREY }
   end
   openMenu(quickButton, items)
+end
+
+-- "Daha fazla ›" under an answer: the less used actions in one menu. Posting keeps its two clicks
+-- (the first one only arms it; open the menu again and click once more).
+function Feat.moreMenu(entry, session)
+  openMenu(quickButton, {
+    { text = L"Etiketle", onClick = function()
+      Feat.editTags(entry, session)
+    end },
+    { text = L"Gruba / raide yaz", onClick = function()
+      sendToGroup(entry, "LeftButton")
+    end },
+    { text = L"Guild'e yaz", onClick = function()
+      sendToGroup(entry, "RightButton")
+    end },
+    { text = L"Sesli oku", onClick = function()
+      readAloud(entry)
+    end },
+    { text = L"(Yazmak için iki kez seçilir: ilki yalnız hazırlar.)", color = { 0.6, 0.6, 0.6 } },
+  })
 end
 
 ---------------------------------------------------------------------------
@@ -3926,8 +4357,15 @@ end
 -- extra: soruyla bağlama eklenecek bilgi. run: soru sormak yerine çalışır (ör. zindan kartı).
 -- quiet: oyuncunun yapmadığı bir şeyden doğan öneri (bekçiler); şeritte "Kaldığın yer"
 -- önerisinin önüne geçmez, onun arkasına girer.
+-- The kind of a suggestion key, for "do not show this again": "roll12-" -> roll, "reward123" ->
+-- reward, "watch-talent" stays, "inn<place>" -> inn.
+function Feat.offerKind(key)
+  key = tostring(key or "")
+  return key:match("^watch%-%a+") or (key:sub(1, 3) == "inn" and "inn") or key:match("^%a+") or key
+end
+
 local function offer(key, text, question, extra, run, quiet)
-  if DB.offers == false then
+  if DB.offers == false or (DB.mutedOffers and DB.mutedOffers[Feat.offerKind(key)]) then
     return
   end
   for i = #offers, 1, -1 do
@@ -3971,9 +4409,53 @@ local function offerAsk()
   end
 end
 
-local function offerDismiss()
-  table.remove(offers, 1)
+-- x: dismiss; right click on x: never show this kind again (/ai oneriler sifirla brings them back).
+local function offerDismiss(_, mouse)
+  local o = table.remove(offers, 1)
+  if o and mouse == "RightButton" then
+    DB.mutedOffers = DB.mutedOffers or {}
+    local kind = Feat.offerKind(o.key)
+    DB.mutedOffers[kind] = o.text or kind
+    for i = #offers, 1, -1 do
+      if Feat.offerKind(offers[i].key) == kind then
+        table.remove(offers, i)
+      end
+    end
+    setStatus(L"Bu tür öneri bir daha gösterilmeyecek. Geri açmak için: /ai oneriler sifirla", 1, 0.82, 0)
+  end
   updateOfferBar()
+end
+
+-- Hovering the suggestion bar: the waiting suggestions in order, and what the buttons do.
+function Feat.offerQueueText()
+  local rest = {}
+  for i = 2, math.min(#offers, 5) do
+    rest[#rest + 1] = utf8sub(tostring(offers[i].text or ""), 50)
+  end
+  local hint = L"Sor: soruyu sorar. x: kapatır; x'e sağ tık: bu türü bir daha gösterme."
+  if #rest == 0 then
+    return hint
+  end
+  return string.format(L"Sırada %d öneri daha: %s. ", #offers - 1, table.concat(rest, " · ")) .. hint
+end
+
+-- /ai oneriler: the muted suggestion kinds; /ai oneriler sifirla: show them all again.
+function Feat.mutedCommand(arg)
+  arg = strtrim(tostring(arg or "")):lower()
+  frame:Show()
+  showChat()
+  if arg == "sifirla" or arg == "sıfırla" or arg == "reset" then
+    DB.mutedOffers = nil
+    display("sys", L"Kapatılan bütün öneri türleri yeniden açıldı.")
+    return
+  end
+  local list = {}
+  for kind, example in pairs(DB.mutedOffers or {}) do
+    list[#list + 1] = type(example) == "string" and utf8sub(example, 50) or kind
+  end
+  table.sort(list)
+  display("sys", #list == 0 and L"Kapatılmış öneri türü yok. (Öneriyi kapatan x'e sağ tıklarsan o tür bir daha gösterilmez.)"
+    or (L"Bir daha gösterilmeyen öneri türleri: " .. table.concat(list, "; ") .. L". Geri açmak için: /ai oneriler sifirla"))
 end
 
 local function questTitle(questID)
@@ -4392,12 +4874,30 @@ local function onGameEvent(event, ...)
     C_Timer.After(1, function()
       safe(Remind.check) -- UnitLevel bir an sonra güncellenir
     end)
-    offer(
-      "level" .. level,
-      L"Seviye " .. level .. L" oldun: ne öğrenmeliyim, nerede kasmalıyım?",
-      string.format(L"%s. seviyeye geldim. Sınıfım için bu seviyede hangi yetenek ve büyüleri öğrenmeliyim, en yakın eğitmen nerede? Harcanmamış yetenek puanım varsa nereye vermeliyim? Bu seviyede nerede kasmalıyım?", level)
-    )
+    local function levelOffer(extra)
+      offer(
+        "level" .. level,
+        L"Seviye " .. level .. L" oldun: ne öğrenmeliyim, nerede kasmalıyım?",
+        string.format(L"%s. seviyeye geldim. Sınıfım için bu seviyede hangi yetenek ve büyüleri öğrenmeliyim, en yakın eğitmen nerede? Harcanmamış yetenek puanım varsa nereye vermeliyim? Bu seviyede nerede kasmalıyım?", level),
+        extra
+      )
+    end
+    levelOffer(nil)
+    -- A second later (talent points and the level have settled): what this level brings, as the
+    -- suggestion's extra; only while the suggestion is still there.
+    C_Timer.After(1, function()
+      local card = safe(Feat.levelCard, tonumber(level))
+      for _, o in ipairs(offers) do
+        if o.key == "level" .. level then
+          if card then
+            levelOffer(card)
+          end
+          break
+        end
+      end
+    end)
   elseif event == "QUEST_ACCEPTED" then
+    dropOffers("chain") -- a new quest taken (maybe the follow-up itself)
     -- Classic: (defter sırası, görev id); yeni sürümler: (görev id)
     local a, b = ...
     local questID = b or a
@@ -4422,6 +4922,7 @@ local function onGameEvent(event, ...)
     if Feat.Triage then
       safe(Feat.Triage.forget, questID)
     end
+    safe(Feat.chainOffer, questID, questTitle(questID)) -- "is there a follow-up?"
   elseif event == "QUEST_REMOVED" then
     -- Abandoned (or turned in): its triage tag goes. Missing on some clients (pcall'd register).
     if Feat.Triage then
@@ -4738,12 +5239,61 @@ function Feat.Watch.readBags()
   return { free = free }
 end
 
-function Feat.Watch.readTalent()
-  local n = Feat.Watch.call("UnitCharacterPoints", "player")
-  if type(n) ~= "number" then
+-- Hunter aspects (all ranks of Hawk, Monkey, Cheetah, Pack, Beast, Wild).
+Feat.Watch.ASPECTS = { 13165, 14318, 14319, 14320, 14321, 14322, 25296, 13163, 5118, 13159, 13161, 20043, 20190 }
+
+-- Hunter only: knows an aspect, and which one is on (aura spell ID, or the aura's name compared with
+-- the aspects' names). "none" for other classes; "api" when no aura or spell API answers.
+function Feat.Watch.readAspect()
+  local W = Feat.Watch
+  local _, class = W.call("UnitClass", "player")
+  if class ~= "HUNTER" then
+    return nil, "none"
+  end
+  local ids, names, known = {}, {}, false
+  for _, id in ipairs(W.ASPECTS) do
+    ids[id] = true
+    local name = W.call("GetSpellInfo", id) or Feat.apiIn("C_Spell", "GetSpellName", id)
+    if type(name) == "string" then
+      names[name] = true
+    end
+    known = known or W.call("IsSpellKnown", id) == true or W.call("IsPlayerSpell", id) == true
+  end
+  local auraAPI = type(C_UnitAuras) == "table" and type(C_UnitAuras.GetAuraDataByIndex) == "function"
+  if not auraAPI and type(_G.UnitBuff) ~= "function" then
     return nil, "api"
   end
-  return { points = n }
+  local active
+  for i = 1, 40 do
+    local name, spellId
+    if auraAPI then
+      local a = Feat.apiIn("C_UnitAuras", "GetAuraDataByIndex", "player", i, "HELPFUL")
+      if type(a) ~= "table" then
+        break
+      end
+      name, spellId = a.name, a.spellId
+    else
+      local r = { W.call("UnitBuff", "player", i) }
+      if not r[1] then
+        break
+      end
+      name, spellId = r[1], select(10, W.call("UnitBuff", "player", i))
+    end
+    if (spellId and ids[spellId]) or (type(name) == "string" and names[name]) then
+      active = name or tostring(spellId)
+      break
+    end
+  end
+  return { known = known, active = active, resting = W.call("IsResting") and true or false,
+    mounted = W.call("IsMounted") and true or false, dead = W.call("UnitIsDeadOrGhost", "player") and true or false }
+end
+
+function Feat.Watch.readTalent()
+  local tp = safe(Feat.talentPoints)
+  if not tp then
+    return nil, "api"
+  end
+  return tp
 end
 
 -- Bağlama giden kısa satır (ayrıntılı karakter bilgisi açıkken her soruyla).
@@ -4866,6 +5416,23 @@ Feat.Watch.RULES = {
     end,
   },
   {
+    key = "aspect",
+    read = Feat.Watch.readAspect,
+    test = function(s)
+      if not s.known or s.active or s.resting or s.mounted or s.dead then
+        return nil
+      end
+      return L"Aspect açık değil",
+        L"Avcıyım ve hiçbir Aspect açık değil. Şu an hangi Aspect'i açmalıyım (Hawk, Monkey, Cheetah...)? Kısa söyle."
+    end,
+    show = function(s)
+      return not s.known and L"Aspect bilinmiyor" or s.active and string.format(L"açık: %s", s.active) or L"Aspect açık değil"
+    end,
+    none = function()
+      return L"avcı değil"
+    end,
+  },
+  {
     key = "talent",
     read = Feat.Watch.readTalent,
     every = 2 * 60 * 60, -- bilerek bekletilen puan için daha seyrek
@@ -4882,11 +5449,23 @@ Feat.Watch.RULES = {
       if now - W.talentSince < W.TALENT_WAIT or W.shownPrefix("level") then
         return nil
       end
+      -- With a talent plan the suggestion names the next planned talent and shows the plan
+      -- on a click, without asking Claude.
+      local planned = Feat.TalentPlan and safe(Feat.TalentPlan.offerText, s.points)
+      if planned then
+        return planned, nil, Feat.TalentPlan.command
+      end
+      if s.guess then
+        return L"Harcanmamış yetenek puanın var",
+          L"Harcanmamış yetenek puanım var. Sınıfıma ve seviyeme göre hangi ağaçta hangi yeteneğe vermeliyim?"
+      end
       return string.format(L"%d harcanmamış yetenek puanın var", s.points),
         string.format(L"%d harcanmamış yetenek puanım var. Sınıfıma ve seviyeme göre hangi ağaçta hangi yeteneğe vermeliyim?", s.points)
     end,
     show = function(s)
-      return string.format(L"%d harcanmamış puan", s.points)
+      local n = s.guess and (s.points > 0 and L"harcanmamış puan var (sayı okunamadı)" or L"harcanmamış puan yok")
+        or string.format(L"%d harcanmamış puan", s.points)
+      return n .. " (" .. tostring(s.source) .. ")"
     end,
   },
 }
@@ -4927,12 +5506,12 @@ function Feat.Watch.check()
   for _, rule in ipairs(W.RULES) do
     local id = "watch-" .. rule.key
     local s = safe(rule.read)
-    local text, question
+    local text, question, run
     if rule.key == "pet" then
       W.lastHappy = s and s.happy or 0 -- onEvent mutluluk değişmedikçe yeniden baktırmaz
     end
     if s then
-      text, question = safe(rule.test, s)
+      text, question, run = safe(rule.test, s)
     end
     if text and rule.key == "bags" and W.shown("batch") then
       text = nil -- toplu teslim önerisi çantayı da söylüyor; ikisi birden çıkmasın
@@ -4948,7 +5527,7 @@ function Feat.Watch.check()
         added = added + 1
         seen[rule.key] = now
         local extra = rule.extra and DB.richContext == false and safe(rule.extra) or nil
-        offer(id, text, question, extra, nil, true)
+        offer(id, text, question, extra, run, true)
       end
     end
   end
@@ -4984,7 +5563,7 @@ end
 -- /ai test: her kural için okunan değer, "gerekmiyor" ya da "okunamadı".
 function Feat.Watch.report(add)
   local names = { pet = L"Bekçi: pet", ammo = L"Bekçi: cephane", durability = L"Bekçi: dayanıklılık", bags = L"Bekçi: çanta",
-    talent = L"Bekçi: yetenek puanı" }
+    talent = L"Bekçi: yetenek puanı", aspect = L"Bekçi: Aspect" }
   for _, rule in ipairs(Feat.Watch.RULES) do
     local s, why = safe(rule.read)
     local detail
@@ -5026,6 +5605,176 @@ function Feat.Watch.start()
 end
 
 ---------------------------------------------------------------------------
+-- Talent plan: when the player asks for a talent plan, Claude adds "@yetenek <level> <Talent>
+-- <rank>" lines; the app sends them as `tp`. Each step is checked against the game's own talent
+-- list (GetTalentInfo, pcall) and saved per character (DB.talentPlan[charKey()]). The talent
+-- watcher's suggestion then names the next planned talent itself (no question to Claude), the
+-- talent context line says what comes next, /ai yetenek shows the plan, /ai yetenek sil clears
+-- it. The addon never learns a talent itself (no learn API is called): the player clicks it in the talent frame.
+---------------------------------------------------------------------------
+
+Feat.TalentPlan = { MAX = 51, SHOW = 8 }
+
+-- The game's talents by lower-case name: { name, tab, index, rank, max }. nil without the API.
+function Feat.TalentPlan.read()
+  local tabs = Feat.api("GetNumTalentTabs")
+  if type(tabs) ~= "number" or type(_G.GetNumTalents) ~= "function" or type(_G.GetTalentInfo) ~= "function" then
+    return nil
+  end
+  local all = {}
+  for tab = 1, tabs do
+    local n = Feat.api("GetNumTalents", tab)
+    for i = 1, type(n) == "number" and n or 0 do
+      -- Classic order: name, icon, tier, column, rank, maxRank (a talent ID first on newer clients).
+      local r = { pcall(GetTalentInfo, tab, i) }
+      if r[1] then
+        local name, rank, max = r[2], r[6], r[7]
+        if type(name) ~= "string" then
+          name, rank, max = r[3], r[7], r[8]
+        end
+        if type(name) == "string" and name ~= "" then
+          all[name:lower()] = { name = name, tab = tab, index = i, rank = tonumber(rank) or 0, max = tonumber(max) or 0 }
+        end
+      end
+    end
+  end
+  return next(all) and all or nil
+end
+
+-- "Improved Aspect of the Hawk (Rank 2)" -> "improved aspect of the hawk"
+function Feat.TalentPlan.key(name)
+  return strtrim((tostring(name or ""):gsub("%s*%(.-%)%s*$", ""):gsub("|", ""))):lower()
+end
+
+-- The app's tp list: { {lv, n, r} }. Valid steps are kept (level 1-100, a known talent, a rank
+-- within its maximum; the first step for a level wins), sorted by level.
+function Feat.TalentPlan.set(list)
+  local P = Feat.TalentPlan
+  local talents = P.read()
+  local steps, bad, used = {}, {}, {}
+  for _, s in ipairs(type(list) == "table" and list or {}) do
+    local lv, rank = tonumber(type(s) == "table" and s.lv), tonumber(type(s) == "table" and s.r)
+    local name = type(s) == "table" and type(s.n) == "string" and strtrim((s.n:gsub("|", ""))) or ""
+    local t = talents and talents[P.key(name)]
+    if lv and rank and name ~= "" and lv >= 1 and lv <= 100 and rank >= 1 and not used[lv] and #steps < P.MAX then
+      if t and rank <= math.max(t.max, 1) then
+        steps[#steps + 1] = { lv = math.floor(lv), n = t.name, r = math.floor(rank), tab = t.tab, i = t.index }
+        used[lv] = true
+      elseif not talents then
+        steps[#steps + 1] = { lv = math.floor(lv), n = name, r = math.floor(rank) } -- no talent API: kept unchecked
+        used[lv] = true
+      else
+        bad[#bad + 1] = name
+      end
+    end
+  end
+  table.sort(steps, function(a, b)
+    return a.lv < b.lv
+  end)
+  if #steps == 0 then
+    display("sys", L"Yetenek planı kaydedilmedi: plandaki yetenekler oyunda bulunamadı.")
+    return
+  end
+  DB.talentPlan = DB.talentPlan or {}
+  DB.talentPlan[charKey()] = { at = time(), steps = steps, unchecked = not talents or nil }
+  local note = #bad > 0 and string.format(L" Tanınmayan yetenekler atlandı: %s.", table.concat(bad, ", ")) or ""
+  display("sys", string.format(L"Yetenek planı kaydedildi: %d adım.", #steps) .. note .. L" /ai yetenek gösterir; puanları sen verirsin.")
+  Feat.Watch.check()
+end
+
+-- The saved plan with each step marked done (the talent's rank now is at least the step's).
+-- Returns the plan, the next step (nil when all done) and the number of done steps.
+function Feat.TalentPlan.status()
+  local plan = DB.talentPlan and DB.talentPlan[charKey()]
+  if not plan or type(plan.steps) ~= "table" or #plan.steps == 0 then
+    return nil
+  end
+  local talents = Feat.TalentPlan.read()
+  -- No talent list (WoW Forever): the plan is one point per level in order, so the first
+  -- "points spent" steps count as done (an estimate; /ai yetenek says so).
+  local spent = not talents and select(3, Feat.talentTrees()) or nil
+  plan.approx = spent and true or nil
+  talents = talents or {}
+  local nextStep, done = nil, 0
+  for i, s in ipairs(plan.steps) do
+    local t = talents[Feat.TalentPlan.key(s.n)]
+    if spent then
+      s.done = i <= spent or nil
+    else
+      s.done = t and t.rank >= s.r or nil
+    end
+    if s.done then
+      done = done + 1
+    elseif not nextStep then
+      nextStep = s
+    end
+  end
+  return plan, nextStep, done
+end
+
+-- The talent context line's part: "plan: next Improved Aspect of the Hawk 2 (level 11), 3/51 done".
+function Feat.TalentPlan.contextText()
+  local plan, s, done = Feat.TalentPlan.status()
+  if not plan then
+    return nil
+  end
+  if not s then
+    return string.format(L"plan: hepsi yapıldı (%d adım)", #plan.steps)
+  end
+  return string.format(L"plan: sıradaki %s %d (seviye %d), %d/%d yapıldı", s.n, s.r, s.lv, done, #plan.steps)
+end
+
+-- The talent watcher with a plan: the next planned talent, shown in the chat on a click.
+function Feat.TalentPlan.offerText(points)
+  local plan, s = Feat.TalentPlan.status()
+  if not plan or not s then
+    return nil
+  end
+  return string.format(L"%d yetenek puanı: plana göre sıradaki %s %d", points, s.n, s.r)
+end
+
+-- /ai yetenek: the plan (done count, the next steps); /ai yetenek sil: clears it.
+function Feat.TalentPlan.command(arg)
+  arg = strtrim(tostring(arg or "")):lower()
+  if arg == "sil" or arg == "delete" or arg == "clear" then
+    if DB.talentPlan then
+      DB.talentPlan[charKey()] = nil
+    end
+    display("sys", L"Yetenek planı silindi.")
+    return
+  end
+  local plan, s, done = Feat.TalentPlan.status()
+  if not plan then
+    display("sys", L"Yetenek planın yok. \"Bana 60'a kadar yetenek planı çıkar\" diye sorarsan Claude bir plan yazar, addon kaydeder.")
+    return
+  end
+  local lines = { string.format(L"Yetenek planı (%s, %d adım): %d yapıldı.", date("%d.%m", plan.at or 0), #plan.steps, done) }
+  if plan.unchecked then
+    lines[#lines + 1] = L"Oyun yetenek listesini vermedi: adlar denetlenemedi."
+  end
+  if plan.approx then
+    lines[#lines + 1] = L"Yapılanlar harcanan puan sayısından tahmin edildi (plan sırasıyla)."
+  end
+  local shown = 0
+  for _, step in ipairs(plan.steps) do
+    if not step.done and shown < Feat.TalentPlan.SHOW then
+      shown = shown + 1
+      local mark = step == s and L"|cffffd200sıradaki:|r " or ""
+      lines[#lines + 1] = string.format(L"  %sseviye %d: %s %d", mark, step.lv, step.n, step.r)
+    end
+  end
+  if not s then
+    lines[#lines + 1] = L"Plandaki her yetenek alındı."
+  end
+  lines[#lines + 1] = L"Silmek için: /ai yetenek sil"
+  frame:Show()
+  showChat()
+  for _, l in ipairs(lines) do
+    display("sys", l)
+  end
+end
+
+---------------------------------------------------------------------------
 -- Eğitmen danışmanı: eğitmen penceresi (TRAINER_SHOW) açılınca alınabilecek büyü varsa
 -- şeride "Eğitmen: N yeni büyü (toplam X, sende Y)" düşer; Beast Training penceresi
 -- (CRAFT_SHOW) açılınca pet'in öğrenebileceği rütbe varsa "Pet eğitimi: ...". Tıklanınca
@@ -5059,6 +5808,12 @@ function Feat.Trainer.offerTrainer()
   DB.trainerSeen = DB.trainerSeen or {}
   DB.trainerSeen[charKey()] = { count = info.count, at = time(), profession = info.profession or nil }
   local strip, question
+  if info.pet then
+    offer("trainer", string.format(L"Pet eğitimi: %d yeni rütbe, %d boş eğitim puanı. Hangilerini öğreteyim?", info.count, info.free or 0),
+      L"Beast Training listesi bağlamda. Pet'imin boş eğitim puanıyla hangi rütbeleri hangi sırayla öğreteyim? Puanı yetmeyenleri ve bekleyebilecekleri ayrıca söyle.",
+      text)
+    return
+  end
   if info.profession then
     strip = L"Meslek eğitmeni: %d yeni tarif (toplam %s, sende %s). Hangilerini alayım?"
     question = L"Meslek eğitmeninin listesi bağlamda. Hangi tarifleri hangi sırayla alayım? Önce paramın yettiklerini ve becerimi en çok yükseltenleri söyle; bekleyebilecekler hangileri?"
@@ -5122,7 +5877,10 @@ function Feat.Trainer.report(add)
   local detail = not has and L"eğitmen API'si yok"
     or seen and string.format(L"son eğitmen %s: %d yeni", date("%d.%m %H:%M", seen.at or 0), seen.count or 0)
     or L"var (eğitmen penceresini aç)"
-  add("info", L"Eğitmen danışmanı", detail .. (craft and L"; Beast Training okunabilir" or L"; Beast Training okunamıyor"))
+  local beast = craft and L"; Beast Training okunabilir"
+    or has and (L"; Beast Training eğitmen penceresinden okunur" .. (Feat.petTrainerHow and (" (" .. Feat.petTrainerHow .. ")") or ""))
+    or L"; Beast Training okunamıyor"
+  add("info", L"Eğitmen danışmanı", detail .. beast)
 end
 
 function Feat.Trainer.start()
@@ -5334,6 +6092,1233 @@ function Feat.Travel.start()
 end
 
 ---------------------------------------------------------------------------
+-- Session summary: per character, what this play session brought (levels, XP, quests turned
+-- in, net money, deaths). A /reload or a relog within RELOG minutes goes on with the same
+-- session. At login the previous session becomes "last" and, if anything happened in it, a
+-- quiet suggestion offers Claude's comment on it (the numbers go as the question's extra).
+-- /ai ozet shows both. Nothing is sent at logout (the game cannot send then).
+---------------------------------------------------------------------------
+
+Feat.Sess = { RELOG = 5 * 60 }
+
+function Feat.Sess.now()
+  return DB.sess and DB.sess[charKey()]
+end
+
+-- Starts (or, after a /reload, continues) this character's session record.
+function Feat.Sess.begin()
+  DB.sess = DB.sess or {}
+  DB.lastSess = DB.lastSess or {}
+  local key, now = charKey(), time()
+  local old = DB.sess[key]
+  if old and now - (old.last or 0) <= Feat.Sess.RELOG then
+    old.last = now
+    return old, false
+  end
+  if old and Feat.Sess.busy(old) then
+    DB.lastSess[key] = old
+  end
+  local money = GetMoney and GetMoney() or 0
+  local s = { at = now, last = now, lv0 = UnitLevel("player") or 0, money0 = money, xp = 0, quests = 0, deaths = 0 }
+  s.lv, s.money = s.lv0, money
+  DB.sess[key] = s
+  Feat.Sess.xpAt, Feat.Sess.xpMax = UnitXP and UnitXP("player"), UnitXPMax and UnitXPMax("player")
+  return s, true
+end
+
+function Feat.Sess.busy(s)
+  return (s.lv or 0) ~= (s.lv0 or 0) or (s.xp or 0) > 0 or (s.quests or 0) > 0 or (s.deaths or 0) > 0
+    or (s.money or 0) ~= (s.money0 or 0)
+end
+
+-- "01.12 20:10, 2 sa 15 dk: seviye 11 -> 12, 4300 XP, 3 görev, para +1a 20g, 1 ölüm"
+function Feat.Sess.text(s)
+  local mins = math.max(0, math.floor(((s.last or s.at) - s.at) / 60))
+  local parts = {}
+  if (s.lv or 0) ~= (s.lv0 or 0) then
+    parts[#parts + 1] = string.format(L"seviye %d -> %d", s.lv0 or 0, s.lv or 0)
+  end
+  if (s.xp or 0) > 0 then
+    parts[#parts + 1] = string.format(L"%d XP", s.xp)
+  end
+  parts[#parts + 1] = string.format(L"teslim edilen görev: %d", s.quests or 0)
+  parts[#parts + 1] = L"para " .. Remind.signed((s.money or 0) - (s.money0 or 0))
+  parts[#parts + 1] = string.format(L"ölüm: %d", s.deaths or 0)
+  return string.format(L"%s, %d sa %d dk: ", date("%d.%m %H:%M", s.at), math.floor(mins / 60), mins % 60) .. table.concat(parts, ", ")
+end
+
+function Feat.Sess.onEvent(event)
+  local s = Feat.Sess.now()
+  if not s then
+    return
+  end
+  s.last = time()
+  if event == "PLAYER_LEVEL_UP" then
+    s.lv = (UnitLevel("player") or s.lv) -- may still be the old level: PLAYER_XP_UPDATE follows
+  elseif event == "QUEST_TURNED_IN" then
+    s.quests = (s.quests or 0) + 1
+  elseif event == "PLAYER_DEAD" then
+    s.deaths = (s.deaths or 0) + 1
+  elseif event == "PLAYER_MONEY" then
+    s.money = GetMoney and GetMoney() or s.money
+  elseif event == "PLAYER_XP_UPDATE" then
+    local xp, max = UnitXP and UnitXP("player"), UnitXPMax and UnitXPMax("player")
+    local before, beforeMax = Feat.Sess.xpAt, Feat.Sess.xpMax
+    if type(xp) == "number" and type(before) == "number" then
+      local gained = xp - before
+      if gained < 0 and type(beforeMax) == "number" then
+        gained = (beforeMax - before) + xp -- a level-up in between
+      end
+      if gained > 0 then
+        s.xp = (s.xp or 0) + gained
+      end
+    end
+    Feat.Sess.xpAt, Feat.Sess.xpMax = xp, max
+    s.lv = UnitLevel("player") or s.lv
+  end
+end
+
+-- Leveling pace (context and /ai durum): XP per hour this session and the time to the next level
+-- at that pace. Needs 10 minutes and some XP in this session; nil at the level cap.
+Feat.Sess.PACE_AFTER = 10 * 60
+function Feat.Sess.paceText()
+  local s = Feat.Sess.now()
+  local max = UnitXPMax and UnitXPMax("player")
+  if not s or type(max) ~= "number" or max <= 0 then
+    return nil
+  end
+  local elapsed = (time() - (s.at or time()))
+  if elapsed < Feat.Sess.PACE_AFTER or (s.xp or 0) <= 0 then
+    return nil
+  end
+  local perHour = math.floor(s.xp * 3600 / elapsed + 0.5)
+  local left = max - (UnitXP("player") or 0)
+  local mins = math.max(1, math.floor(left / perHour * 60 + 0.5))
+  local rested = GetXPExhaustion and GetXPExhaustion()
+  return string.format(L"Seviye hızı: bu oturumda saatte yaklaşık %d XP; sıradaki seviyeye %d XP, bu hızla yaklaşık %d sa %d dk",
+    perHour, left, math.floor(mins / 60), mins % 60) .. ((type(rested) == "number" and rested > 0) and L" (dinlenme bonusu bitene kadar daha hızlı)" or "")
+end
+
+-- Login: the last session's comment as a quiet suggestion, once per session record.
+function Feat.Sess.offer()
+  local key = charKey()
+  local last = DB.lastSess and DB.lastSess[key]
+  DB.lastSessShown = DB.lastSessShown or {}
+  if not last or DB.lastSessShown[key] == last.at or not Feat.Sess.busy(last) then
+    return
+  end
+  DB.lastSessShown[key] = last.at
+  local short = {}
+  if (last.lv or 0) > (last.lv0 or 0) then
+    short[#short + 1] = string.format(L"+%d seviye", last.lv - last.lv0)
+  end
+  short[#short + 1] = string.format(L"görev %d", last.quests or 0)
+  short[#short + 1] = Remind.signed((last.money or 0) - (last.money0 or 0))
+  offer("lastsess", L"Geçen oturum: " .. table.concat(short, ", ") .. L". Yorumlasın mı?",
+    L"Geçen oturumumu kısaca yorumla: neyi iyi yaptım, nerede vakit kaybettim, bu oturumda neye odaklanayım?",
+    L"GEÇEN OTURUM: " .. Feat.Sess.text(last), nil, true)
+end
+
+-- /ai ozet: this session and the last one.
+function Feat.Sess.command()
+  frame:Show()
+  showChat()
+  local s = Feat.Sess.now()
+  display("sys", s and (L"Bu oturum: " .. Feat.Sess.text(s)) or L"Bu oturumun kaydı yok.")
+  local last = DB.lastSess and DB.lastSess[charKey()]
+  display("sys", last and (L"Geçen oturum: " .. Feat.Sess.text(last)) or L"Geçen oturumun kaydı yok.")
+end
+
+-- /ai plan <time>: a guide plan that fits the time the player has ("2", "1.5", "1,5", "90dk",
+-- "90m"; 15 minutes to 8 hours). Goes through the guide mode ("Rehber:"), so the steps show
+-- in the guide list.
+function Feat.planMinutes(arg)
+  local t = strtrim(tostring(arg or "")):lower():gsub(",", ".")
+  local n, unit = t:match("^(%d+%.?%d*)%s*(%a*)")
+  n = tonumber(n)
+  if not n then
+    return nil
+  end
+  local mins = (unit == "dk" or unit == "m" or unit == "min" or unit == "dakika" or unit == "minutes") and n or n * 60
+  mins = math.floor(mins + 0.5)
+  if mins < 15 or mins > 480 then
+    return nil
+  end
+  return mins
+end
+
+function Feat.planFor(arg)
+  local mins = Feat.planMinutes(arg)
+  if not mins then
+    display("sys", L"Kullanım: /ai plan <süre>, ör. /ai plan 2 (saat), /ai plan 1,5 ya da /ai plan 90dk (15 dakika ile 8 saat arası).")
+    return
+  end
+  local h, m = math.floor(mins / 60), mins % 60
+  local span = h > 0 and m > 0 and string.format(L"%d saat %d dakika", h, m) or h > 0 and string.format(L"%d saat", h)
+    or string.format(L"%d dakika", m)
+  ask(string.format(L"Rehber: bugün %s vaktim var. Görev defterime, seviyeme, konumuma ve rehberdeki adımlara göre bu süreye sığan bir plan çıkar: en verimli sırayla, yol ve satıcı molaları dahil; sürenin sonunda nerede ve hangi seviyede olacağımı söyle.", span))
+end
+
+---------------------------------------------------------------------------
+-- Mob hint: the mouseover tooltip of a creature that a quest in the log asks for gets one line
+-- "Quest: <title> (3/10)". Kill objectives are read from the quest log ("Kobold Vermin slain:
+-- 3/10"; also "... killed" and the Turkish "öldürüldü"), rebuilt on QUEST_LOG_UPDATE. The hook
+-- only adds a line (TooltipDataProcessor.AddTooltipPostCall, else GameTooltip:HookScript), so it
+-- is safe in combat too; players, unknown names and secret values are skipped.
+---------------------------------------------------------------------------
+
+Feat.MobHint = { index = {}, SUFFIXES = { " slain", " killed", " öldürüldü", " öldürülen" } }
+
+function Feat.MobHint.rebuild()
+  local index = {}
+  for _, q in ipairs(safe(questLog) or {}) do
+    for _, o in ipairs(q.objectives or {}) do
+      local name, a, b = tostring(o):gsub("%s*%(tamam%)$", ""):match("^(.-):%s*(%d+)%s*/%s*(%d+)%s*$")
+      a, b = tonumber(a), tonumber(b)
+      if name and a and b and a < b then
+        name = strtrim(name):lower()
+        for _, suffix in ipairs(Feat.MobHint.SUFFIXES) do
+          if name:sub(-#suffix) == suffix then
+            name = name:sub(1, -#suffix - 1)
+          end
+        end
+        index[name] = index[name] or {}
+        table.insert(index[name], { title = q.title, a = a, b = b })
+      end
+    end
+  end
+  Feat.MobHint.index = index
+end
+
+function Feat.MobHint.onTooltip(tt)
+  if DB.mobHints == false or tt ~= GameTooltip or type(tt.GetUnit) ~= "function" then
+    return
+  end
+  local _, unit = tt:GetUnit()
+  if not unit or (issecretvalue and issecretvalue(unit)) or UnitIsPlayer(unit) then
+    return
+  end
+  local name = UnitName(unit)
+  if type(name) ~= "string" or (issecretvalue and issecretvalue(name)) then
+    return
+  end
+  for _, h in ipairs(Feat.MobHint.index[name:lower()] or {}) do
+    tt:AddLine(string.format(L"Görev: %s (%d/%d)", h.title or "?", h.a, h.b), 1, 0.82, 0)
+  end
+end
+
+function Feat.MobHint.start()
+  local M = Feat.MobHint
+  local f = CreateFrame("Frame")
+  for _, e in ipairs({ "QUEST_LOG_UPDATE", "UNIT_QUEST_LOG_CHANGED" }) do
+    pcall(f.RegisterEvent, f, e)
+  end
+  f:SetScript("OnEvent", function()
+    Feat.later("mobhint", 1, M.rebuild)
+  end)
+  safe(M.rebuild)
+  local hook = function(tt)
+    safe(M.onTooltip, tt)
+  end
+  local processor = TooltipDataProcessor
+  local types = Enum and Enum.TooltipDataType
+  if type(processor) == "table" and type(processor.AddTooltipPostCall) == "function" and type(types) == "table" and types.Unit then
+    if pcall(processor.AddTooltipPostCall, types.Unit, hook) then
+      return
+    end
+  end
+  if GameTooltip and GameTooltip.HookScript then
+    pcall(GameTooltip.HookScript, GameTooltip, "OnTooltipSetUnit", hook)
+  end
+end
+
+---------------------------------------------------------------------------
+-- Loot roll advisor: when a group loot roll starts (START_LOOT_ROLL) for a green or better item,
+-- the suggestion bar asks "Roll: <item>. Need or Greed?". The question carries the item link, so
+-- the context compares it with what is worn; Need/Greed availability and BoP go as extra. Gone
+-- when the roll is cancelled or its time runs out. The addon never rolls: the player clicks.
+---------------------------------------------------------------------------
+
+Feat.Roll = { MIN_QUALITY = 2 }
+
+function Feat.Roll.key(id)
+  return "roll" .. tostring(id) .. "-" -- the dash keeps roll1 from matching roll12 in dropOffers
+end
+
+function Feat.Roll.onStart(id, ms)
+  if DB.offers == false or not id then
+    return
+  end
+  local link = Feat.api("GetLootRollItemLink", id)
+  local _, name, _, quality, bop, canNeed, canGreed = Feat.api("GetLootRollItemInfo", id)
+  if type(name) ~= "string" or (tonumber(quality) or 0) < Feat.Roll.MIN_QUALITY then
+    return
+  end
+  local yes, no = L"var", L"yok"
+  local extra = string.format(L"ZAR PENCERESİ: %s; Need %s, Greed %s%s. Zarı oyuncu kendisi atar.", name, canNeed and yes or no,
+    canGreed ~= false and yes or no, bop and L"; alınca bağlanır (BoP)" or "")
+  local question = L"Zar penceresindeki bu eşya için Need mi Greed mi atayım? Sınıfıma ve şu an giydiğime göre tek cümleyle söyle, gruptakileri de düşün."
+  if type(link) == "string" then
+    question = question .. " " .. link -- the link brings the item and the worn one into the context
+  end
+  offer(Feat.Roll.key(id), string.format(L"Zar: %s. Need mi Greed mi?", name), question, extra)
+  local seconds = (tonumber(ms) or 0) / 1000
+  if seconds > 0 then
+    C_Timer.After(seconds, function()
+      dropOffers(Feat.Roll.key(id))
+    end)
+  end
+end
+
+function Feat.Roll.start()
+  local f = CreateFrame("Frame")
+  pcall(f.RegisterEvent, f, "START_LOOT_ROLL")
+  pcall(f.RegisterEvent, f, "CANCEL_LOOT_ROLL")
+  f:SetScript("OnEvent", function(_, event, id, ms)
+    if event == "START_LOOT_ROLL" then
+      safe(Feat.Roll.onStart, id, ms)
+    else
+      dropOffers(Feat.Roll.key(id))
+    end
+  end)
+end
+
+---------------------------------------------------------------------------
+-- Group role note: joining a party (not a raid) gives one quiet suggestion "You joined a group
+-- (3): what is my role here?"; the context already carries the group's classes and levels
+-- (groupText, also as extra when rich context is off). Gone when the group is left. Not at
+-- login or after a /reload in a group.
+---------------------------------------------------------------------------
+
+Feat.Group = { READY_AFTER = 10 }
+
+function Feat.Group.check()
+  local G = Feat.Group
+  local inGroup = IsInGroup and IsInGroup() or false
+  local raid = IsInRaid and IsInRaid() or false
+  local was = G.was
+  G.was = inGroup
+  if not inGroup then
+    dropOffers("grouprole")
+    return
+  end
+  if was or not G.ready or raid then
+    return
+  end
+  local n = tonumber(GetNumGroupMembers and GetNumGroupMembers()) or 0
+  local extra = DB.richContext == false and safe(groupText) or nil
+  offer("grouprole", string.format(L"Gruba katıldın (%d kişi): bu grupta rolüm ne?", n),
+    L"Gruba katıldım. Grubun sınıf ve seviyelerine göre benim rolüm ne olmalı (hasar, tank, iyileştirme, CC, pull), neye dikkat edeyim? Kısa söyle.",
+    extra, nil, true)
+end
+
+function Feat.Group.start()
+  local G = Feat.Group
+  G.was = IsInGroup and IsInGroup() or false
+  local f = CreateFrame("Frame")
+  pcall(f.RegisterEvent, f, "GROUP_ROSTER_UPDATE")
+  f:SetScript("OnEvent", function()
+    safe(G.check)
+  end)
+  C_Timer.After(G.READY_AFTER, function()
+    G.was = IsInGroup and IsInGroup() or false
+    G.ready = true
+  end)
+end
+
+---------------------------------------------------------------------------
+-- Dangerous target: targeting a hostile elite / rare elite / world boss around your level or
+-- above, or a rare two or more levels above you, gives a quiet "Target: elite Mor'Ladim, level
+-- ??: can I kill it?" suggestion (not in combat; once per name every 10 minutes; gone when the
+-- target changes). Read only: nothing is targeted, attacked or marked.
+---------------------------------------------------------------------------
+
+Feat.Rare = { AGAIN = 10 * 60, seen = {} }
+
+function Feat.Rare.kindName(kind)
+  local names = { elite = L"elit", rareelite = L"nadir elit", worldboss = L"dünya boss'u", rare = L"nadir" }
+  return names[kind or ""]
+end
+
+function Feat.Rare.check()
+  local R = Feat.Rare
+  if not UnitExists("target") then
+    dropOffers("rare")
+    return
+  end
+  local name, kind, level = UnitName("target"), UnitClassification and UnitClassification("target"), UnitLevel("target")
+  if issecretvalue and (issecretvalue(name) or issecretvalue(kind) or issecretvalue(level)) then
+    return
+  end
+  local mine = UnitLevel("player") or 0
+  level = tonumber(level) or 0
+  local kindName = R.kindName(kind)
+  local dangerous = kindName and not UnitIsPlayer("target") and not UnitIsDead("target")
+    and UnitCanAttack and UnitCanAttack("player", "target")
+    and ((kind ~= "rare" and (level <= 0 or level >= mine - 1)) or (kind == "rare" and (level <= 0 or level >= mine + 2)))
+  if not dangerous or type(name) ~= "string" then
+    dropOffers("rare")
+    return
+  end
+  if (InCombatLockdown and InCombatLockdown()) or time() - (R.seen[name] or 0) < R.AGAIN then
+    return
+  end
+  R.seen[name] = time()
+  local lv = level > 0 and tostring(level) or "??"
+  offer("rare", string.format(L"Hedef: %s %s, seviye %s: kesebilir miyim?", kindName, name, lv),
+    string.format(L"Hedefimdeki %s (%s, seviye %s): tek başıma kesebilir miyim, yoksa uzak mı durayım? Sınıfıma, seviyeme ve varsa petime göre kısa söyle; kesilecekse nasıl.", name, kindName, lv),
+    nil, nil, true)
+end
+
+function Feat.Rare.start()
+  local f = CreateFrame("Frame")
+  pcall(f.RegisterEvent, f, "PLAYER_TARGET_CHANGED")
+  f:SetScript("OnEvent", function()
+    if DB.offers ~= false then
+      safe(Feat.Rare.check)
+    end
+  end)
+end
+
+---------------------------------------------------------------------------
+-- Farm report: /ai farm starts a farm run, /ai farm again (or "bitir" / "stop") ends it. While it
+-- runs, the player's own loot lines (CHAT_MSG_LOOT, matched with the game's LOOT_ITEM_SELF texts)
+-- are counted per item; at the end the chat gets the time, the net money and money per hour, and
+-- the items with their vendor value and, if seen, auction price; a suggestion offers Claude's
+-- comment with the report as extra. Saved per character, so a /reload does not lose a run.
+---------------------------------------------------------------------------
+
+Feat.Farm = { SHOW = 10 }
+
+-- A game format text ("You receive loot: %sx%d.") as a Lua pattern.
+function Feat.Farm.pattern(fmt)
+  if type(fmt) ~= "string" or fmt == "" then
+    return nil
+  end
+  local p = fmt:gsub("([%%%(%)%.%+%-%*%?%[%]%^%$])", "%%%1"):gsub("%%%%s", "(.-)"):gsub("%%%%d", "(%%d+)")
+  return "^" .. p .. "$"
+end
+
+function Feat.Farm.run()
+  return DB.farm and DB.farm[charKey()]
+end
+
+-- Item and count from one of the player's own loot lines; nil for other players' loot.
+function Feat.Farm.parse(msg)
+  local F = Feat.Farm
+  for _, fmt in ipairs({ LOOT_ITEM_SELF_MULTIPLE, LOOT_ITEM_SELF, "You receive loot: %sx%d.", "You receive loot: %s." }) do
+    local p = F.pattern(fmt)
+    local link, n
+    if p then
+      link, n = msg:match(p) -- not "p and msg:match(p)": that keeps only the first capture
+    end
+    if link and link:find("|Hitem:", 1, true) then
+      return link, tonumber(n) or 1
+    end
+  end
+end
+
+function Feat.Farm.onLoot(msg)
+  local r = Feat.Farm.run()
+  if not r or type(msg) ~= "string" or (issecretvalue and issecretvalue(msg)) then
+    return
+  end
+  local link, n = Feat.Farm.parse(msg)
+  local id = link and tonumber(link:match("item:(%d+)"))
+  if id then
+    local e = r.items[id] or { n = 0, name = link:match("%[(.-)%]") or ("item " .. id) }
+    e.n = e.n + n
+    r.items[id] = e
+  end
+end
+
+function Feat.Farm.report(r)
+  local mins = math.max(1, math.floor((time() - r.at) / 60 + 0.5))
+  local net = ((GetMoney and GetMoney()) or 0) - (r.money0 or 0)
+  local list, vendor, auction = {}, 0, 0
+  local info = (C_Item and C_Item.GetItemInfo) or GetItemInfo
+  for id, e in pairs(r.items) do
+    local sell = info and select(12, pcall(info, id)) -- pcall's ok first, then sellPrice is the 11th
+    sell = tonumber(sell) or 0
+    local seen = Feat.AH and Feat.AH.seen(id)
+    list[#list + 1] = { id = id, e = e, sell = sell * e.n, ah = seen and seen.p and seen.p * e.n or nil }
+    vendor = vendor + sell * e.n
+    auction = auction + (seen and seen.p and seen.p * e.n or 0)
+  end
+  table.sort(list, function(a, b)
+    return (a.ah or a.sell) > (b.ah or b.sell)
+  end)
+  local lines = { string.format(L"Farm raporu: %d dk; para %s (saatte %s); eşya çeşidi %d, satıcı değeri %s%s.", mins,
+    Remind.signed(net), Remind.signed(math.floor(net * 60 / mins)), #list, Feat.coins(vendor) or "0",
+    auction > 0 and string.format(L", müzayede fiyatıyla %s", Feat.coins(auction)) or "") }
+  for i = 1, math.min(#list, Feat.Farm.SHOW) do
+    local x = list[i]
+    lines[#lines + 1] = string.format("  %s x%d: %s%s", x.e.name, x.e.n, L"satıcı " .. (Feat.coins(x.sell) or "0"),
+      x.ah and (", " .. L"müzayede " .. Feat.coins(x.ah)) or "")
+  end
+  return lines
+end
+
+function Feat.Farm.command(arg)
+  local F = Feat.Farm
+  arg = strtrim(tostring(arg or "")):lower()
+  DB.farm = DB.farm or {}
+  local r = F.run()
+  frame:Show()
+  showChat()
+  if not r and arg ~= "bitir" and arg ~= "stop" then
+    DB.farm[charKey()] = { at = time(), money0 = (GetMoney and GetMoney()) or 0, items = {} }
+    display("sys", L"Farm başladı: topladığın ganimet ve para sayılıyor. Bitirmek için yine /ai farm.")
+    return
+  end
+  if not r then
+    display("sys", L"Süren bir farm yok. Başlatmak için: /ai farm")
+    return
+  end
+  DB.farm[charKey()] = nil
+  local lines = F.report(r)
+  for _, l in ipairs(lines) do
+    display("sys", l)
+  end
+  offer("farmreport", L"Farm bitti: Claude değerlendirsin mi?",
+    L"Farm oturumumu değerlendir: saatlik kazancım iyi mi, bu seviyede daha verimli ne yapabilirim, topladıklarımı satıcıya mı müzayedeye mi satayım?",
+    table.concat(lines, "\n"))
+end
+
+function Feat.Farm.start()
+  local f = CreateFrame("Frame")
+  pcall(f.RegisterEvent, f, "CHAT_MSG_LOOT")
+  f:SetScript("OnEvent", function(_, _, msg)
+    safe(Feat.Farm.onLoot, msg)
+  end)
+end
+
+-- /ai noktalar: the last map points Claude gave (in any chat, newest first), each a link that
+-- marks it on the map again (the answer's own "wp" link, so the related quest comes along).
+Feat.POINTS_SHOW = 10
+function Feat.pointsHistory()
+  local list = {}
+  for _, session in ipairs(DB.sessions or {}) do
+    for _, e in ipairs(session.history or {}) do
+      for i, p in ipairs(type(e.p) == "table" and e.p or {}) do
+        list[#list + 1] = { e = e, i = i, p = p }
+      end
+    end
+  end
+  table.sort(list, function(a, b)
+    if a.e.n ~= b.e.n then
+      return (a.e.n or 0) > (b.e.n or 0)
+    end
+    return a.i < b.i
+  end)
+  frame:Show()
+  showChat()
+  if #list == 0 then
+    display("sys", L"Claude henüz haritada bir yer göstermedi.")
+    return
+  end
+  display("sys", string.format(L"Son harita noktaları (en yenisi üstte, %d / %d); tıklayınca yeniden işaretlenir:", math.min(#list, Feat.POINTS_SHOW), #list))
+  for k = 1, math.min(#list, Feat.POINTS_SHOW) do
+    local x = list[k]
+    local label = (x.p.label and x.p.label ~= "") and x.p.label or x.p.map
+    messages:AddMessage(" ") -- a blank line between link lines keeps each one reachable
+    messages:AddMessage("    " .. actionLink("wp", x.e.n, x.i, string.format(L"Haritada göster: %s  (%s %.0f, %.0f)", label,
+      tostring(x.p.map), tonumber(x.p.x) or 0, tonumber(x.p.y) or 0)))
+  end
+end
+
+---------------------------------------------------------------------------
+-- Chat summary: the last lines of the guild and group chats are kept in memory only (never
+-- saved, never sent by themselves). /ai sohbetozeti [guild|grup] or the quick menu asks Claude
+-- for a short summary of them in the player's language: who wants what, anything for me.
+---------------------------------------------------------------------------
+
+Feat.ChatLog = { MAX = 60, SEND = 40, CHARS = 3000, lines = {},
+  KIND = { CHAT_MSG_GUILD = "guild", CHAT_MSG_OFFICER = "guild", CHAT_MSG_PARTY = "group", CHAT_MSG_PARTY_LEADER = "group",
+    CHAT_MSG_RAID = "group", CHAT_MSG_RAID_LEADER = "group", CHAT_MSG_RAID_WARNING = "group",
+    CHAT_MSG_INSTANCE_CHAT = "group", CHAT_MSG_INSTANCE_CHAT_LEADER = "group" } }
+
+function Feat.ChatLog.add(event, msg, author)
+  local C = Feat.ChatLog
+  local kind = C.KIND[event]
+  if not kind or type(msg) ~= "string" or type(author) ~= "string" or (issecretvalue and (issecretvalue(msg) or issecretvalue(author))) then
+    return
+  end
+  local text = clean(msg:gsub("|H.-|h(.-)|h", "%1"))
+  if text == "" then
+    return
+  end
+  C.lines[#C.lines + 1] = { t = time(), kind = kind, who = author:match("^[^%-]+") or author, text = text }
+  while #C.lines > C.MAX do
+    table.remove(C.lines, 1)
+  end
+end
+
+-- which: "guild", "group" or nil (both).
+function Feat.ChatLog.text(which)
+  local C = Feat.ChatLog
+  local out, size = {}, 0
+  for i = #C.lines, 1, -1 do
+    local l = C.lines[i]
+    if not which or l.kind == which then
+      local line = string.format("%s [%s] %s: %s", date("%H:%M", l.t), l.kind == "guild" and "guild" or L"grup", l.who, l.text)
+      size = size + #line
+      if #out >= C.SEND or size > C.CHARS then
+        break
+      end
+      table.insert(out, 1, line)
+    end
+  end
+  return out
+end
+
+function Feat.ChatLog.ask(arg)
+  arg = strtrim(tostring(arg or "")):lower()
+  local which = (arg == "guild" or arg == "lonca") and "guild" or (arg == "grup" or arg == "group" or arg == "parti") and "group" or nil
+  local list = Feat.ChatLog.text(which)
+  if #list == 0 then
+    frame:Show()
+    showChat()
+    display("sys", L"Özetlenecek guild ya da grup sohbeti yok (addon yalnız bu oturumda gelen satırları tutar).")
+    return
+  end
+  Feat.extra = L"SOHBET (son satırlar, eskiden yeniye):" .. "\n" .. table.concat(list, "\n")
+  ask(string.format(L"Sohbeti kısaca özetle (%d satır): kim ne istiyor, beni ilgilendiren bir şey var mı (davet, soru, ilan, buluşma)?", #list))
+end
+
+function Feat.ChatLog.start()
+  local f = CreateFrame("Frame")
+  for event in pairs(Feat.ChatLog.KIND) do
+    pcall(f.RegisterEvent, f, event)
+  end
+  f:SetScript("OnEvent", function(_, event, msg, author)
+    safe(Feat.ChatLog.add, event, msg, author)
+  end)
+end
+
+-- Break reminder (off by default; Settings): after every DB.breakEvery minutes of play, one line in
+-- the middle of the screen and in the chat. In combat it waits for the next check.
+Feat.Break = { CHOICES = { 0, 45, 60, 90, 120 } }
+
+function Feat.Break.tick()
+  local every = tonumber(DB.breakEvery) or 0
+  if every <= 0 then
+    Feat.Break.since = time() -- counting starts when it is turned on
+    return
+  end
+  if InCombatLockdown and InCombatLockdown() then
+    return
+  end
+  local played = time() - (Feat.Break.since or time())
+  if played >= every * 60 then
+    Feat.Break.since = time()
+    local text = string.format(L"Mola zamanı: %d dakikadır oynuyorsun. Biraz su iç, gözlerini dinlendir.", math.floor(played / 60))
+    Tr.print("|cffffd200" .. text .. "|r")
+    if UIErrorsFrame then
+      pcall(UIErrorsFrame.AddMessage, UIErrorsFrame, text, 1, 0.82, 0)
+    end
+  end
+end
+
+function Feat.Break.label()
+  local every = tonumber(DB.breakEvery) or 0
+  return every > 0 and string.format(L"%d dakikada bir", every) or L"Kapalı"
+end
+
+function Feat.Break.step(step)
+  local list, current = Feat.Break.CHOICES, 1
+  for i, v in ipairs(list) do
+    if v == (tonumber(DB.breakEvery) or 0) then
+      current = i
+    end
+  end
+  local v = list[(current - 1 + step) % #list + 1]
+  DB.breakEvery = v > 0 and v or nil
+  Feat.Break.since = time()
+end
+
+---------------------------------------------------------------------------
+-- Ghost: after releasing the spirit (PLAYER_ALIVE while a ghost) a suggestion asks "corpse run or
+-- spirit healer?"; while dead or a ghost every question carries a "Durum: ..." line with where
+-- the corpse is (C_DeathInfo.GetCorpseMapPosition) and the spirit healer's cost by level (Classic
+-- rule: resurrection sickness and 25% durability from level 11). Gone when alive (PLAYER_UNGHOST).
+---------------------------------------------------------------------------
+
+Feat.Ghost = {}
+
+function Feat.Ghost.text()
+  local dead, ghost = Feat.api("UnitIsDeadOrGhost", "player"), Feat.api("UnitIsGhost", "player")
+  if not dead then
+    return nil
+  end
+  local parts = { ghost and L"Durum: ölü, ruh hâlinde" or L"Durum: ölü (ruh henüz bırakılmadı)" }
+  local map = Feat.apiIn("C_Map", "GetBestMapForUnit", "player")
+  local corpse = map and Feat.apiIn("C_DeathInfo", "GetCorpseMapPosition", map)
+  local me = map and Feat.apiIn("C_Map", "GetPlayerMapPosition", map, "player")
+  local function xy(v)
+    if type(v) == "table" then
+      local ok, x, y = pcall(v.GetXY, v)
+      if ok and tonumber(x) then
+        return x * 100, y * 100
+      end
+    end
+  end
+  local cx, cy = xy(corpse)
+  if cx then
+    local px, py = xy(me)
+    parts[#parts + 1] = string.format(L"ceset bu haritada %.0f, %.0f", cx, cy) .. (px and string.format(L" (sen %.0f, %.0f)", px, py) or "")
+  elseif ghost then
+    parts[#parts + 1] = L"ceset bu haritada değil ya da okunamadı"
+  end
+  local level = tonumber((Feat.api("UnitLevel", "player"))) or 0
+  parts[#parts + 1] = level > 10 and L"ruh şifacısıyla dirilmek: diriliş hastalığı ve ekipmana %25 dayanıklılık kaybı"
+    or L"ruh şifacısıyla dirilmek: bu seviyede bedava (hastalık yok)"
+  return table.concat(parts, "; ")
+end
+
+function Feat.Ghost.onEvent(event)
+  if event == "PLAYER_UNGHOST" or (event == "PLAYER_ALIVE" and not Feat.api("UnitIsGhost", "player")) then
+    dropOffers("ghost")
+  elseif event == "PLAYER_ALIVE" then
+    offer("ghost", L"Ruh hâlindesin: cesede mi koşayım, ruh şifacısına mı?",
+      L"Ruh hâlindeyim. Cesedime koşayım mı, ruh şifacısından mı dirileyim? Uzaklığa, seviyeme ve dayanıklılığıma göre kısa söyle.")
+  end
+end
+
+function Feat.Ghost.start()
+  local f = CreateFrame("Frame")
+  pcall(f.RegisterEvent, f, "PLAYER_ALIVE")
+  pcall(f.RegisterEvent, f, "PLAYER_UNGHOST")
+  f:SetScript("OnEvent", function(_, event)
+    safe(Feat.Ghost.onEvent, event)
+  end)
+end
+
+-- "New in this version": once per Feat.NEWS_ID, a quiet suggestion; a click writes the short list
+-- (CHANGELOG's highlights) into the chat. Marked as seen when offered, so it never comes back.
+Feat.NEWS_ID = "2026-12-bulut"
+function Feat.newsLines()
+  return {
+    L"İfadeler (Hazır sorular menüsünde) ve mesajlardaki [?] kısaltma açıklaması; çevirinin yanında [Cevapla].",
+    L"Para hedefi (\"90 altınım olunca binek almayı hatırlat\"), yetenek planı (/ai yetenek), müzayede kıyası (Ekle > Müzayede sonuçları).",
+    L"Oturum özeti (/ai ozet), vaktine göre plan (/ai plan 2), farm raporu (/ai farm), harita noktaları geçmişi (/ai noktalar).",
+    L"Öneriler: zar danışmanı, grup rolü, tehlikeli hedef, ruh hâli; x'e sağ tık o türü kapatır (/ai oneriler).",
+    L"İpucunda görev hedefi, guild/grup sohbeti özeti (/ai sohbetozeti), mola hatırlatıcısı (Ayarlar), yeni tuş atamaları.",
+    L"Komutlar Türkçe harfle de çalışır; /ai yardim <konu> tek bölümü gösterir.",
+    L"Satıcıda gri eşya satma (/ai gri), meslek planı, zindanda sıradaki boss (/ai simdi), ehlileştirme sorusu, Aspect bekçisi, görev zinciri önerisi, ayarlarda Varsayılanlar.",
+  }
+end
+
+function Feat.newsOffer()
+  if DB.newsSeen == Feat.NEWS_ID then
+    return
+  end
+  DB.newsSeen = Feat.NEWS_ID
+  offer("news", L"Bu sürümde yeni: neler eklendi?", nil, nil, function()
+    frame:Show()
+    showChat()
+    display("sys", "|cffffd200" .. L"Bu sürümde yeni" .. "|r")
+    for _, l in ipairs(Feat.newsLines()) do
+      display("sys", "  - " .. l)
+    end
+    display("sys", L"Ayrıntılar: /ai yardim ve CHANGELOG.")
+  end, true)
+end
+
+---------------------------------------------------------------------------
+-- Sell gray items: at an open vendor (MERCHANT_SHOW) with gray (poor quality) items that have a
+-- sell price, a quiet suggestion "Vendor: 5 gray items (35s). Sell them?". Only the player's
+-- click (or /ai gri) sells, out of combat, only gray items, and at most 12 per click: the
+-- vendor's Buyback tab keeps the last 12, so everything sold can be bought back. The sold items
+-- are listed in the chat. Items Claude suggests selling are never sold by the addon.
+---------------------------------------------------------------------------
+
+Feat.Grey = { MAX = 12 }
+
+function Feat.Grey.scan()
+  local getSlots = (C_Container and C_Container.GetContainerNumSlots) or GetContainerNumSlots
+  local getInfo = (C_Container and C_Container.GetContainerItemInfo) or nil
+  local itemInfo = (C_Item and C_Item.GetItemInfo) or GetItemInfo
+  local list = {}
+  if type(getSlots) ~= "function" or type(itemInfo) ~= "function" then
+    return list
+  end
+  for _, bag in ipairs(Feat.bagIDs()) do
+    local ok, n = pcall(getSlots, bag)
+    for slot = 1, (ok and tonumber(n) or 0) do
+      local link, count, quality, locked
+      if getInfo then
+        local okI, info = pcall(getInfo, bag, slot)
+        if okI and type(info) == "table" then
+          link, count, quality, locked = info.hyperlink, info.stackCount, info.quality, info.isLocked
+        end
+      elseif type(GetContainerItemInfo) == "function" then
+        local okI, _, c, l, q, _, _, h = pcall(GetContainerItemInfo, bag, slot)
+        if okI then
+          link, count, quality, locked = h, c, q, l
+        end
+      end
+      if type(link) == "string" and quality == 0 and not locked then
+        local price = select(12, pcall(itemInfo, link))
+        price = tonumber(price) or 0
+        if price > 0 then
+          list[#list + 1] = { bag = bag, slot = slot, link = link, count = tonumber(count) or 1, price = price * (tonumber(count) or 1) }
+        end
+      end
+    end
+  end
+  return list
+end
+
+function Feat.Grey.onShow()
+  if not Feat.Grey.open then
+    return
+  end
+  local list, total = Feat.Grey.scan(), 0
+  for _, g in ipairs(list) do
+    total = total + g.price
+  end
+  if #list == 0 then
+    dropOffers("grey")
+    return
+  end
+  offer("grey", string.format(L"Satıcı: %d gri eşya (%s). Satayım mı?", #list, Feat.coins(total) or "0"), nil, nil, Feat.Grey.sell, true)
+end
+
+function Feat.Grey.sell()
+  frame:Show()
+  showChat()
+  if not Feat.Grey.open then
+    display("sys", L"Gri eşya satmak için önce bir satıcıyla konuş (satıcı penceresi açık olmalı).")
+    return
+  end
+  if InCombatLockdown and InCombatLockdown() then
+    display("sys", L"Dövüşteyken satış yapılmaz.")
+    return
+  end
+  local use = (C_Container and C_Container.UseContainerItem) or UseContainerItem
+  local list = Feat.Grey.scan()
+  if type(use) ~= "function" or #list == 0 then
+    display("sys", L"Satılacak gri eşya yok.")
+    return
+  end
+  local sold, total = {}, 0
+  for i = 1, math.min(#list, Feat.Grey.MAX) do
+    local g = list[i]
+    if pcall(use, g.bag, g.slot) then
+      sold[#sold + 1] = string.format("%s x%d (%s)", g.link:match("%[(.-)%]") or "?", g.count, Feat.coins(g.price) or "0")
+      total = total + g.price
+    end
+  end
+  display("sys", string.format(L"Satılan gri eşya: %d, toplam %s: %s", #sold, Feat.coins(total) or "0", table.concat(sold, ", ")))
+  display("sys", L"Yanlışlıkla satılan bir şey varsa satıcının Geri Al (Buyback) sekmesinden geri alabilirsin.")
+  if #list > Feat.Grey.MAX then
+    display("sys", string.format(L"%d gri eşya daha var (Geri Al sekmesi son 12'yi tutar): yine /ai gri.", #list - Feat.Grey.MAX))
+  end
+end
+
+function Feat.Grey.start()
+  local f = CreateFrame("Frame")
+  pcall(f.RegisterEvent, f, "MERCHANT_SHOW")
+  pcall(f.RegisterEvent, f, "MERCHANT_CLOSED")
+  f:SetScript("OnEvent", function(_, event)
+    if event == "MERCHANT_SHOW" then
+      Feat.Grey.open = true
+      Feat.later("grey", 0.3, Feat.Grey.onShow)
+    else
+      Feat.Grey.open = nil
+      dropOffers("grey")
+    end
+  end)
+end
+
+-- Level-up card: what a new level brings, given to Claude with the level-up suggestion. Talent
+-- points (and the talent plan's next step), the trainer (new ranks at even levels in this era),
+-- dungeons that open now and the ones in range (the classic level ranges; the faction is left to
+-- Claude, it knows where each is).
+Feat.DUNGEONS = {
+  { "Ragefire Chasm", 13, 18 }, { "Wailing Caverns", 17, 24 }, { "The Deadmines", 17, 26 }, { "Shadowfang Keep", 22, 30 },
+  { "Blackfathom Deeps", 24, 32 }, { "The Stockade", 24, 32 }, { "Gnomeregan", 29, 38 }, { "Razorfen Kraul", 29, 38 },
+  { "Scarlet Monastery", 30, 45 }, { "Razorfen Downs", 40, 50 }, { "Uldaman", 42, 52 }, { "Zul'Farrak", 44, 54 },
+  { "Maraudon", 46, 55 }, { "Sunken Temple", 50, 60 }, { "Blackrock Depths", 52, 60 }, { "Lower Blackrock Spire", 55, 60 },
+  { "Dire Maul", 55, 60 }, { "Scholomance", 58, 60 }, { "Stratholme", 58, 60 },
+}
+
+function Feat.levelCard(level)
+  level = tonumber(level)
+  if not level then
+    return nil
+  end
+  local parts = { string.format(L"YENİ SEVİYE %d", level) }
+  local tp = safe(Feat.talentPoints)
+  if tp and tp.points > 0 then
+    parts[#parts + 1] = tp.guess and L"harcanmamış yetenek puanı var" or string.format(L"harcanmamış yetenek puanı: %d", tp.points)
+    local planned = Feat.TalentPlan and safe(Feat.TalentPlan.contextText)
+    if planned then
+      parts[#parts + 1] = planned
+    end
+  end
+  if level % 2 == 0 then
+    parts[#parts + 1] = L"çift seviye: sınıf eğitmeninde yeni büyü ya da rütbe olur"
+  end
+  local opened, range = {}, {}
+  for _, d in ipairs(Feat.DUNGEONS) do
+    if d[2] == level then
+      opened[#opened + 1] = string.format("%s (%d-%d)", d[1], d[2], d[3])
+    elseif level >= d[2] and level <= d[3] then
+      range[#range + 1] = string.format("%s (%d-%d)", d[1], d[2], d[3])
+    end
+  end
+  if #opened > 0 then
+    parts[#parts + 1] = L"bu seviyede açılan zindan: " .. table.concat(opened, ", ")
+  end
+  if #range > 0 then
+    parts[#parts + 1] = L"seviyene uygun zindanlar: " .. table.concat(range, ", ")
+  end
+  return table.concat(parts, "; ")
+end
+
+-- Quest chain: after a turn-in, a quiet "Turned in: X. Is there a follow-up?" (not again within
+-- 3 minutes: batch turn-ins give one); taking a new quest drops it. Setting DB.chainOffer.
+Feat.CHAIN_AGAIN = 3 * 60
+function Feat.chainOffer(questID, title)
+  if DB.chainOffer == false or type(title) ~= "string" or title == "" then
+    return
+  end
+  if Feat.chainAt and time() - Feat.chainAt < Feat.CHAIN_AGAIN then
+    return
+  end
+  Feat.chainAt = time()
+  offer("chain", string.format(L"Teslim edildi: %s. Devamı var mı?", utf8sub(title, 40)),
+    string.format(L"\"%s\" görevini teslim ettim. Bu zincirin devamı var mı, sıradaki görevi kimden ve nerede alırım? Devamı yoksa yakında ne yapayım?", title),
+    nil, nil, true)
+end
+
+---------------------------------------------------------------------------
+-- Pet taming guide (hunters): a quick question "which beast should I tame here?" (the pet line in
+-- the context already lists the pet's abilities), and the stable: when the stable window opens
+-- (PET_STABLE_SHOW) the stabled pets are saved per character and go with the rich context
+-- ("Ahır (gg.aa): Wolf, 12; ..."). Classic GetStablePetInfo(i) or C_StableInfo.GetStablePetInfo(i)
+-- (table), both pcall'd; neither is confirmed on WoW Forever yet.
+---------------------------------------------------------------------------
+
+Feat.Stable = { SLOTS = 5 }
+
+function Feat.Stable.read()
+  local pets = {}
+  for i = 1, Feat.Stable.SLOTS do
+    local name, level, family
+    local info = Feat.apiIn("C_StableInfo", "GetStablePetInfo", i)
+    if type(info) == "table" then
+      name, level, family = info.name, info.level, info.familyName or info.family
+    else
+      local _, n, l, f = Feat.api("GetStablePetInfo", i)
+      name, level, family = n, l, f
+    end
+    if type(name) == "string" and name ~= "" then
+      pets[#pets + 1] = string.format("%s (%s, %s)", name, tostring(family or "?"), tostring(level or "?"))
+    end
+  end
+  return pets
+end
+
+function Feat.Stable.save()
+  local pets = Feat.Stable.read()
+  DB.stable = DB.stable or {}
+  DB.stable[charKey()] = { at = time(), pets = pets }
+end
+
+function Feat.Stable.text()
+  local st = DB.stable and DB.stable[charKey()]
+  if not st or type(st.pets) ~= "table" then
+    return nil
+  end
+  return string.format(L"Ahır (%s tarihinde görüldü): ", date("%d.%m", st.at or 0))
+    .. (#st.pets > 0 and table.concat(st.pets, "; ") or L"boş")
+end
+
+function Feat.Stable.isHunter()
+  local _, class = Feat.api("UnitClass", "player")
+  return class == "HUNTER"
+end
+
+function Feat.Stable.start()
+  local f = CreateFrame("Frame")
+  pcall(f.RegisterEvent, f, "PET_STABLE_SHOW")
+  pcall(f.RegisterEvent, f, "PET_STABLE_UPDATE")
+  f:SetScript("OnEvent", function()
+    Feat.later("stable", 0.5, Feat.Stable.save)
+  end)
+end
+
+---------------------------------------------------------------------------
+-- Profession plan: while a profession window is open (TRADE_SKILL_SHOW) the addon reads the skill
+-- line and the recipes (old GetTradeSkill* API with reagents and bag counts; or C_TradeSkillUI
+-- names and difficulty only), offers a quiet "Tailoring 74/150: how do I level it?" and gives the
+-- list to a question typed while it is open. Nothing is crafted: the player makes the items.
+---------------------------------------------------------------------------
+
+Feat.Prof = { MAX = 25, ORDER = { optimal = 1, medium = 2, easy = 3, trivial = 4 } }
+
+function Feat.Prof.colorName(kind)
+  local names = { optimal = L"turuncu", medium = L"sarı", easy = L"yeşil", trivial = L"gri" }
+  return names[kind or ""] or tostring(kind or "?")
+end
+
+function Feat.Prof.read()
+  local P = Feat.Prof
+  local line, rank, maxRank = Feat.api("GetTradeSkillLine")
+  local recipes = {}
+  local n = tonumber((Feat.api("GetNumTradeSkills"))) or 0
+  for i = 1, n do
+    local name, kind, available = Feat.api("GetTradeSkillInfo", i)
+    if type(name) == "string" and kind ~= "header" and kind ~= "subheader" then
+      local reagents = {}
+      for r = 1, tonumber((Feat.api("GetTradeSkillNumReagents", i))) or 0 do
+        local rName, _, need, have = Feat.api("GetTradeSkillReagentInfo", i, r)
+        if type(rName) == "string" then
+          reagents[#reagents + 1] = string.format("%s %s/%s", rName, tostring(have or 0), tostring(need or "?"))
+        end
+      end
+      recipes[#recipes + 1] = { name = name, kind = kind, available = tonumber(available) or 0, reagents = reagents }
+    end
+  end
+  if #recipes == 0 then
+    local ids = Feat.apiIn("C_TradeSkillUI", "GetAllRecipeIDs")
+    for _, id in ipairs(type(ids) == "table" and ids or {}) do
+      local info = Feat.apiIn("C_TradeSkillUI", "GetRecipeInfo", id)
+      if type(info) == "table" and type(info.name) == "string" and info.learned ~= false then
+        local kinds = { [0] = "optimal", [1] = "medium", [2] = "easy", [3] = "trivial" }
+        recipes[#recipes + 1] = { name = info.name, kind = kinds[info.relativeDifficulty] or "easy", available = tonumber(info.numAvailable) or 0, reagents = {} }
+      end
+    end
+    if not line then
+      local skill = Feat.apiIn("C_TradeSkillUI", "GetProfessionInfoBySkillLineID", Feat.apiIn("C_TradeSkillUI", "GetTradeSkillLine"))
+      if type(skill) == "table" then
+        line, rank, maxRank = skill.professionName, skill.skillLevel, skill.maxSkillLevel
+      end
+    end
+  end
+  table.sort(recipes, function(a, b)
+    local oa, ob = P.ORDER[a.kind] or 5, P.ORDER[b.kind] or 5
+    if oa ~= ob then
+      return oa < ob
+    end
+    return a.name < b.name
+  end)
+  return line, tonumber(rank), tonumber(maxRank), recipes
+end
+
+function Feat.Prof.text()
+  local line, rank, maxRank, recipes = Feat.Prof.read()
+  if type(line) ~= "string" or #recipes == 0 then
+    return nil
+  end
+  local rows, gray = {}, 0
+  for _, r in ipairs(recipes) do
+    if r.kind == "trivial" then
+      gray = gray + 1
+    elseif #rows < Feat.Prof.MAX then
+      rows[#rows + 1] = string.format(L"%s (%s; yapılabilir %d%s)", r.name, Feat.Prof.colorName(r.kind), r.available,
+        #r.reagents > 0 and ("; " .. L"malzeme: " .. table.concat(r.reagents, ", ")) or "")
+    end
+  end
+  return string.format(L"Meslek penceresi: %s %s/%s (açık). Beceri kazandıranlar (turuncu kesin, sarı çoğunlukla, yeşil bazen): %s. Beceri vermeyen (gri) tarif: %d. Malzemelerde sayılar: çantada / gerekli.",
+    line, tostring(rank or "?"), tostring(maxRank or "?"), #rows > 0 and table.concat(rows, "; ") or L"yok", gray), line, rank, maxRank
+end
+
+function Feat.Prof.offer()
+  if not Feat.Prof.open then
+    return
+  end
+  local text, line, rank, maxRank = Feat.Prof.text()
+  if not text then
+    return
+  end
+  offer("prof", string.format(L"Meslek: %s %s/%s. Nasıl yükselteyim?", line, tostring(rank or "?"), tostring(maxRank or "?")),
+    L"Meslek penceremdeki listeye göre becerimi en ucuza nasıl yükseltirim? Hangi tarifleri hangi sırayla, kaçar tane yapayım? Eksik malzemeler için alışveriş listesi çıkar (çantamdakini düş).",
+    text, nil, true)
+end
+
+-- A question typed while the window is open sees the list (not twice when it came from the offer).
+function Feat.Prof.context()
+  if not Feat.Prof.open or (type(Feat.extra) == "string" and Feat.extra:find(L"Meslek penceresi", 1, true)) then
+    return nil
+  end
+  return (Feat.Prof.text())
+end
+
+function Feat.Prof.start()
+  local f = CreateFrame("Frame")
+  for _, e in ipairs({ "TRADE_SKILL_SHOW", "TRADE_SKILL_CLOSE" }) do
+    pcall(f.RegisterEvent, f, e)
+  end
+  f:SetScript("OnEvent", function(_, event)
+    if event == "TRADE_SKILL_SHOW" then
+      Feat.Prof.open = true
+      Feat.later("prof", 0.5, Feat.Prof.offer)
+    else
+      Feat.Prof.open = nil
+      dropOffers("prof")
+    end
+  end)
+end
+
+---------------------------------------------------------------------------
+-- Dungeon "what now?": inside a dungeon whose card is saved (DB.cards), its "Boss: <name> -
+-- <tactic>" lines are the order. Boss kills come from ENCOUNTER_END (success), BOSS_KILL or the
+-- combat log's UNIT_DIED (each registered with pcall; which ones fire on WoW Forever is not known
+-- yet). After a kill a quiet suggestion shows the next boss's tactic in the chat (no question to
+-- Claude); /ai simdi does the same; questions inside carry "Zindan ilerlemesi: ...". The kills
+-- are forgotten when another instance is entered.
+---------------------------------------------------------------------------
+
+Feat.Dungeon = { killed = {} }
+
+function Feat.Dungeon.name()
+  local inside = Feat.api("IsInInstance")
+  if not inside then
+    return nil
+  end
+  local name = plain(Feat.api("GetInstanceInfo"))
+  return type(name) == "string" and name ~= "" and name or nil
+end
+
+function Feat.Dungeon.bosses()
+  local name = Feat.Dungeon.name()
+  local card = name and DB.cards and DB.cards[name]
+  local list = {}
+  for line in tostring(card and card.t or ""):gmatch("[^\n]+") do
+    local boss, tactic = line:match("^[%s%-]*Boss:%s*(.-)%s+[%-–]%s+(.+)$")
+    boss = boss or line:match("^[%s%-]*Boss:%s*(.-)%s*$")
+    if boss and boss ~= "" then
+      list[#list + 1] = { name = boss, tactic = tactic or "" }
+    end
+  end
+  return list, name
+end
+
+-- The card's boss matching a dead unit's name (case ignored; "Edwin VanCleef" matches "VanCleef").
+function Feat.Dungeon.match(dead)
+  dead = tostring(dead or ""):lower()
+  if dead == "" then
+    return nil
+  end
+  for _, b in ipairs((Feat.Dungeon.bosses())) do
+    local n = b.name:lower()
+    if n == dead or n:find(dead, 1, true) or dead:find(n, 1, true) then
+      return b
+    end
+  end
+end
+
+function Feat.Dungeon.next()
+  local list = Feat.Dungeon.bosses()
+  local done = {}
+  for _, b in ipairs(list) do
+    if Feat.Dungeon.killed[b.name] then
+      done[#done + 1] = b.name
+    end
+  end
+  for _, b in ipairs(list) do
+    if not Feat.Dungeon.killed[b.name] then
+      return b, done, list
+    end
+  end
+  return nil, done, list
+end
+
+function Feat.Dungeon.contextText()
+  local b, done, list = Feat.Dungeon.next()
+  if #list == 0 then
+    return nil
+  end
+  return L"Zindan ilerlemesi (kartın boss sırasıyla): öldürülen: " .. (#done > 0 and table.concat(done, ", ") or L"henüz yok")
+    .. "; " .. (b and (L"sıradaki: " .. b.name) or L"karttaki bütün bosslar öldü")
+end
+
+function Feat.Dungeon.show()
+  frame:Show()
+  showChat()
+  local b, done, list = Feat.Dungeon.next()
+  if #list == 0 then
+    display("sys", L"Bu zindanın kaydedilmiş kartı yok (ya da zindanda değilsin). Kart için: /ai zindan")
+    return
+  end
+  if not b then
+    display("sys", L"Karttaki bütün bosslar öldü. Sıradaki iş için Claude'a sorabilirsin.")
+    return
+  end
+  display("sys", string.format(L"Sıradaki boss (%d/%d): %s", #done + 1, #list, b.name) .. (b.tactic ~= "" and (" - " .. b.tactic) or ""))
+end
+
+function Feat.Dungeon.kill(name)
+  local b = Feat.Dungeon.match(name)
+  if not b or Feat.Dungeon.killed[b.name] then
+    return
+  end
+  Feat.Dungeon.killed[b.name] = true
+  local nextBoss = Feat.Dungeon.next()
+  offer("nextboss", nextBoss and string.format(L"%s öldü. Sıradaki: %s (taktik?)", b.name, nextBoss.name)
+    or string.format(L"%s öldü: karttaki son boss.", b.name), nil, nil, Feat.Dungeon.show, true)
+end
+
+function Feat.Dungeon.onEvent(event, ...)
+  local D = Feat.Dungeon
+  if event == "PLAYER_ENTERING_WORLD" or event == "ZONE_CHANGED_NEW_AREA" then
+    local name = D.name()
+    if name and name ~= D.current then
+      D.current, D.killed = name, {}
+    end
+    if not name then
+      dropOffers("nextboss")
+    end
+  elseif event == "ENCOUNTER_END" then
+    local _, name, _, _, success = ...
+    if success == 1 or success == true then
+      D.kill(name)
+    end
+  elseif event == "BOSS_KILL" then
+    local _, name = ...
+    D.kill(name)
+  elseif event == "COMBAT_LOG_EVENT_UNFILTERED" and D.current then
+    local get = CombatLogGetCurrentEventInfo
+    if type(get) == "function" then
+      local ok, _, sub, _, _, _, _, _, _, destName = pcall(get)
+      if ok and sub == "UNIT_DIED" and not (issecretvalue and issecretvalue(destName)) then
+        D.kill(destName)
+      end
+    end
+  end
+end
+
+function Feat.Dungeon.start()
+  local f = CreateFrame("Frame")
+  for _, e in ipairs({ "PLAYER_ENTERING_WORLD", "ZONE_CHANGED_NEW_AREA", "ENCOUNTER_END", "BOSS_KILL", "COMBAT_LOG_EVENT_UNFILTERED" }) do
+    pcall(f.RegisterEvent, f, e)
+  end
+  f:SetScript("OnEvent", function(_, event, ...)
+    safe(Feat.Dungeon.onEvent, event, ...)
+  end)
+end
+
+function Feat.Sess.start()
+  local S = Feat.Sess
+  S.begin()
+  local f = CreateFrame("Frame")
+  for _, e in ipairs({ "PLAYER_LEVEL_UP", "PLAYER_XP_UPDATE", "QUEST_TURNED_IN", "PLAYER_DEAD", "PLAYER_MONEY", "PLAYER_LOGOUT" }) do
+    pcall(f.RegisterEvent, f, e)
+  end
+  f:SetScript("OnEvent", function(_, event)
+    safe(S.onEvent, event)
+  end)
+  C_Timer.After(9, function()
+    safe(S.offer) -- after the recap (8 s), quiet: it goes behind it
+    safe(Feat.newsOffer) -- "new in this version", once
+  end)
+end
+
+---------------------------------------------------------------------------
 -- Çeviri: gelen sohbet satırlarının yanına [Çevir]; cevap aynı sohbet penceresine
 -- yazılır. /cevir <Türkçe> İngilizcesini verir, [Sohbete yaz] onu yazma kutusuna koyar.
 ---------------------------------------------------------------------------
@@ -5401,7 +7386,7 @@ function Tr.filter(_, event, msg, author, ...)
     local ok, hits = pcall(P.see, event, msg, author)
     gloss = ok and hits or nil
   end
-  local hint = not linked and gloss and P.hintOn()
+  local hint = gloss and P.hintOn()
   if not linked and not hint then
     return false
   end
@@ -5412,7 +7397,7 @@ function Tr.filter(_, event, msg, author, ...)
     id = 900000000 + Tr.seq
   end
   if not Tr.lines[id] then
-    Tr.lines[id] = { text = msg, author = author, gloss = gloss }
+    Tr.lines[id] = { text = msg, author = author, gloss = gloss, event = event }
     Tr.order[#Tr.order + 1] = id
     if #Tr.order > 300 then
       Tr.lines[table.remove(Tr.order, 1)] = nil
@@ -5422,7 +7407,7 @@ function Tr.filter(_, event, msg, author, ...)
     return false, msg .. " " .. Tr.link("gl", id, "?"), author, ...
   end
   Tr.last = id
-  return false, msg .. "  " .. Tr.link("tr", id, L"Çevir"), author, ...
+  return false, msg .. "  " .. Tr.link("tr", id, L"Çevir") .. (hint and (" " .. Tr.link("gl", id, "?")) or ""), author, ...
 end
 
 function Tr.translate(id)
@@ -5458,7 +7443,8 @@ end
 -- Sohbet penceresindeki bağlantılar (iki kancadan da gelebilir: bir kez işle).
 function Tr.click(link)
   local kind, n = tostring(link or ""):match("^addon:claudechat:(%a+):(%d+)")
-  if kind ~= "tr" and kind ~= "trw" and kind ~= "tt" and kind ~= "rl" and kind ~= "gl" and kind ~= "trp" then
+  if kind ~= "tr" and kind ~= "trw" and kind ~= "tt" and kind ~= "rl" and kind ~= "gl" and kind ~= "trp"
+    and kind ~= "rp" and kind ~= "ry" then
     return
   end
   local now = GetTime()
@@ -5481,6 +7467,10 @@ function Tr.click(link)
     if Feat.Phrase then
       Feat.Phrase.save((Tr.sources or {})[n], Tr.results[n]) -- [İfadelerime ekle]
     end
+  elseif kind == "rp" then
+    Tr.reply(n) -- [Cevapla] under a translation
+  elseif kind == "ry" then
+    Tr.putReply(n) -- one suggested reply into the chat box
   else
     local text = Tr.results[n]
     local open = ChatFrame_OpenChat or (ChatFrameUtil and ChatFrameUtil.OpenChat)
@@ -5505,7 +7495,127 @@ Side.handlers.tr = function(data, a, text)
     return
   end
   local who = tostring(data.author or ""):match("^[^%-]+") or "?"
-  Tr.print("|cff8a8a8a" .. who .. ":|r " .. Tr.oneLine(text))
+  local reply = Tr.lines[data.id] and ("  " .. Tr.link("rp", data.id, L"Cevapla")) or ""
+  Tr.print("|cff8a8a8a" .. who .. ":|r " .. Tr.oneLine(text) .. reply)
+end
+
+-- [Cevapla]: Claude translates the line again and suggests up to three English replies. Where a
+-- reply goes follows the line's chat: a whisper back (also for public channels, so an answer to
+-- a trade post is not posted to everyone), /p, /raid, /i, /g, /o, /s, /y.
+Tr.CHANNEL = {
+  CHAT_MSG_WHISPER = "whisper", CHAT_MSG_BN_WHISPER = "whisper",
+  CHAT_MSG_PARTY = "party", CHAT_MSG_PARTY_LEADER = "party",
+  CHAT_MSG_RAID = "raid", CHAT_MSG_RAID_LEADER = "raid", CHAT_MSG_RAID_WARNING = "raid",
+  CHAT_MSG_INSTANCE_CHAT = "instance", CHAT_MSG_INSTANCE_CHAT_LEADER = "instance",
+  CHAT_MSG_GUILD = "guild", CHAT_MSG_OFFICER = "officer",
+  CHAT_MSG_SAY = "say", CHAT_MSG_YELL = "yell", CHAT_MSG_CHANNEL = "channel",
+}
+Tr.PREFIX = { party = "/p ", raid = "/raid ", instance = "/i ", guild = "/g ", officer = "/o ", say = "/s ", yell = "/y " }
+
+-- Who the player is, in one short line (no names of other players, no chat).
+function Tr.shortContext()
+  local zone = (GetRealZoneText and GetRealZoneText()) or ""
+  local group = safe(groupText) or L"grupta değil"
+  return (safe(characterText) or "") .. "; " .. string.format(L"bölge: %s", zone) .. "; " .. group
+end
+
+function Tr.reply(id)
+  local line = Tr.lines[id]
+  if not line then
+    Tr.print(L"bu mesaj artık hatırlanmıyor.")
+    return
+  end
+  if line.replyBusy then
+    return
+  end
+  line.replyBusy = true
+  -- Same guard as Tr.translate: a Battle.net friend's |K...|k name never goes to the app.
+  local bn = line.author:find("|K", 1, true)
+  Tr.print(L"|cff8a8a8acevap önerileri hazırlanıyor...|r")
+  Side.ask("cevap", clean(line.text), {
+    from = bn and "" or clean(line.author),
+    ch = Tr.CHANNEL[line.event or ""] or "whisper",
+    ctx = Tr.shortContext(),
+  }, { id = id, author = line.author, event = line.event })
+end
+
+-- The suggested replies of a "cevap" answer: {t, m} tables (plain strings are accepted too).
+function Tr.replyList(rp)
+  local out = {}
+  for _, r in ipairs(type(rp) == "table" and rp or {}) do
+    local t = type(r) == "table" and r.t or r
+    if type(t) == "string" then
+      t = strtrim((t:gsub("|", "")))
+      if t ~= "" and #out < 3 then
+        local m = type(r) == "table" and type(r.m) == "string" and strtrim((r.m:gsub("|", ""))) or nil
+        out[#out + 1] = { t = t, m = m ~= "" and m or nil }
+      end
+    end
+  end
+  return out
+end
+
+Side.handlers.cevap = function(data, a, text)
+  local line = Tr.lines[data.id]
+  if line then
+    line.replyBusy = nil
+  end
+  local replies = a.ok ~= false and Tr.replyList(a.rp) or {}
+  local first = Tr.oneLine((tostring(text or "")):match("^[^\n]*") or "")
+  -- Other addons get the result by line ID; "ClaudeChat.Translation" stays as it was.
+  if EventRegistry and EventRegistry.TriggerEvent then
+    local texts = {}
+    for i, r in ipairs(replies) do
+      texts[i] = r.t
+    end
+    pcall(EventRegistry.TriggerEvent, EventRegistry, "ClaudeChat.Reply", data.id, a.ok ~= false, first, texts)
+  end
+  if a.ok == false then
+    Tr.print(L"cevap önerisi olmadı: " .. Tr.oneLine(text))
+    return
+  end
+  local who = tostring(data.author or ""):match("^[^%-]+") or "?"
+  if first ~= "" then
+    Tr.print("|cff8a8a8a" .. who .. ":|r " .. first)
+  end
+  if #replies == 0 then
+    Tr.print(L"Claude bu mesaja cevap önermedi.")
+    return
+  end
+  Tr.replies = Tr.replies or {}
+  for _, r in ipairs(replies) do
+    Tr.counter = Tr.counter + 1
+    Tr.replies[Tr.counter] = { t = r.t, author = data.author, event = data.event }
+    local meaning = r.m and Feat.lang() == "tr" and ("  |cff8a8a8a(" .. r.m .. ")|r") or ""
+    Tr.print("» " .. Tr.link("ry", Tr.counter, r.t) .. meaning)
+  end
+  Tr.print(L"|cff8a8a8aTıkla: cevap sohbet kutusuna yazılır, Enter'a sen basarsın.|r")
+end
+
+-- A clicked reply: into the game's chat box with the line's prefix; the player presses Enter.
+function Tr.putReply(n)
+  local r = Tr.replies and Tr.replies[n]
+  if not r then
+    Tr.print(L"bu cevap artık hatırlanmıyor.")
+    return
+  end
+  local open = ChatFrame_OpenChat or (ChatFrameUtil and ChatFrameUtil.OpenChat)
+  local ch = Tr.CHANNEL[r.event or ""] or "whisper"
+  local author = tostring(r.author or "")
+  if ch == "whisper" or ch == "channel" then
+    if author:find("|K", 1, true) then
+      -- Battle.net friend: the game's own BN whisper box with the name code, then the text;
+      -- if that is not there, /r (reply to the last whisper).
+      local tell = ChatFrame_SendBNetTell or (ChatFrameUtil and ChatFrameUtil.SendBNetTell)
+      local box = tell and pcall(tell, author) and ChatEdit_GetActiveWindow and ChatEdit_GetActiveWindow()
+      if box and pcall(box.Insert, box, r.t) then
+        return true
+      end
+      return open and pcall(open, "/r " .. r.t) or false
+    end
+    return open and pcall(open, "/w " .. author .. " " .. r.t) or false
+  end
+  return open and pcall(open, (Tr.PREFIX[ch] or "") .. r.t) or false
 end
 
 Side.handlers.tren = function(data, a, text)
@@ -5551,6 +7661,360 @@ end
 SLASH_CLAUDECEVIR1 = "/cevir"
 SlashCmdList.CLAUDECEVIR = function(msg)
   Tr.toEnglish(msg)
+end
+
+---------------------------------------------------------------------------
+-- Quick English phrases and the abbreviation glossary (Feat.Phrase). The quick menu's
+-- "İfadeler" submenu puts a ready English line into the game's chat box with the right
+-- prefix (/p, /raid, /i, /g or /w <who whispered or posted LFM last>); the player presses
+-- Enter, nothing is sent by the addon. Tr.filter feeds Feat.Phrase.see with every incoming
+-- line (also public ones), so lines with abbreviations get a small [?] link that explains
+-- them. Only addon:claudechat: links are handled (Tr.click); WoWTR and Whispers also touch
+-- the chat, so nothing here replaces a Blizzard function.
+---------------------------------------------------------------------------
+
+-- Categories: cat is the Turkish menu name (L at use), tr is the Turkish meaning shown next
+-- to the English line in the Turkish interface (the English interface shows en only).
+Feat.PHRASES = {
+  { cat = "Grup isteme", items = {
+    { tr = "Grubunuza katılabilir miyim?", en = "Hi, can I join your group?" },
+    { tr = "Davet eder misin?", en = "Could you invite me please?" },
+    { tr = "Bu göreve grup arıyorum", en = "LFG for this quest, anyone want to group?" },
+    { tr = "Hangi görevi yapıyorsunuz?", en = "Which quest are you doing?" },
+    { tr = "Birlikte yapalım mı?", en = "Want to team up for this one?" },
+    { tr = "Hunter'ım, seviyem uygun", en = "I'm a hunter, my level fits. Inv?" },
+    { tr = "Grupta yer var mı?", en = "Do you still need someone?" },
+  } },
+  { cat = "Zindan içi", items = {
+    { tr = "Hazırım", en = "Ready." },
+    { tr = "Bir dakika bekleyin", en = "One sec please, wait for me." },
+    { tr = "Manam bitti, içiyorum", en = "OOM, drinking." },
+    { tr = "Hangi düşmanı vurayım?", en = "Which target should I attack first?" },
+    { tr = "Tuzak kuruyorum, dikkat", en = "I'll trap this one, don't break it please." },
+    { tr = "Pet'im çekebilir", en = "My pet can tank the adds." },
+    { tr = "Yavaş gidelim lütfen", en = "Can we slow down a bit please?" },
+    { tr = "Öldüm, ruhumla geliyorum", en = "I died, running back." },
+    { tr = "Bu eşya bana yarar, need atabilir miyim?", en = "That item is an upgrade for me, ok if I need?" },
+  } },
+  { cat = "Ticaret", items = {
+    { tr = "Fiyatı ne kadar?", en = "How much do you want for it?" },
+    { tr = "Hâlâ satıyor musun?", en = "Still selling it?" },
+    { tr = "Biraz indirim olur mu?", en = "Could you go a bit lower?" },
+    { tr = "Anlaştık, takas açıyorum", en = "Deal, opening trade." },
+    { tr = "Postayla gönderebilir misin?", en = "Can you send it by mail?" },
+    { tr = "İlgilenmiyorum, teşekkürler", en = "No thanks, not interested." },
+  } },
+  { cat = "Vedalaşma", items = {
+    { tr = "Teşekkürler, iyi oyunlar", en = "Thanks for the group, have fun!" },
+    { tr = "Gitmem gerek, hoşça kalın", en = "I have to go, bye all." },
+    { tr = "Hemen dönüyorum", en = "brb" },
+    { tr = "Tekrar görüşelim", en = "Add me, let's group again sometime." },
+    { tr = "İyi geceler", en = "Good night all!" },
+  } },
+}
+
+-- Abbreviations: term = { spelled out, Turkish meaning, English meaning, weak }. A weak term
+-- is also an everyday word: it is explained, but alone it does not add the [?] link.
+Feat.GLOSSARY = {
+  lfm = { "looking for more", "Grup eksik oyuncu arıyor; katılmak için fısılda", "The group needs more players; whisper to join" },
+  lfg = { "looking for group", "Katılacak grup arıyor", "Looking for a group to join" },
+  lf = { "looking for", "... arıyor", "Looking for ..." },
+  inc = { "incoming", "Düşman geliyor (ya da: geliyorum)", "Enemies coming (or: I'm on my way)" },
+  oom = { "out of mana", "Manası bitti, içmesi lazım", "Out of mana, needs to drink" },
+  cc = { "crowd control", "Düşmanı etkisiz bırakma (koyun, tuzak, sap...)", "Keeping a mob out of the fight (sheep, trap, sap...)" },
+  mt = { "main tank", "Ana tank", "Main tank" },
+  ot = { "off tank", "Yedek tank: fazla düşmanları tutar", "Second tank, holds the extra mobs" },
+  sap = { "Sap", "Rogue'un dövüş öncesi uyutması; vurma", "A rogue's out-of-combat stun; don't hit that mob", true },
+  sheep = { "Polymorph", "Mage'in koyuna çevirmesi; vurma, bozulur", "A mage's Polymorph; don't hit it or it breaks", true },
+  poly = { "Polymorph", "Mage'in koyuna çevirmesi; vurma, bozulur", "A mage's Polymorph; don't hit it or it breaks" },
+  trap = { "Freezing Trap", "Hunter'ın donduran tuzağı; tuzaklı düşmana vurma", "A hunter's Freezing Trap; don't hit the trapped mob", true },
+  pull = { "pull", "Düşmanı gruba çekmek (ilk vuruş)", "Bringing a mob to the group (the first hit)", true },
+  puller = { "puller", "Düşmanları çeken kişi", "The one who pulls the mobs" },
+  aggro = { "aggro", "Düşmanın kime saldırdığı; tanktan başkası alırsa tehlike", "Who the mob attacks; dangerous if it is not the tank" },
+  agro = { "aggro", "Düşmanın kime saldırdığı", "Who the mob attacks" },
+  add = { "add", "Dövüşe sonradan katılan düşman", "A mob that joins the fight late", true },
+  adds = { "adds", "Dövüşe sonradan katılan düşmanlar", "Mobs that join the fight late" },
+  ninja = { "ninja", "İzinsiz ganimet kapan kişi", "Someone who takes loot unfairly" },
+  hr = { "hard reserve", "O eşya önceden ayrılmış; zar atma", "That item is reserved; don't roll on it" },
+  sr = { "soft reserve", "Eşyayı önceden isteyenler arasında zar", "Roll only among those who reserved it" },
+  res = { "reserved / resurrect", "Ayrılmış eşya ya da diriltme", "Reserved item, or resurrect" },
+  rez = { "resurrect", "Diriltme", "Resurrect" },
+  brb = { "be right back", "Hemen dönüyorum", "Back in a moment" },
+  afk = { "away from keyboard", "Klavyenin başında değil", "Away from the keyboard" },
+  wts = { "want to sell", "Satıyor", "Selling" },
+  wtb = { "want to buy", "Alıyor", "Buying" },
+  wtt = { "want to trade", "Takas istiyor", "Wants to trade" },
+  pst = { "please send tell", "Fısılda (özel mesaj at)", "Whisper me" },
+  pm = { "private message", "Özel mesaj (fısıltı)", "A whisper" },
+  inv = { "invite", "Gruba davet (et)", "Invite to the group" },
+  lvl = { "level", "Seviye", "Level" },
+  ilvl = { "item level", "Eşya seviyesi", "Item level" },
+  dps = { "damage per second / damage dealer", "Hasar veren oyuncu (ya da saniyedeki hasar)", "A damage dealer (or damage per second)" },
+  heals = { "healer", "İyileştirici", "Healer" },
+  aoe = { "area of effect", "Alan hasarı; birden çok düşmana", "Area damage, hits many mobs" },
+  los = { "line of sight", "Görüş hattı: düşmanı köşeye çekmek", "Line of sight; pull the mob around a corner" },
+  cd = { "cooldown", "Bekleme süresi", "Cooldown" },
+  cds = { "cooldowns", "Güçlü yeteneklerin bekleme süreleri", "Big abilities on cooldown" },
+  buff = { "buff", "Güçlendirme büyüsü", "A helpful spell", true },
+  rdy = { "ready", "Hazır", "Ready" },
+  ty = { "thank you", "Teşekkürler", "Thank you" },
+  thx = { "thanks", "Teşekkürler", "Thanks" },
+  np = { "no problem", "Rica ederim", "No problem" },
+  gg = { "good game", "İyi oyundu", "Good game" },
+  omw = { "on my way", "Yoldayım, geliyorum", "On my way" },
+  otw = { "on the way", "Yoldayım", "On the way" },
+  idk = { "I don't know", "Bilmiyorum", "I don't know" },
+  ofc = { "of course", "Tabii ki", "Of course" },
+  nvm = { "never mind", "Boş ver", "Never mind" },
+  bbl = { "be back later", "Sonra döneceğim", "Back later" },
+  gtg = { "got to go", "Gitmem gerek", "Has to go" },
+  bop = { "bind on pickup", "Alınca bağlanır: satılamaz", "Binds when picked up, can't be sold" },
+  boe = { "bind on equip", "Giyince bağlanır: satılabilir", "Binds when equipped, can be sold" },
+  mob = { "mob", "Düşman yaratık", "An enemy creature", true },
+  pat = { "patrol", "Gezen düşman; dikkat, kendiliğinden gelir", "A patrolling mob; it walks into you" },
+  kos = { "kill on sight", "Görünce öldür", "Kill on sight" },
+  ks = { "kill steal", "Başkasının düşmanını kapmak", "Taking someone else's kill" },
+  gank = { "gank", "Zayıfı ya da meşgulü öldürmek (PvP)", "Killing a weaker or busy player (PvP)" },
+  wipe = { "wipe", "Bütün grup öldü", "The whole group died", true },
+  corpse = { "corpse run", "Ruhla cesede koşmak", "Running back to your body as a ghost", true },
+  summ = { "summon", "Çağırma (warlock taşı)", "Summon (warlock)" },
+  sum = { "summon", "Çağırma (warlock taşı)", "Summon (warlock)", true },
+  dm = { "Deadmines / Dire Maul", "Zindan: Deadmines (ya da Dire Maul)", "Dungeon: Deadmines (or Dire Maul)" },
+  wc = { "Wailing Caverns", "Zindan: Wailing Caverns", "Dungeon: Wailing Caverns" },
+  sfk = { "Shadowfang Keep", "Zindan: Shadowfang Keep", "Dungeon: Shadowfang Keep" },
+  bfd = { "Blackfathom Deeps", "Zindan: Blackfathom Deeps", "Dungeon: Blackfathom Deeps" },
+  rfc = { "Ragefire Chasm", "Zindan: Ragefire Chasm", "Dungeon: Ragefire Chasm" },
+  rfk = { "Razorfen Kraul", "Zindan: Razorfen Kraul", "Dungeon: Razorfen Kraul" },
+  sm = { "Scarlet Monastery", "Zindan: Scarlet Monastery", "Dungeon: Scarlet Monastery" },
+  gy = { "graveyard", "Mezarlık (Scarlet Monastery'nin bir kanadı da)", "Graveyard (also a Scarlet Monastery wing)" },
+}
+
+Feat.Phrase = { MAX_SAVED = 40, RECENT = 15 * 60, MAX_GLOSS = 6 }
+
+-- Words of a chat line, lower case; links, colors and textures are removed first.
+function Feat.Phrase.words(msg)
+  local t = tostring(msg or ""):gsub("|H.-|h.-|h", " "):gsub("|c%x%x%x%x%x%x%x%x", ""):gsub("|r", "")
+    :gsub("|T.-|t", " "):gsub("|K.-|k", " "):lower()
+  return t:gmatch("[%w']+")
+end
+
+-- The glossary terms of a line (in order, each once, at most MAX_GLOSS); nil when only weak
+-- (everyday) terms or none were found. "lf2m" counts as lfm.
+function Feat.Phrase.terms(msg)
+  local P = Feat.Phrase
+  local hits, seen, strong = {}, {}, false
+  for w in P.words(msg) do
+    w = w:gsub("'s$", "")
+    if w:find("^lf%d+m$") then
+      w = "lfm"
+    end
+    local g = Feat.GLOSSARY[w]
+    if g and not seen[w] and #hits < P.MAX_GLOSS then
+      seen[w] = true
+      hits[#hits + 1] = w
+      strong = strong or not g[4]
+    end
+  end
+  return strong and hits or nil
+end
+
+-- Called by Tr.filter for every incoming line: remembers who whispered last and who posted
+-- LFM / LFG last (targets of the phrase menu), returns the line's glossary terms.
+function Feat.Phrase.see(event, msg, author)
+  local P = Feat.Phrase
+  local hits = P.terms(msg)
+  local name = tostring(author or "")
+  -- A Battle.net friend's name is a |K...|k code: /w does not work with it.
+  if name ~= "" and not name:find("|K", 1, true) then
+    if event == "CHAT_MSG_WHISPER" then
+      P.whisper = { name = name, at = GetTime() }
+    elseif hits and (event == "CHAT_MSG_CHANNEL" or event == "CHAT_MSG_SAY" or event == "CHAT_MSG_YELL") then
+      for _, w in ipairs(hits) do
+        if w == "lfm" or w == "lfg" or w == "lf" then
+          P.lfm = { name = name, at = GetTime() }
+          break
+        end
+      end
+    end
+  end
+  return hits
+end
+
+function Feat.Phrase.hintOn()
+  return DB.glossHints ~= false
+end
+
+-- "lfm (looking for more): Grup eksik oyuncu arıyor" in the interface language.
+function Feat.Phrase.describe(term)
+  local g = Feat.GLOSSARY[term]
+  if not g then
+    return nil
+  end
+  local meaning = Feat.lang() == "tr" and g[2] or g[3]
+  if g[1]:lower() == term then
+    return string.format("|cffffd200%s|r: %s", term, meaning)
+  end
+  return string.format("|cffffd200%s|r (%s): %s", term, g[1], meaning)
+end
+
+-- [?] on a chat line: its abbreviations into the chat.
+function Feat.Phrase.explain(id)
+  local line = Tr.lines[id]
+  local terms = line and (line.gloss or Feat.Phrase.terms(line.text))
+  if not terms then
+    Tr.print(L"bu mesaj artık hatırlanmıyor.")
+    return
+  end
+  for _, w in ipairs(terms) do
+    Tr.print(Feat.Phrase.describe(w))
+  end
+end
+
+-- /ai sozluk [term]: one term, or the list of all terms.
+function Feat.Phrase.lookup(word)
+  word = strtrim(tostring(word or "")):lower()
+  if word:find("^lf%d+m$") then
+    word = "lfm"
+  end
+  if word ~= "" and Feat.GLOSSARY[word] then
+    Tr.print(Feat.Phrase.describe(word))
+    return
+  end
+  local all = {}
+  for k in pairs(Feat.GLOSSARY) do
+    all[#all + 1] = k
+  end
+  table.sort(all)
+  if word ~= "" then
+    Tr.print(string.format(L"\"%s\" sözlükte yok.", word))
+  end
+  Tr.print(L"Sözlük: " .. table.concat(all, ", ") .. L". Tek terim için: /ai sozluk <terim>")
+end
+
+-- [İfadelerime ekle] after a /cevir answer: the English line (and its Turkish source) saved.
+function Feat.Phrase.save(src, en)
+  en = strtrim(tostring(en or ""))
+  if en == "" then
+    Tr.print(L"bu çeviri artık hatırlanmıyor.")
+    return
+  end
+  DB.phrases = DB.phrases or {}
+  for _, p in ipairs(DB.phrases) do
+    if p.en == en then
+      Tr.print(L"Bu ifade zaten kayıtlı: Hazır sorular > İfadeler > İfadelerim.")
+      return
+    end
+  end
+  if #DB.phrases >= Feat.Phrase.MAX_SAVED then
+    table.remove(DB.phrases, 1)
+  end
+  DB.phrases[#DB.phrases + 1] = { en = en, tr = src and utf8sub(strtrim(tostring(src)), 80) or nil, at = time() }
+  Tr.print(L"İfadelerine eklendi: Hazır sorular > İfadeler > İfadelerim.")
+end
+
+-- Where a phrase goes: right click guild; otherwise the group (raid, instance, party); out of
+-- a group the last whisperer, or for "Grup isteme" the last LFM poster first (both only if
+-- recent); else no prefix (say). Returns the prefix and a short name for the status line.
+function Feat.Phrase.target(mouse, cat)
+  local P = Feat.Phrase
+  if mouse == "RightButton" then
+    if IsInGuild and IsInGuild() then
+      return "/g ", CHANNEL_NAMES.GUILD
+    end
+    return nil, L"Bir guild'de değilsin."
+  end
+  if IsInRaid and IsInRaid() then
+    return "/raid ", CHANNEL_NAMES.RAID
+  elseif IsInGroup and LE_PARTY_CATEGORY_INSTANCE and IsInGroup(LE_PARTY_CATEGORY_INSTANCE) then
+    return "/i ", CHANNEL_NAMES.INSTANCE_CHAT
+  elseif IsInGroup and IsInGroup() then
+    return "/p ", CHANNEL_NAMES.PARTY
+  end
+  local now = GetTime()
+  local function recent(r)
+    return r and now - r.at <= P.RECENT and r.name or nil
+  end
+  local who = (cat == "Grup isteme" and recent(P.lfm)) or recent(P.whisper)
+  if who then
+    return "/w " .. who .. " ", string.format(L"%s adlı oyuncuya", (who:match("^[^%-]+") or who))
+  end
+  return "", L"yakındakilere (/s)"
+end
+
+-- Puts the line into the game's chat box; the player checks it and presses Enter.
+function Feat.Phrase.put(text, mouse, cat)
+  local prefix, where = Feat.Phrase.target(mouse, cat)
+  if not prefix then
+    setStatus(where, 1, 0.6, 0.2)
+    return false
+  end
+  local open = ChatFrame_OpenChat or (ChatFrameUtil and ChatFrameUtil.OpenChat)
+  if not open or not pcall(open, prefix .. text) then
+    setStatus(L"Oyunun sohbet kutusu açılamadı.", 1, 0.6, 0.2)
+    return false
+  end
+  setStatus(string.format(L"Sohbet kutusunda (%s): göndermek için Enter'a bas.", where), 0.45, 0.9, 0.45)
+  return true
+end
+
+-- One menu row: the English line, and in Turkish its meaning first.
+function Feat.Phrase.rowText(p)
+  if Feat.lang() == "tr" and p.tr and p.tr ~= "" then
+    return p.tr .. "  |cff8a8a8a" .. p.en .. "|r"
+  end
+  return p.en
+end
+
+-- The submenu: categories (index nil), one category (1..n) or the saved phrases ("saved").
+function Feat.Phrase.menu(which)
+  local P = Feat.Phrase
+  local items = {}
+  local hint = { text = L"(Sol tık: grup ya da son fısıldayan; sağ tık: guild. Enter'a sen basarsın.)", color = { 0.6, 0.6, 0.6 } }
+  if not which then
+    for i, c in ipairs(Feat.PHRASES) do
+      items[#items + 1] = { text = L(c.cat) .. " ›", onClick = function() P.menu(i) end }
+    end
+    local n = DB.phrases and #DB.phrases or 0
+    items[#items + 1] = { text = string.format(L"İfadelerim (%d) ›", n), color = COLORS.you, onClick = function() P.menu("saved") end }
+    items[#items + 1] = { text = L"Kısaltma sözlüğü (sohbete yazar)", color = { 0.55, 0.8, 1 }, onClick = function() P.lookup("") end }
+    openMenu(quickButton, items)
+    return
+  end
+  items[1] = { text = L"« Geri", color = { 0.6, 0.6, 0.6 }, onClick = function() P.menu() end }
+  if which == "saved" then
+    DB.phrases = DB.phrases or {}
+    for i, p in ipairs(DB.phrases) do
+      items[#items + 1] = {
+        text = P.rowText(p),
+        color = COLORS.you,
+        onClick = function(mouse)
+          if IsControlKeyDown and IsControlKeyDown() then
+            table.remove(DB.phrases, i)
+            setStatus(L"İfade silindi.")
+          else
+            P.put(p.en, mouse)
+          end
+        end,
+      }
+    end
+    if #DB.phrases == 0 then
+      items[#items + 1] = { text = L"(Boş: /cevir <Türkçe> cevabındaki [İfadelerime ekle] buraya ekler)", color = { 0.6, 0.6, 0.6 } }
+    else
+      items[#items + 1] = { text = L"(Silmek için Ctrl+tık)", color = { 0.6, 0.6, 0.6 } }
+    end
+  else
+    local c = Feat.PHRASES[which]
+    for _, p in ipairs(c and c.items or {}) do
+      items[#items + 1] = {
+        text = P.rowText(p),
+        onClick = function(mouse)
+          P.put(p.en, mouse, c.cat)
+        end,
+      }
+    end
+  end
+  items[#items + 1] = hint
+  openMenu(quickButton, items)
 end
 
 ---------------------------------------------------------------------------
@@ -5760,7 +8224,8 @@ end
 -- ayırır; addon seviye, bölge ya da süre gelince ekranda ve sohbette hatırlatır.
 ---------------------------------------------------------------------------
 
-Remind.WHEN = { level = "seviye %s olunca", zone = "%s bölgesine girince", time = "%s dakika sonra" }
+Remind.WHEN = { level = "seviye %s olunca", zone = "%s bölgesine girince", time = "%s dakika sonra", money = "paran %s olunca" }
+Remind.LEDGER_DAYS = 7 -- per-day net money kept per character (small SavedVariables)
 
 function Remind.list()
   DB.reminders = DB.reminders or {}
@@ -5768,7 +8233,23 @@ function Remind.list()
 end
 
 function Remind.describe(r)
+  if r.when == "money" then
+    return Remind.progress(r)
+  end
   return string.format(Remind.WHEN[r.when] or "%s", tostring(r.v)) .. ": " .. r.t
+end
+
+-- A money goal: "Binek: 12a 40g / 90a, %14" (the character's money now / the goal).
+function Remind.progress(r)
+  local goal = tonumber(r.v) or 0
+  local now = (GetMoney and GetMoney()) or 0
+  local pct = goal > 0 and math.floor(now / goal * 100 + 0.5) or 0
+  if now < goal then
+    pct = math.min(pct, 99) -- 100 only once it is reached
+  else
+    pct = 100
+  end
+  return string.format(L"%s: %s / %s, %%%d", r.t, Feat.coins(now) or "0", Feat.coins(goal) or "0", pct)
 end
 
 function Remind.add(items)
@@ -5779,8 +8260,22 @@ function Remind.add(items)
       if r.when == "time" then
         item.due = time() + (tonumber(r.v) or 0) * 60
       end
-      list[#list + 1] = item
-      display("sys", L"Hatırlatma kuruldu: " .. Remind.describe(item))
+      local copper = r.when == "money" and math.floor(tonumber(r.v) or 0) or nil
+      if copper and copper <= 0 then
+        item = nil -- a money goal needs an amount
+      elseif copper then
+        item.v = tostring(copper)
+        -- One goal per text: asking again ("Binek 100a") replaces the old one.
+        for i = #list, 1, -1 do
+          if list[i].when == "money" and list[i].c == item.c and list[i].t == item.t then
+            table.remove(list, i)
+          end
+        end
+      end
+      if item then
+        list[#list + 1] = item
+        display("sys", L"Hatırlatma kuruldu: " .. Remind.describe(item))
+      end
     end
   end
   Remind.check()
@@ -5799,12 +8294,16 @@ function Remind.due(r)
     return want ~= "" and (zone == want or sub == want)
   elseif r.when == "time" then
     return time() >= (r.due or 0)
+  elseif r.when == "money" then
+    local now = GetMoney and GetMoney()
+    return type(now) == "number" and now >= (tonumber(r.v) or math.huge)
   end
   return false
 end
 
 function Remind.fire(r)
-  local text = L"Hatırlatma: " .. r.t
+  local text = r.when == "money" and string.format(L"Para hedefi tamam (%s): %s", Feat.coins(tonumber(r.v)) or "0", r.t)
+    or (L"Hatırlatma: " .. r.t)
   Tr.print("|cffffd200" .. text .. "|r")
   if UIErrorsFrame then
     pcall(UIErrorsFrame.AddMessage, UIErrorsFrame, text, 1, 0.82, 0)
@@ -5824,7 +8323,83 @@ function Remind.check()
   end
 end
 
+-- PLAYER_MONEY: the per-day net ledger, and money goals fire at once (not on the 20 s ticker).
+function Remind.onMoney()
+  local now = GetMoney and GetMoney()
+  if type(now) ~= "number" then
+    return
+  end
+  local before = Remind.lastMoney
+  Remind.lastMoney = now
+  if before and now ~= before then
+    DB.ledger = DB.ledger or {}
+    local key = charKey()
+    local days = DB.ledger[key] or {}
+    DB.ledger[key] = days
+    local today = date("%Y-%m-%d")
+    local last = days[#days]
+    if last and last.d == today then
+      last.n = (last.n or 0) + (now - before)
+    else
+      days[#days + 1] = { d = today, n = now - before }
+      while #days > Remind.LEDGER_DAYS do
+        table.remove(days, 1)
+      end
+    end
+  end
+  for _, r in ipairs(Remind.list()) do
+    if r.when == "money" and r.c == charKey() then
+      Remind.check()
+      return
+    end
+  end
+end
+
+-- "+1a 20g" / "-35g" / "0"
+function Remind.signed(n)
+  n = tonumber(n) or 0
+  if n == 0 then
+    return "0"
+  end
+  return (n > 0 and "+" or "-") .. (Feat.coins(math.abs(n)) or "0")
+end
+
+-- Context line (rich context): the last days' net money and the money goals with progress.
+function Remind.moneyText()
+  local parts = {}
+  local days = DB.ledger and DB.ledger[charKey()] or {}
+  local today = date("%Y-%m-%d")
+  for i = #days, 1, -1 do
+    local d = days[i]
+    local label = d.d == today and L"bugün" or (tostring(d.d):gsub("^%d+%-(%d+)%-(%d+)$", "%2.%1"))
+    parts[#parts + 1] = label .. " " .. Remind.signed(d.n)
+  end
+  local goals = {}
+  for _, r in ipairs(Remind.list()) do
+    if r.when == "money" and r.c == charKey() then
+      goals[#goals + 1] = Remind.progress(r)
+    end
+  end
+  if #parts == 0 and #goals == 0 then
+    return nil
+  end
+  local out = {}
+  if #parts > 0 then
+    out[#out + 1] = L"Para defteri (günlük net kazanç, en yenisi başta): " .. table.concat(parts, ", ")
+  end
+  if #goals > 0 then
+    out[#out + 1] = L"Para hedefi: " .. table.concat(goals, "; ")
+  end
+  return table.concat(out, ". ")
+end
+
 function Remind.start()
+  Remind.lastMoney = GetMoney and GetMoney() or nil
+  local f = CreateFrame("Frame")
+  pcall(f.RegisterEvent, f, "PLAYER_MONEY")
+  f:SetScript("OnEvent", function()
+    safe(Remind.onMoney)
+  end)
   C_Timer.After(5, function()
     safe(Remind.check)
   end)
@@ -5852,7 +8427,7 @@ function Remind.command(arg)
     end
   end
   if n == 0 then
-    print(TITLE .. L": hatırlatma yok. Sohbete \"20 olunca bana mount almayı hatırlat\" gibi yazabilirsin.")
+    print(TITLE .. L": hatırlatma yok. Sohbete \"20 olunca bana mount almayı hatırlat\" ya da \"90 altınım olunca binek almayı hatırlat\" gibi yazabilirsin.")
   else
     print(L"Hepsini silmek için: /ai hatirlat sil")
   end
@@ -6950,6 +9525,51 @@ function Feat.start()
   if Feat.Travel then
     safe(Feat.Travel.start) -- ulaşım: uçuş haritası, yeni uçuş noktası, dinlenme yeri
   end
+  if Feat.AH then
+    safe(Feat.AH.start) -- auction house: open / closed, prices of the player's own searches
+  end
+  if Feat.Sess then
+    safe(Feat.Sess.start) -- session summary: levels, XP, quests, money, deaths
+  end
+  if Feat.MobHint then
+    safe(Feat.MobHint.start) -- "Quest: ... (3/10)" on quest mobs' tooltips
+  end
+  if Feat.Roll then
+    safe(Feat.Roll.start) -- loot roll advisor (suggestion only, never rolls)
+  end
+  if Feat.Group then
+    safe(Feat.Group.start) -- group role note when joining a party
+  end
+  if Feat.Rare then
+    safe(Feat.Rare.start) -- quiet warning for a dangerous elite / rare target
+  end
+  if Feat.Farm then
+    safe(Feat.Farm.start) -- farm report: the player's own loot while a farm run is on
+  end
+  if Feat.ChatLog then
+    safe(Feat.ChatLog.start) -- guild / group chat lines in memory for /ai sohbetozeti
+  end
+  if Feat.Ghost then
+    safe(Feat.Ghost.start) -- corpse run or spirit healer?
+  end
+  if Feat.Grey then
+    safe(Feat.Grey.start) -- sell gray items at a vendor (player's click, 12 at most)
+  end
+  if Feat.Stable then
+    safe(Feat.Stable.start) -- stabled pets, saved when the stable window opens
+  end
+  if Feat.Prof then
+    safe(Feat.Prof.start) -- profession window: skill, recipes, reagents
+  end
+  if Feat.Dungeon then
+    safe(Feat.Dungeon.start) -- dungeon progress along the saved card's bosses
+  end
+  if Feat.Break then
+    Feat.Break.since = time()
+    C_Timer.NewTicker(60, function()
+      safe(Feat.Break.tick) -- break reminder (off unless set)
+    end)
+  end
 end
 
 end -- 0.6 özellikleri
@@ -7132,6 +9752,17 @@ Feat.SETTINGS = {
           renderSession()
         end,
       },
+      {
+        kind = "check",
+        label = "Fare ipucunda görev hedefi",
+        help = "Fareyle üstüne geldiğin yaratık görev defterindeki bir görevin hedefiyse oyunun ipucuna tek satır eklenir: \"Görev: Kobold Kovun (3/10)\". Claude'a bir şey gitmez.",
+        get = function()
+          return DB.mobHints ~= false
+        end,
+        set = function(on)
+          DB.mobHints = on
+        end,
+      },
     },
   },
   {
@@ -7168,6 +9799,48 @@ Feat.SETTINGS = {
     },
   },
   {
+    title = "Sohbet ve çeviri",
+    rows = {
+      {
+        kind = "cycle",
+        label = "Sohbette [Çevir]",
+        help = "Gelen fısıltı, grup, raid ve guild mesajlarının yanına [Çevir] bağlantısı. \"Bütün kanallar\" genel ve ticaret kanallarını da katar.",
+        get = function()
+          return Tr.MODE_TEXT[Tr.mode()]
+        end,
+        set = function(step)
+          local mode = Tr.NEXT[Tr.mode()]
+          if step < 0 then
+            mode = Tr.NEXT[mode] -- üç seçenek: iki ileri bir geri demek
+          end
+          DB.translate = mode
+        end,
+      },
+      {
+        kind = "check",
+        label = "Sohbette kısaltma ipucu [?]",
+        help = "LFM, OOM, CC gibi kısaltma geçen mesajların yanına küçük [?] bağlantısı; tıklayınca anlamları sohbete yazılır. Genel ve ticaret kanallarında da. Sözlüğün tamamı: /ai sozluk",
+        get = function()
+          return DB.glossHints ~= false
+        end,
+        set = function(on)
+          DB.glossHints = on
+        end,
+      },
+      {
+        kind = "check",
+        label = "Yeni sohbette hafıza",
+        help = "Hafızası açık sohbet bilgisayarda gerçek bir Claude oturumudur, bütün konuşmayı hatırlar. Her sohbetin başlığındaki Hafıza düğmesiyle ayrıca açılıp kapanır; bu ayar yalnız yeni sohbetler için.",
+        get = function()
+          return DB.memDefault ~= false
+        end,
+        set = function(on)
+          DB.memDefault = on
+        end,
+      },
+    },
+  },
+  {
     title = "Claude'a giden bilgiler",
     rows = {
       {
@@ -7181,6 +9854,11 @@ Feat.SETTINGS = {
           DB.richContext = on
         end,
       },
+    },
+  },
+  {
+    title = "Öneriler ve bekçiler",
+    rows = {
       {
         kind = "check",
         label = "Akıllı öneriler",
@@ -7245,6 +9923,20 @@ Feat.SETTINGS = {
       },
       {
         kind = "check",
+        label = "Görev zinciri önerisi",
+        help = "Bir görevi teslim edince sessiz bir öneri: \"Teslim edildi: X. Devamı var mı?\". Tıklarsan Claude zincirin devamını ve nereden alınacağını söyler. Arka arkaya teslimlerde 3 dakikada bir; yeni görev alınca kalkar.",
+        get = function()
+          return DB.chainOffer ~= false
+        end,
+        set = function(on)
+          DB.chainOffer = on
+          if not on then
+            dropOffers("chain")
+          end
+        end,
+      },
+      {
+        kind = "check",
         label = "Defter ayıklama önerisi",
         help = "Görev defterinde en fazla beş boş yer kalınca \"Görev defterin dolmak üzere: ayıklayayım mı?\" çıkar. Tıklarsan Claude her görevi şimdi / sonra / grup / bırak diye etiketler; etiketler Ekle menüsünde ve rehberde renkli görünür. Görevi bırakmayı sen yaparsın. Akıllı öneriler açıkken çalışır.",
         get = function()
@@ -7260,29 +9952,14 @@ Feat.SETTINGS = {
         end,
       },
       {
-        kind = "check",
-        label = "Yeni sohbette hafıza",
-        help = "Hafızası açık sohbet bilgisayarda gerçek bir Claude oturumudur, bütün konuşmayı hatırlar. Her sohbetin başlığındaki Hafıza düğmesiyle ayrıca açılıp kapanır; bu ayar yalnız yeni sohbetler için.",
-        get = function()
-          return DB.memDefault ~= false
-        end,
-        set = function(on)
-          DB.memDefault = on
-        end,
-      },
-      {
         kind = "cycle",
-        label = "Sohbette [Çevir]",
-        help = "Gelen fısıltı, grup, raid ve guild mesajlarının yanına [Çevir] bağlantısı. \"Bütün kanallar\" genel ve ticaret kanallarını da katar.",
+        label = "Mola hatırlatıcısı",
+        help = "Seçilen süre kadar oynayınca ekranın ortasında ve sohbette kısa bir mola hatırlatması. Varsayılan kapalı. Dövüşte beklenir.",
         get = function()
-          return Tr.MODE_TEXT[Tr.mode()]
+          return Feat.Break.label()
         end,
         set = function(step)
-          local mode = Tr.NEXT[Tr.mode()]
-          if step < 0 then
-            mode = Tr.NEXT[mode] -- üç seçenek: iki ileri bir geri demek
-          end
-          DB.translate = mode
+          Feat.Break.step(step)
         end,
       },
     },
@@ -7301,6 +9978,34 @@ local function setHelp(text)
   if f then
     f.help:SetText(text or defaultHelp())
   end
+end
+
+-- "Defaults": every setting in the settings window back to its default (the language, the window's
+-- place, chats, plans and saved data stay). Two clicks, like posting to the group.
+Feat.SETTING_KEYS = { "autoSidebar", "closeToMini", "hideButton", "answerLinks", "followUps", "mobHints", "soundAlert",
+  "autoOpen", "toast", "translate", "glossHints", "memDefault", "richContext", "offers", "watchers", "batchOffer",
+  "travelOffer", "chainOffer", "triageOffer", "breakEvery", "mutedOffers" }
+
+function Feat.resetSettings(confirmed)
+  if not confirmed then
+    Feat.resetArmed = time()
+    setStatus(L"Bütün ayarlar varsayılana dönecek (dil, sohbetler ve kayıtlar kalır). Onaylamak için Varsayılanlar'a yeniden tıkla.", 1, 0.82, 0)
+    return false
+  end
+  Feat.resetArmed = nil
+  for _, key in ipairs(Feat.SETTING_KEYS) do
+    DB[key] = nil
+  end
+  DB.fontSize = 13
+  safe(setupFont)
+  safe(applyFontLayout)
+  safe(placeMinimapButton)
+  Feat.sideOverride = nil
+  safe(Feat.applySidebar)
+  safe(renderSession)
+  Feat.settingsRefresh()
+  setStatus(L"Ayarlar varsayılana döndü.", 0.45, 0.9, 0.45)
+  return true
 end
 
 function Feat.settingsRefresh()
@@ -7500,6 +10205,10 @@ local function createSettingsWindow()
   help:SetPoint("LEFT", test, "RIGHT", 6, 0)
   local reset = makeButton(f, L"Pencereyi sıfırla", 128, resetWindow)
   reset:SetPoint("LEFT", help, "RIGHT", 6, 0)
+  local defaults = makeButton(f, L"Varsayılanlar", 96, function()
+    Feat.resetSettings(Feat.resetArmed and time() - Feat.resetArmed <= 5)
+  end)
+  defaults:SetPoint("LEFT", reset, "RIGHT", 6, 0)
   -- Künye: geliştiren ve GitHub, sağ altta. Oyun bağlantı açamaz: tık adresi kopyalama kutusunda açar.
   local credit = CreateFrame("Button", nil, f)
   credit.text = credit:CreateFontString(nil, "OVERLAY")
@@ -7513,11 +10222,12 @@ local function createSettingsWindow()
   end)
   hoverHelp(credit, { help = TITLE .. " " .. VERSION .. "  ·  " .. Feat.SITE:gsub("^https?://", "") .. "  ·  " .. L"tıkla: adresi kopyala" })
   f:HookScript("OnSizeChanged", function(_, width)
-    credit:SetShown((width or f:GetWidth() or 0) >= 520) -- dar pencerede düğmelerin üstüne binmesin
+    credit:SetShown((width or f:GetWidth() or 0) >= 680) -- dar pencerede düğmelerin üstüne binmesin
   end)
   hoverHelp(test, { help = L"Oyunda denenebilen her şeyi dener (ses, posta kutuları, font, harita, makro...) ve raporu uygulamaya gönderir. Aynısı: /ai test" })
   hoverHelp(help, { help = L"Neler yapılabildiği ve komutlar, ayrı pencerede. Aynısı: /ai yardim ya da üst çubuktaki ?" })
   hoverHelp(reset, { help = L"Sohbet penceresini varsayılan boyutuna ve ekranın ortasına getirir; küçültme şeridinin yeri de sıfırlanır." })
+  hoverHelp(defaults, { help = L"Bu penceredeki bütün ayarları varsayılana döndürür (iki tık). Dil, sohbetler, planlar ve kayıtlar kalır." })
 
   f.help = f:CreateFontString(nil, "OVERLAY")
   f.help:SetFontObject(buttonFontHighlight)
@@ -7637,8 +10347,10 @@ function Feat.helpSections()
     { L"Soruya eklemek", {
       L"Ekle: çantanın ya da bankanın tamamı, bütün karakterlerin ya da bir görevin tam metni (takip ettiğin görevler en üstte).",
       L"Çantadaki bir eşyaya Shift+tık: eşya kutuya düşer (\"bu bana iyi mi?\").",
+      L"Ekle > Müzayede sonuçları: müzayede penceresinde yaptığın aramanın ilk 20 sonucu statlarıyla gider; pencere açıkken eşya linkine fiyatı eklenir. Addon arama yapmaz, satın almaz.",
       L"Ekran ekle: o an ekranda açık olanın (yetenek ağacı, eşya, harita) görüntüsü soruyla gider; sağ tık kaldırır.",
       L"Hazır sorular: tek tıkla sorulur; kutudaki soruyu oradan kendi hazır sorun yapabilirsin.",
+      L"Hazır sorular > İfadeler: hazır İngilizce cümleler oyunun sohbet kutusuna doğru önekle (/p, /w...) yazılır; Enter'a sen basarsın. Mesajların yanındaki [?] kısaltmaları açıklar.",
     } },
     { L"Cevabın altındaki bağlantılar", {
       L"Haritada göster: işaret ve yön oku koyar. Görevi seç: görevi takibe alır, haritada açar.",
@@ -7653,7 +10365,9 @@ function Feat.helpSections()
       L"Zindan kartı: zindana girince önerilir (bosslar, tuzaklar, ganimet); /ai zindan <ad> ile de açılır.",
       L"Rehber: \"Rehber: ...\" diye sorarsan adımlar ekranın sağında liste olur (/ai rehber <hedef>).",
       L"Hatırlatıcı: \"20 olunca bana mount almayı hatırlat\" dersen zamanı gelince hatırlatır (/ai hatirlat).",
+      L"Para hedefi: \"90 altınım olunca binek almayı hatırlat\" dersen /ai hatirlat ilerlemeyi gösterir (Binek: 12a 40g / 90a, %14); hedefe ulaşınca hatırlatır.",
       L"Çeviri: gelen mesajların yanındaki [Çevir] Türkçeye çevirir; /cevir <Türkçe> İngilizcesini verir.",
+      L"Çevirinin yanındaki [Cevapla]: Claude en fazla 3 kısa İngilizce cevap önerir; tıklayınca sohbet kutusuna doğru önekle yazılır, Enter'a sen basarsın.",
     } },
     { L"Pencere", {
       L"Sağ üstteki - pencereyi ekranda küçük bir şeride çevirir; şeride tıklayınca geri gelir. Esc ya da x kapatır.",
@@ -7665,6 +10379,16 @@ function Feat.helpSections()
       L"/ai rehber <hedef>, hatirlat, zindan [ad], cubuk geri, yildiz, vazgec, bilgisayarda, buton (minimap simgesi).",
       L"/ai başka bir addon'la çakışırsa aynısı: /aisohbet ya da /claude.",
       L"/sor <soru>: oyunun sohbetinden sor. /cevir <metin>: İngilizceye çevir.",
+      L"/ai sozluk [terim]: kısaltma sözlüğü (lfm, oom, cc...).",
+      L"/ai yetenek: Claude'un yazdığı yetenek planı (yapılanlar, sıradaki); /ai yetenek sil siler.",
+      L"/ai simdi: zindan kartındaki sıradaki boss ve taktiği.",
+      L"/ai gri: satıcı açıkken gri eşyaları sat (en fazla 12, Geri Al sekmesinden geri alınabilir).",
+      L"/ai oneriler [sifirla]: bir daha gösterilmeyen öneri türleri (önerinin x'ine sağ tık kapatır).",
+      L"/ai sohbetozeti [guild|grup]: son guild / grup sohbetinin özeti (yalnız istenince).",
+      L"/ai noktalar: Claude'un verdiği son harita noktaları; tıklayınca yeniden işaretler.",
+      L"/ai farm: farm başlat / bitir (ganimet, saatlik para, satıcı ve müzayede değeri).",
+      L"/ai plan <süre>: o süreye sığan rehber planı (ör. /ai plan 2, /ai plan 90dk).",
+      L"/ai ozet: bu ve geçen oyun oturumunun özeti (seviye, XP, görev, para, ölüm).",
     } },
     { L"Bilgisayardaki uygulamada", {
       L"Model, web araması, cevap uzunluğu, sesli okuma ve sistem istemi uygulamanın penceresinde.",
@@ -8875,6 +11599,7 @@ local function createBottomBars()
     offerBar:SetBackdropBorderColor(1, 0.82, 0, 0.8)
   end
   local offerClose = makeButton(offerBar, "x", 24, offerDismiss)
+  offerClose:RegisterForClicks("LeftButtonUp", "RightButtonUp") -- right click: never show this kind again
   offerClose:SetPoint("RIGHT", -4, 0)
   local offerAskButton = makeButton(offerBar, L"Sor", 46, offerAsk)
   offerAskButton:SetPoint("RIGHT", offerClose, "LEFT", -2, 0)
@@ -8887,7 +11612,9 @@ local function createBottomBars()
   offerBar:EnableMouse(true)
   offerBar:SetScript("OnEnter", function()
     if offers[1] then
-      setStatus(L"Sorulacak: " .. offers[1].question, 1, 0.82, 0)
+      -- What a click asks (suggestions with their own action have no question), then the queue.
+      local q = offers[1].question and (L"Sorulacak: " .. offers[1].question .. "  ") or ""
+      setStatus(q .. Feat.offerQueueText(), 1, 0.82, 0)
     end
   end)
   offerBar:SetScript("OnLeave", function()
@@ -9050,12 +11777,32 @@ function ClaudeChat_Shot()
   end
 end
 
+-- Key bindings for the quick questions menu and the English phrase menu (out of combat only:
+-- they open the addon's own window, nothing else).
+function ClaudeChat_Quick()
+  if frame and not (InCombatLockdown and InCombatLockdown()) then
+    frame:Show()
+    showChat()
+    quickMenu()
+  end
+end
+
+function ClaudeChat_Phrases()
+  if frame and Feat.Phrase and not (InCombatLockdown and InCombatLockdown()) then
+    frame:Show()
+    showChat()
+    Feat.Phrase.menu()
+  end
+end
+
 -- Tuş atamaları ekranındaki adlar (oyunun varsayılan fontunda ğ, ş, ı yok).
 BINDING_HEADER_CLAUDECHAT = TITLE
 BINDING_NAME_CLAUDECHAT_TOGGLE = "Pencereyi aç / kapat"
 BINDING_NAME_CLAUDECHAT_FOCUS = "Aç ve soru yaz"
 BINDING_NAME_CLAUDECHAT_STOP = "Sesi durdur"
 BINDING_NAME_CLAUDECHAT_SHOT = "Ekran görüntüsüyle sor"
+BINDING_NAME_CLAUDECHAT_QUICK = "Soru menüsünü aç"
+BINDING_NAME_CLAUDECHAT_PHRASES = "Cümle menüsünü aç (sohbet)"
 
 ---------------------------------------------------------------------------
 -- Minimap simgesi
@@ -9192,6 +11939,78 @@ local function printStatus()
     count = count + 1
   end
   p(L"cevap bekleyen soru: " .. count)
+  p(safe(Feat.Sess.paceText) or L"seviye hızı: henüz ölçülmedi (bu oturumda 10 dakika ve biraz XP gerekir)")
+end
+
+-- Commands forgive Turkish letters and small typos: "hatırlat" = "hatirlat"; an unknown single word
+-- close to a command gets "did you mean ...?" instead of going to Claude.
+Feat.COMMANDS = { "yardim", "help", "durum", "status", "yildiz", "star", "ayarlar", "settings", "yeni", "new",
+  "temizle", "clear", "sus", "dur", "stop", "ekran", "screen", "test", "rehber", "guide", "hatirlat", "remind",
+  "cevir", "translate", "zindan", "dungeon", "vazgec", "cancel", "bilgisayarda", "oku", "read", "buton", "button",
+  "sozluk", "glossary", "yetenek", "talent", "ozet", "summary", "plan", "farm", "noktalar", "points", "sohbetozeti",
+  "chatsummary", "oneriler", "suggestions", "gri", "gray", "simdi", "now" }
+
+function Feat.fold(text)
+  local t = tostring(text or ""):lower()
+  for a, b in pairs({ ["ı"] = "i", ["İ"] = "i", ["ş"] = "s", ["Ş"] = "s", ["ğ"] = "g", ["Ğ"] = "g", ["ü"] = "u", ["Ü"] = "u",
+    ["ö"] = "o", ["Ö"] = "o", ["ç"] = "c", ["Ç"] = "c" }) do
+    t = t:gsub(a, b)
+  end
+  return t
+end
+
+-- Edit distance (small words only).
+function Feat.distance(a, b)
+  local prev = {}
+  for j = 0, #b do
+    prev[j] = j
+  end
+  for i = 1, #a do
+    local cur = { [0] = i }
+    for j = 1, #b do
+      cur[j] = math.min(prev[j] + 1, cur[j - 1] + 1, prev[j - 1] + (a:sub(i, i) == b:sub(j, j) and 0 or 1))
+    end
+    prev = cur
+  end
+  return prev[#b]
+end
+
+-- The closest command to a single word (distance 1-2, the word at least 4 letters), or nil.
+function Feat.nearCommand(word)
+  word = Feat.fold(word)
+  if #word < 4 or #word > 16 or word:find("[^%a]") then
+    return nil
+  end
+  local best, bestD
+  for _, c in ipairs(Feat.COMMANDS) do
+    local d = Feat.distance(word, c)
+    if d <= 2 and (not bestD or d < bestD) then
+      best, bestD = c, d
+    end
+  end
+  return best
+end
+
+-- /ai yardim <konu>: that help section in the chat (titles matched without case or Turkish letters).
+function Feat.helpTopic(topic)
+  local want = Feat.fold(strtrim(topic))
+  local titles = {}
+  for _, section in ipairs(Feat.helpSections()) do
+    titles[#titles + 1] = section[1]
+    if want ~= "" and Feat.fold(section[1]):find(want, 1, true) then
+      frame:Show()
+      showChat()
+      display("sys", "|cffffd200" .. section[1] .. "|r")
+      for _, line in ipairs(section[2]) do
+        display("sys", "  " .. line)
+      end
+      return true
+    end
+  end
+  frame:Show()
+  showChat()
+  display("sys", string.format(L"Böyle bir yardım konusu yok: %s. Konular: %s", topic, table.concat(titles, ", ")))
+  return false
 end
 
 -- /ai sağlayıcıdan bağımsız ana komut; /claude eski alışkanlık için, /sor doğrudan soru için.
@@ -9211,6 +12030,23 @@ SlashCmdList.CLAUDECHAT = function(msg)
   if lower == "yardim" or lower == "yardım" or lower == "help" then
     Feat.openHelp(true)
     return
+  end
+  local first, topic = msg:match("^(%S+)%s+(.+)$")
+  if first and (Feat.fold(first) == "yardim" or first:lower() == "help") then
+    Feat.helpTopic(topic) -- /ai yardim komutlar
+    return
+  end
+  -- Turkish letters in a one-word command: "/ai hatırlat" -> "/ai hatirlat" (also capitals).
+  if not msg:find("%s") then
+    local folded = Feat.fold(msg)
+    if folded ~= lower then
+      for _, c in ipairs(Feat.COMMANDS) do
+        if c == folded then
+          SlashCmdList.CLAUDECHAT(folded)
+          return
+        end
+      end
+    end
   end
   if lower == "durum" or lower == "status" then
     printStatus()
@@ -9268,6 +12104,48 @@ SlashCmdList.CLAUDECHAT = function(msg)
     Tr.toEnglish(rest or "")
     return
   end
+  local sub = (rest or ""):lower()
+  if (word == "yetenek" or word == "talent" or word == "talents")
+    and (sub == "" or sub == "sil" or sub == "delete" or sub == "clear") then
+    Feat.TalentPlan.command(sub) -- /ai yetenek [sil]; "/ai yetenek planı ..." is a question
+    return
+  end
+  if lower == "ozet" or lower == "özet" or lower == "summary" or lower == "session" then
+    Feat.Sess.command() -- /ai ozet: this and the last play session
+    return
+  end
+  if lower == "noktalar" or lower == "points" or lower == "waypoints" then
+    Feat.pointsHistory() -- /ai noktalar: the last map points, one click marks again
+    return
+  end
+  if word == "sohbetozeti" or word == "sohbetözeti" or word == "chatsummary" then
+    Feat.ChatLog.ask(rest) -- /ai sohbetozeti [guild|grup]
+    return
+  end
+  if word == "farm" then
+    Feat.Farm.command(rest) -- /ai farm: start / stop a farm run
+    return
+  end
+  if word == "oneriler" or word == "öneriler" or word == "suggestions" then
+    Feat.mutedCommand(rest) -- /ai oneriler [sifirla]
+    return
+  end
+  if lower == "simdi" or lower == "şimdi" or lower == "now" or lower == "sonraki" or lower == "next" then
+    Feat.Dungeon.show() -- /ai simdi: the next boss of the dungeon card
+    return
+  end
+  if lower == "gri" or lower == "grey" or lower == "gray" then
+    Feat.Grey.sell() -- /ai gri: sell gray items at an open vendor
+    return
+  end
+  if word == "plan" then
+    Feat.planFor(rest) -- /ai plan 2: a guide plan for the time the player has
+    return
+  end
+  if word == "sozluk" or word == "sözlük" or word == "glossary" then
+    Feat.Phrase.lookup(rest or "") -- /ai sozluk lfm
+    return
+  end
   if (word == "cubuk" or word == "çubuk" or word == "bar") and ((rest or ""):lower():find("^geri") or (rest or ""):lower():find("^undo")) then
     Feat.undoBar() -- /ai cubuk geri: son yetenek dizilimini geri al
     return
@@ -9308,6 +12186,14 @@ SlashCmdList.CLAUDECHAT = function(msg)
     print(TITLE .. L": minimap simgesi " .. (DB.hideButton and L"gizlendi (/ai buton ile geri gelir)." or L"gösteriliyor."))
     return
   end
+  -- One unknown word close to a command: a hint instead of a question to Claude.
+  local near = not msg:find("%s") and Feat.nearCommand(msg)
+  if near then
+    frame:Show()
+    showChat()
+    display("sys", string.format(L"Bilinmeyen komut: /ai %s. Bunu mu demek istedin: /ai %s? (Claude'a sormak için bir cümle yaz.)", msg, near))
+    return
+  end
   -- Sohbet kutusu kapandıktan sonra odağı kendi kutumuza almak için bir kare bekle.
   C_Timer.After(0, function()
     ask(msg)
@@ -9340,6 +12226,8 @@ function Feat.localize()
   BINDING_NAME_CLAUDECHAT_FOCUS = L(BINDING_NAME_CLAUDECHAT_FOCUS)
   BINDING_NAME_CLAUDECHAT_STOP = L(BINDING_NAME_CLAUDECHAT_STOP)
   BINDING_NAME_CLAUDECHAT_SHOT = L(BINDING_NAME_CLAUDECHAT_SHOT)
+  BINDING_NAME_CLAUDECHAT_QUICK = L(BINDING_NAME_CLAUDECHAT_QUICK)
+  BINDING_NAME_CLAUDECHAT_PHRASES = L(BINDING_NAME_CLAUDECHAT_PHRASES)
 end
 
 local function loadDB()

@@ -32,9 +32,12 @@ class Bridge : IDisposable
         // yazdığı hata metinleri de. Boşsa Türkçe (eski addon sürümleri göndermez).
         [JsonPropertyName("lang")] public string Lang { get; set; }
         // Yan istek türü (sohbete yazılmaz): "tr" = gelen mesajı oyuncunun diline (Lang),
-        // "tren" = oyuncunun yazdığını İngilizce sohbete çevir.
+        // "tren" = oyuncunun yazdığını İngilizce sohbete çevir, "cevap" = translate an incoming
+        // message and suggest up to three English replies (@yanit).
         [JsonPropertyName("kind")] public string Kind { get; set; }
         [JsonPropertyName("from")] public string From { get; set; }        // çevrilecek mesajı yazan
+        // "cevap": the chat the message came from (whisper, party, raid, instance, guild, officer, say, yell, channel).
+        [JsonPropertyName("ch")] public string Channel { get; set; }
         [JsonPropertyName("g")] public bool Guide { get; set; }            // rehber modu: @adim satırları istenir
         [JsonPropertyName("cn")] public string ChatName { get; set; }      // oyundaki sohbetin adı (oturum listesi için)
         [JsonPropertyName("death")] public string Death { get; set; }      // son ölümün kaydı ("neden öldüm?")
@@ -66,6 +69,8 @@ class Bridge : IDisposable
         public List<BarSlot> Bar { get; set; }     // eylem çubuğuna dizilecek yetenekler (yoksa null)
         public List<string> Follow { get; set; }   // cevabın altında tek tıkla sorulacak takip soruları (yoksa null)
         public List<TriageTag> Triage { get; set; } // quest log triage tags (@gorev; null if none)
+        public List<Reply> Replies { get; set; }   // "cevap": suggested English replies (@yanit; null if none)
+        public List<TalentStep> TalentPlan { get; set; } // talent plan steps (@yetenek; null if none)
         // Hafızası açık sohbette oturumun durumu (oyundaki Hafıza düğmesi): bağlam, özet sınırı
         // (0 = kapalı), bu cevaptan sonra özet başladı mı, oturumun özet sayısı ve son özetin
         // önceki/sonraki boyu (token). Tok 0 ise hiçbiri oyuna yazılmaz.
@@ -78,6 +83,21 @@ class Bridge : IDisposable
     }
 
     // Quest log triage: the quest's ID, its tag (now, later, group, drop) and a short reason.
+    // A talent plan step: at this level, this talent reaches this rank.
+    public class TalentStep
+    {
+        public int Level { get; set; }
+        public string Name { get; set; }
+        public int Rank { get; set; }
+    }
+
+    // A suggested reply for the chat: the English line and, for a Turkish player, its meaning.
+    public class Reply
+    {
+        public string Text { get; set; }
+        public string Meaning { get; set; }
+    }
+
     public class TriageTag
     {
         public int Id { get; set; }
@@ -319,12 +339,14 @@ class Bridge : IDisposable
                 }
                 var points = ExtractPoints(answer.Text, out string clean);
                 var steps = ExtractSteps(clean, out clean);
-                var reminders = ExtractReminders(clean, out clean);
+                var reminders = ExtractReminders(clean, out clean, req.Lang);
                 var macros = ExtractMacros(clean, out clean);
                 var bar = ExtractBar(clean, out clean);
                 // Yan isteklerde (çeviri, zindan kartı) @sor yok: çevrilen mesajdaki satıra dokunulmaz.
                 var follow = string.IsNullOrEmpty(req.Kind) ? ExtractFollow(clean, out clean) : new List<string>();
                 var triage = string.IsNullOrEmpty(req.Kind) ? ExtractTriage(clean, out clean) : new List<TriageTag>();
+                var replies = req.Kind == "cevap" ? ExtractReplies(clean, out clean) : new List<Reply>();
+                var talents = string.IsNullOrEmpty(req.Kind) ? ExtractTalentPlan(clean, out clean) : new List<TalentStep>();
                 stored = new StoredAnswer
                 {
                     Id = req.Id, Ok = true, Text = Format(clean, cfg.Ascii),
@@ -336,6 +358,8 @@ class Bridge : IDisposable
                     Bar = bar.Count > 0 ? bar : null,
                     Follow = follow.Count > 0 ? follow : null,
                     Triage = triage.Count > 0 ? triage : null,
+                    Replies = replies.Count > 0 ? replies : null,
+                    TalentPlan = talents.Count > 0 ? talents : null,
                 };
                 spoken = string.IsNullOrEmpty(req.Kind) ? Format(clean, false) : null; // çeviri sesli okunmaz
                 string memoryChat = req.Memory && string.IsNullOrEmpty(req.Kind) && !string.IsNullOrWhiteSpace(req.Chat) ? req.Chat.Trim() : null;
@@ -513,6 +537,12 @@ class Bridge : IDisposable
             quick.Web = false; // çeviri için arama gerekmez, hızlı olsun
             return await ClaudeClient.Ask(quick, Prompts.TranslateSystemFor(lang), Prompts.Translate(req), progress: progress, cancel: cancel, lang: lang);
         }
+        if (req.Kind == "cevap") // translate + suggest replies: quick, no web, no session
+        {
+            var quick = cfg.Copy();
+            quick.Web = false;
+            return await ClaudeClient.Ask(quick, Prompts.ReplySystemFor(lang), Prompts.Reply(req), progress: progress, cancel: cancel, lang: lang);
+        }
         if (req.Kind == "zindan") // zindan kartı: oturumsuz, web araması ayara göre
             return await ClaudeClient.Ask(cfg, Prompts.System(lang), Prompts.Dungeon(req), progress: progress, cancel: cancel, lang: lang);
         if (!string.IsNullOrEmpty(req.Kind))
@@ -619,7 +649,7 @@ class Bridge : IDisposable
     // "@hatirlat seviye 20 | metin", "@hatirlat bolge Stormwind City | metin", "@hatirlat dakika 30 | metin"
     static readonly Regex RemindLine = new(@"^[ \t>*•`-]*@hat[ıi]rlat\b.*$", RegexOptions.IgnoreCase | RegexOptions.Multiline | RegexOptions.CultureInvariant);
     static readonly Regex RemindParts = new(
-        @"^[ \t>*•`-]*@hat[ıi]rlat\b[ \t]*:?[ \t]*(?<kind>seviye|level|b[öo]lge|zone|dakika|minute|min)\b[ \t]*(?<value>[^|]*?)[ \t]*\|(?<text>.*)$",
+        @"^[ \t>*•`-]*@hat[ıi]rlat\b[ \t]*:?[ \t]*(?<kind>seviye|level|b[öo]lge|zone|dakika|minute|min|para|money|gold)\b[ \t]*(?<value>[^|]*?)[ \t]*\|(?<text>.*)$",
         RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
 
     public static List<Step> ExtractSteps(string text, out string clean)
@@ -649,7 +679,38 @@ class Bridge : IDisposable
         return steps;
     }
 
-    public static List<Reminder> ExtractReminders(string text, out string clean)
+    // A money amount in copper: "90a", "1a 50g", "75g 20b" (altın, gümüş, bakır) or "90g",
+    // "1g 50s", "20c" (gold, silver, copper); words (altın/gold...) too; a bare number is gold.
+    // "g" alone is gümüş when there is an a or b, gold when there is an s or c; otherwise the
+    // request's language decides (Turkish: gümüş). 0 when it cannot be read.
+    public static long ParseMoney(string text, string lang = null)
+    {
+        string t = (text ?? "").ToLowerInvariant().Replace(",", " ").Replace("altın", "a").Replace("altin", "a").Replace("gümüş", "gu")
+            .Replace("gumus", "gu").Replace("bakır", "b").Replace("bakir", "b").Replace("gold", "go").Replace("silver", "s").Replace("copper", "c");
+        var parts = Regex.Matches(t, @"(\d+)\s*(gu|go|[agbsc])?");
+        if (parts.Count == 0 || Regex.Replace(t, @"(\d+)\s*(gu|go|[agbsc])?|[\s.]", "") != "") return 0;
+        bool tr = parts.Any(m => m.Groups[2].Value is "a" or "b" or "gu");
+        bool en = parts.Any(m => m.Groups[2].Value is "s" or "c" or "go");
+        if (!tr && !en) tr = !Locale.IsEn(lang);
+        long total = 0;
+        foreach (Match m in parts)
+        {
+            if (!long.TryParse(m.Groups[1].Value, out long n) || n > 10_000_000) return 0;
+            string u = m.Groups[2].Value;
+            long unit = u switch
+            {
+                "a" or "go" => 10000,
+                "gu" or "s" => 100,
+                "b" or "c" => 1,
+                "g" => tr && !en ? 100 : 10000,
+                _ => 10000,
+            };
+            total += n * unit;
+        }
+        return total > 0 && total <= 100_000_000_000 ? total : 0;
+    }
+
+    public static List<Reminder> ExtractReminders(string text, out string clean, string lang = null)
     {
         var list = new List<Reminder>();
         clean = RemindLine.Replace((text ?? "").Replace("\r", ""), m =>
@@ -668,6 +729,12 @@ class Bridge : IDisposable
             {
                 if (int.TryParse(value, out int minutes) && minutes is > 0 and <= 1440)
                     list.Add(new Reminder { When = "time", Value = minutes.ToString(), Text = body });
+            }
+            else if (kind is "para" or "money" or "gold")
+            {
+                long copper = ParseMoney(value, lang); // the addon gets copper
+                if (copper > 0)
+                    list.Add(new Reminder { When = "money", Value = copper.ToString(), Text = body });
             }
             else if (value != "")
             {
@@ -845,6 +912,73 @@ class Bridge : IDisposable
         return list;
     }
 
+    // ---- Talent plan ------------------------------------------------------------------
+
+    // "@yetenek 10 Improved Aspect of the Hawk 1", "- @yetenek: 11 | Improved Aspect of the Hawk | 2",
+    // "@yetenek 12 Endurance Training (Rank 1)"
+    static readonly Regex TalentLine = new(@"^[ \t>*•`-]*@yetenek\b[ \t]*:?[ \t]*(?<rest>.*)$", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+    static readonly Regex TalentParts = new(@"^(?<lv>\d{1,3})\s*[|:,.-]?\s*(?<name>.*?)\s*[|,:-]?\s*\(?(?:rank|rütbe|rutbe)?\s*(?<r>\d{1,2})\)?\s*\.?$",
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+    public const int MaxTalentSteps = 51;
+
+    // Talent plan lines are taken out of the answer (broken ones too). The addon checks every
+    // name against the game's talents. Level 1-100, rank 1-9, a name; the first step for a level
+    // wins; at most 51 (levels 10-60).
+    public static List<TalentStep> ExtractTalentPlan(string text, out string clean)
+    {
+        var list = new List<TalentStep>();
+        var keep = new List<string>();
+        foreach (var line in (text ?? "").Replace("\r", "").Split('\n'))
+        {
+            var m = TalentLine.Match(line);
+            if (!m.Success)
+            {
+                keep.Add(line);
+                continue;
+            }
+            var p = TalentParts.Match(Regex.Replace(m.Groups["rest"].Value, @"[`*""“”]", "").Trim());
+            if (!p.Success || !int.TryParse(p.Groups["lv"].Value, out int lv) || !int.TryParse(p.Groups["r"].Value, out int rank)) continue;
+            string name = LineText(p.Groups["name"].Value, 60).Trim('\'', ' ', '.', ',', ':', '-');
+            if (name == "" || lv is < 1 or > 100 || rank is < 1 or > 9 || list.Count >= MaxTalentSteps || list.Any(x => x.Level == lv)) continue;
+            list.Add(new TalentStep { Level = lv, Name = name, Rank = rank });
+        }
+        clean = Tidy(string.Join("\n", keep));
+        return list.OrderBy(x => x.Level).ToList();
+    }
+
+    // ---- Suggested replies ("cevap") -------------------------------------------------
+
+    // "@yanit Sure, inv me | Tabii, davet et", "- @yanıt: `On my way!`"
+    static readonly Regex ReplyLine = new(@"^[ \t>*•`-]*@yan[ıi]t\b[ \t]*:?[ \t]*(?<r>.*)$", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+    // A WoW chat line is at most 255 bytes; the addon adds "/w Name " in front.
+    public const int MaxReplies = 3, ReplyChars = 180, ReplyMeaning = 100;
+
+    // Reply lines are taken out of the answer (extra ones too); what is left is the translation.
+    // The English text is before the first |, the optional meaning after it. Quotes and format
+    // marks are dropped, the same reply twice counts once.
+    public static List<Reply> ExtractReplies(string text, out string clean)
+    {
+        var list = new List<Reply>();
+        var keep = new List<string>();
+        foreach (var line in (text ?? "").Replace("\r", "").Split('\n'))
+        {
+            var m = ReplyLine.Match(line);
+            if (!m.Success)
+            {
+                keep.Add(line);
+                continue;
+            }
+            var parts = m.Groups["r"].Value.Split('|', 2);
+            string t = LineText(parts[0], 400).Trim('"', '“', '”', ' ');
+            if (t.Length > ReplyChars) t = t[..ReplyChars].TrimEnd();
+            string meaning = parts.Length > 1 ? LineText(parts[1], ReplyMeaning).Trim('"', '“', '”', '(', ')', ' ') : "";
+            if (t != "" && list.Count < MaxReplies && !list.Any(x => string.Equals(x.Text, t, StringComparison.OrdinalIgnoreCase)))
+                list.Add(new Reply { Text = t, Meaning = meaning == "" ? null : meaning });
+        }
+        clean = Tidy(string.Join("\n", keep));
+        return list;
+    }
+
     // Satır içi metin: | ve biçim işaretleri olmadan, tek boşluklu, kısaltılmış.
     static string LineText(string s, int max)
     {
@@ -991,6 +1125,26 @@ class Bridge : IDisposable
                 foreach (var t in a.Triage.Take(MaxTriage))
                     sb.Append("{ id = ").Append(t.Id).Append(", tag = ").Append(Lua(t.Tag))
                       .Append(", note = ").Append(Lua(cfg.Ascii ? ToAscii(t.Note ?? "") : t.Note ?? "")).Append(" }, ");
+                sb.Append('}');
+            }
+            if (a.TalentPlan is { Count: > 0 })
+            {
+                // Talent plan: level, the talent's name as written (the addon matches it), rank.
+                sb.Append(", tp = { ");
+                foreach (var t in a.TalentPlan.Take(MaxTalentSteps))
+                    sb.Append("{ lv = ").Append(t.Level).Append(", n = ").Append(Lua(t.Name)).Append(", r = ").Append(t.Rank).Append(" }, ");
+                sb.Append('}');
+            }
+            if (a.Replies is { Count: > 0 })
+            {
+                // Suggested replies: the addon puts the English text into the chat box on a click.
+                sb.Append(", rp = { ");
+                foreach (var r in a.Replies.Take(MaxReplies))
+                {
+                    sb.Append("{ t = ").Append(Lua(cfg.Ascii ? ToAscii(r.Text) : r.Text));
+                    if (!string.IsNullOrEmpty(r.Meaning)) sb.Append(", m = ").Append(Lua(cfg.Ascii ? ToAscii(r.Meaning) : r.Meaning));
+                    sb.Append(" }, ");
+                }
                 sb.Append('}');
             }
             if (a.Follow is { Count: > 0 })
@@ -1270,6 +1424,11 @@ Writing rules:
             sb.AppendLine();
             sb.AppendLine(T(TriageRule, TriageRuleEn));
         }
+        if (WantsTalentPlan(req.Question))
+        {
+            sb.AppendLine();
+            sb.AppendLine(T(TalentPlanRule, TalentPlanRuleEn));
+        }
         // Rehber modunda adımlar yeter; oyunda "Takip soruları" kapalıysa (nf) da gitmez.
         if (!req.Guide && !req.NoFollow)
         {
@@ -1278,6 +1437,37 @@ Writing rules:
         }
         return sb.ToString();
     }
+
+    // The talent plan rule goes only with questions about talents (also the talent watcher's
+    // question "N unspent talent points..."), not with every question.
+    public static bool WantsTalentPlan(string question)
+    {
+        string q = (question ?? "").ToLowerInvariant();
+        return q.Contains("yetenek") || q.Contains("talent") || q.Contains("build") || q.Contains("spec");
+    }
+
+    // Talent plan: Bridge.ExtractTalentPlan -> mailbox "tp" -> the addon (Feat.TalentPlan).
+    const string TalentPlanRule =
+@"YETENEK PLANI (yalnız oyuncu yetenek puanlarını nasıl dağıtacağını sorarsa ya da bir yetenek planı/build isterse; oyuncu bu satırları görmez, addon planı kaydeder ve her puanda sıradakini söyler):
+Cevabın en sonuna plandaki her yetenek puanı için seviye sırasıyla bir satır ekle:
+@yetenek <seviye> <yeteneğin oyundaki adı> <o puandan sonraki rütbesi>
+Örnek: @yetenek 11 Improved Aspect of the Hawk 2
+- Yetenek puanı 10. seviyede başlar, her seviyede bir puan: 10'dan 60'a kadar en fazla 51 satır; oyuncu başka bir seviyeye kadar isterse oraya kadar.
+- Adı oyunun yetenek ağacındaki gibi yaz (OYUN BAĞLAMI'ndaki istemci dilinde); rütbe o yeteneğin o seviyedeki toplam rütbesi (aynı yeteneğe ikinci puan: 2).
+- Oyuncunun şimdiye kadar verdiği puanları (OYUN BAĞLAMI'ndaki Yetenekler satırı) planın başında koru.
+- Normal metinde planı kısaca özetle (hangi ağaç, neden, önemli seviyeler); satırları metinde tekrar sayma.
+- Anahtar kelime @yetenek her dilde aynen kalır. Plan istenmediyse hiç ekleme.";
+
+    const string TalentPlanRuleEn =
+@"TALENT PLAN (only if the player asks how to spend talent points or asks for a talent plan / build; the player does not see these lines, the addon saves the plan and names the next talent at every point):
+Add one line per talent point of the plan at the very end of your answer, in level order:
+@yetenek <level> <the talent's name as in the game> <its rank after that point>
+Example: @yetenek 11 Improved Aspect of the Hawk 2
+- Talent points start at level 10, one per level: at most 51 lines from 10 to 60; up to another level if the player asks for that.
+- Write the name as in the game's talent tree (in the client language from the GAME CONTEXT); the rank is the talent's total rank at that level (a second point in the same talent: 2).
+- Keep the points the player has already spent (the Talents line in the GAME CONTEXT) at the start of the plan.
+- Sum up the plan briefly in the normal text (which tree, why, key levels); do not list the lines again in the text.
+- Write the keyword @yetenek exactly like this in every language. If no plan was asked for, add none.";
 
     // Takip soruları: oyunda cevabın altında tek tıkla sorulan bağlantılar (Bridge.ExtractFollow).
     const string FollowRule =
@@ -1472,7 +1662,9 @@ Cevabın en sonuna şu satırlardan birini ekle, addon zamanı gelince hatırlat
 @hatirlat seviye <N> | <cevap dilinde kısa hatırlatma metni>
 @hatirlat bolge <oyundaki bölge adı> | <cevap dilinde kısa hatırlatma metni>
 @hatirlat dakika <N> | <cevap dilinde kısa hatırlatma metni>
-@hatirlat, seviye, bolge ve dakika kelimeleri her dilde aynen kalır.
+@hatirlat para <miktar> | <cevap dilinde kısa hedef adı>
+(para = karakterin parası bu miktara ulaşınca; miktar 90a, 1a 50g, 75g gibi: a altın, g gümüş, b bakır. Addon ilerlemeyi gösterir: ""Binek: 12a 40g / 90a, %14"". Hedef adı 1-3 kelime olsun, ör. Binek.)
+@hatirlat, seviye, bolge, dakika ve para kelimeleri her dilde aynen kalır.
 Cevabında hatırlatmayı kurduğunu tek cümleyle söyle. İstenmediyse hiç ekleme.";
 
     // Anahtar kelimeler (seviye, bolge, dakika) ayrıştırıcının okuduğu biçimde, Türkçe kalır.
@@ -1482,8 +1674,9 @@ Add one of these lines at the very end of your answer, the addon reminds the pla
 @hatirlat seviye <N> | <short reminder text in the answer language>
 @hatirlat bolge <zone name as in the game> | <short reminder text in the answer language>
 @hatirlat dakika <N> | <short reminder text in the answer language>
-(seviye = when the player reaches level N, bolge = when the player enters that zone, dakika = in N minutes.)
-Write @hatirlat and the keywords seviye, bolge and dakika exactly like this in every language; do not translate them.
+@hatirlat para <amount> | <short goal name in the answer language>
+(seviye = when the player reaches level N, bolge = when the player enters that zone, dakika = in N minutes, para = when the character's money reaches the amount; the amount like 90g, 1g 50s, 75s: g gold, s silver, c copper. The addon shows the progress: ""Mount: 12g 40s / 90g, 14%"". Keep the goal name to 1-3 words, e.g. Mount.)
+Write @hatirlat and the keywords seviye, bolge, dakika and para exactly like this in every language; do not translate them.
 In your answer say in one sentence that you set the reminder. If it was not asked for, do not add any.";
 
     // Çeviri: oyun sohbetine uygun, kısa ve tek satır.
@@ -1514,6 +1707,73 @@ You know the game terms and abbreviations (such as LF, LFG, LFM, WTS, WTB, inc, 
             return $"Translate the following in-game chat message into English{(who == null ? "" : $" (from: {who})")}. Write abbreviations so that they are clear in English, and expand them very briefly in parentheses if needed. If the message is already in English, briefly write what it means.\n\nMESSAGE: " + req.Question;
         string from = who == null ? "" : $" (yazan: {who})";
         return $"Şu oyun içi sohbet mesajını Türkçeye çevir{from}. Kısaltmaları Türkçede anlaşılır yaz, gerekirse parantez içinde çok kısa aç. Mesaj zaten Türkçeyse anlamını kısaca yaz.\n\nMESAJ: " + req.Question;
+    }
+
+    // "cevap": translate an incoming chat message and suggest replies the player can send.
+    public const string ReplySystem =
+@"Sen World of Warcraft oyuncularına oyun içi sohbette yardım eden bir çevirmensin.
+Gelen mesajı çevirir ve oyuncunun gönderebileceği kısa İngilizce cevaplar önerirsin. Yalnız istenen biçimde yazarsın: önsöz, açıklama, tırnak yok.
+Oyun terimlerini ve kısaltmalarını (LF, LFG, LFM, WTS, WTB, inc, oom, brb, afk, ty, np, gz, CC, DPS, tank, heal, pull, wipe, ninja gibi) bilirsin.";
+
+    public const string ReplySystemEn =
+@"You are a translator who helps World of Warcraft players in in-game chat.
+You translate an incoming message and suggest short English replies the player can send. You write only the requested format: no preface, explanation or quotes.
+You know the game terms and abbreviations (such as LF, LFG, LFM, WTS, WTB, inc, oom, brb, afk, ty, np, gz, CC, DPS, tank, heal, pull, wipe, ninja).";
+
+    public static string ReplySystemFor(string lang) => Locale.IsEn(lang) ? ReplySystemEn : ReplySystem;
+
+    // Channel names the addon sends in "ch".
+    static string ChannelName(string ch, bool en) => (ch ?? "").ToLowerInvariant() switch
+    {
+        "whisper" => en ? "whisper" : "fısıltı",
+        "party" => en ? "party" : "grup",
+        "raid" => "raid",
+        "instance" => en ? "instance group" : "zindan grubu",
+        "guild" => "guild",
+        "officer" => en ? "guild officers" : "guild subayları",
+        "say" => en ? "say (nearby)" : "yakındakiler (say)",
+        "yell" => en ? "yell" : "bağırma (yell)",
+        "channel" => en ? "public channel (the reply goes as a whisper)" : "genel kanal (cevap fısıltıyla gider)",
+        _ => en ? "chat" : "sohbet",
+    };
+
+    // First line: the translation into the player's language; then at most 3 "@yanit" lines.
+    // The keyword is the same in both languages (Bridge.ExtractReplies).
+    public static string Reply(Bridge.Request req)
+    {
+        bool en = Locale.IsEn(req.Lang);
+        string who = string.IsNullOrWhiteSpace(req.From) ? null : req.From.Trim();
+        string me = string.IsNullOrWhiteSpace(req.Context) ? null : req.Context.Trim();
+        var sb = new StringBuilder();
+        if (en)
+        {
+            sb.AppendLine("A message came to the player in the game's chat. Translate it and suggest replies the player can send.");
+            sb.AppendLine($"From: {who ?? "unknown"}. Chat: {ChannelName(req.Channel, true)}.");
+            if (me != null) sb.AppendLine("The player: " + me);
+            sb.AppendLine("Format (write nothing else):");
+            sb.AppendLine("Line 1: the message in English, one line (abbreviations spelled out briefly in parentheses if needed; if it is already English, what it means).");
+            sb.AppendLine("Then at most 3 lines: @yanit <a short, natural English reply the player could type in chat>");
+            sb.AppendLine("- Make the replies different (for example yes / no / a question back) and fit them to the player (level, class, zone, group).");
+            sb.AppendLine("- At most 120 characters each, the way WoW players write in chat; common abbreviations are fine. No | character.");
+            sb.AppendLine("- Write @yanit exactly like this (a fixed keyword, do not translate it). If no reply makes sense (an advert, a system text), write none.");
+            sb.AppendLine("Example: @yanit Sure, inv me please");
+            sb.AppendLine();
+            sb.Append("MESSAGE: ").Append(req.Question);
+            return sb.ToString();
+        }
+        sb.AppendLine("Oyuncuya oyunun sohbetinde bir mesaj geldi. Mesajı çevir ve oyuncunun gönderebileceği cevaplar öner.");
+        sb.AppendLine($"Yazan: {who ?? "bilinmiyor"}. Kanal: {ChannelName(req.Channel, false)}.");
+        if (me != null) sb.AppendLine("Oyuncu: " + me);
+        sb.AppendLine("Biçim (başka hiçbir şey yazma):");
+        sb.AppendLine("1. satır: mesajın Türkçesi, tek satır (kısaltmalar gerekirse parantez içinde kısaca açık; mesaj zaten Türkçeyse anlamı).");
+        sb.AppendLine("Sonra en fazla 3 satır: @yanit <oyuncunun sohbete yazabileceği kısa, doğal İngilizce cevap> | <Türkçe anlamı>");
+        sb.AppendLine("- Cevaplar birbirinden farklı olsun (ör. evet / hayır / karşı soru) ve oyuncuya uysun (seviye, sınıf, bölge, grup).");
+        sb.AppendLine("- Her İngilizce cevap en fazla 120 harf, WoW oyuncularının sohbette yazdığı gibi; yaygın kısaltmalar olur. Cevabın içinde | olmasın.");
+        sb.AppendLine("- Anahtar kelimeyi (@yanit) aynen böyle yaz, çevirme. Cevap anlamsızsa (reklam, sistem yazısı) hiç yazma.");
+        sb.AppendLine("Örnek: @yanit Sure, inv me please | Tabii, davet et lütfen");
+        sb.AppendLine();
+        sb.Append("MESAJ: ").Append(req.Question);
+        return sb.ToString();
     }
 
     // Sistem istemi kullanıcı tarafından değiştirilebilir; bu kural her soruda gider.
