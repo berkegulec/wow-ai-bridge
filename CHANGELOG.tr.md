@@ -6,6 +6,8 @@ Oyundaki addon'un (**AI Sohbet**) ve Windows uygulamasının (**WoW AI Bridge**)
 
 ### Yeni
 
+- **Mola hatırlatıcısı.** Ayarlar → *Mola hatırlatıcısı* (varsayılan kapalı; 45, 60, 90 ya da 120 dakikada bir): o kadar oynayınca ekranın ortasında ve sohbette kısa bir hatırlatma çıkar. Dövüşteyken bekler.
+
 - **Guild / grup sohbeti özeti.** Son guild, subay, grup, raid ve zindan grubu sohbet satırları bellekte tutulur (en fazla 60, yalnız bu oturum; kaydedilmez, kendiliğinden gönderilmez). `/ai sohbetozeti` (isteğe bağlı `guild` ya da `grup`) ya da *Hazır sorular*daki yeni satır Claude'dan kısa bir özet ister: kim ne istiyor, seni ilgilendiren bir şey var mı (davet, soru, ilan, buluşma).
 
 - **Harita noktaları geçmişi.** `/ai noktalar` Claude'un herhangi bir sohbette verdiği son 10 harita noktasını en yenisi üstte listeler; her satır cevabın kendi *Haritada göster* bağlantısı, tek tıkla yeniden işaretler (eskisi gibi ilgili görevi de seçer).

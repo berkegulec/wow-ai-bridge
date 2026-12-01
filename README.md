@@ -50,6 +50,7 @@ This is an unofficial fan project. It is not affiliated with or endorsed by Bliz
 - **Session summary.** Each play session is recorded per character (levels, XP, quests turned in, net money, deaths); at the next login a quiet suggestion offers Claude's comment on the last session, and `/ai summary` shows this and the last session.
 - **Leveling pace.** XP per hour this session and the time to the next level go with the context and show in `/ai status`.
 - **Farm report.** `/ai farm` starts and ends a farm run: loot per item, net money and money per hour, vendor and auction value, and Claude's take on a click.
+- **Break reminder.** Optional (Settings), off by default.
 - **Where you left off.** After a break, get a short recap of what you were doing.
 - **Separate chats with memory.** Each in-game chat can be one real, continuing assistant session that remembers the whole conversation. When the session gets long (150k tokens by default, about 30 questions; set it in **Settings → Memory summary**) it is summarized in the background with Claude Code's `/compact` and the chat goes on from the summary. The app shows each chat's context size, and so does the Memory button in game ("Memory: 55%", with the sizes in its hint); you can open a copy of the session on the PC.
 - **Read aloud, post to group, copy.** Links under every answer.

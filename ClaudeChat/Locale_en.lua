@@ -887,4 +887,8 @@ ns.EN = {
   ["Sohbeti kısaca özetle (%d satır): kim ne istiyor, beni ilgilendiren bir şey var mı (davet, soru, ilan, buluşma)?"] = "Briefly sum up the chat (lines: %d): who wants what, is there anything for me (an invite, a question, an ad, a meeting)?",
   ["Guild / grup sohbetini özetle (%d satır)"] = "Sum up guild / group chat (lines: %d)",
   ["/ai sohbetozeti [guild|grup]: son guild / grup sohbetinin özeti (yalnız istenince)."] = "/ai chatsummary [guild|group]: a summary of the last guild / group chat (only when asked).",
+  ["Mola zamanı: %d dakikadır oynuyorsun. Biraz su iç, gözlerini dinlendir."] = "Break time: you have been playing for %d minutes. Drink some water, rest your eyes.",
+  ["%d dakikada bir"] = "every %d minutes",
+  ["Mola hatırlatıcısı"] = "Break reminder",
+  ["Seçilen süre kadar oynayınca ekranın ortasında ve sohbette kısa bir mola hatırlatması. Varsayılan kapalı. Dövüşte beklenir."] = "After you have played for the chosen time, a short break reminder in the middle of the screen and in the chat. Off by default. It waits while you are in combat.",
 }

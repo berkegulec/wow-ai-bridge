@@ -6291,6 +6291,47 @@ function Feat.ChatLog.start()
   end)
 end
 
+-- Break reminder (off by default; Settings): after every DB.breakEvery minutes of play, one line in
+-- the middle of the screen and in the chat. In combat it waits for the next check.
+Feat.Break = { CHOICES = { 0, 45, 60, 90, 120 } }
+
+function Feat.Break.tick()
+  local every = tonumber(DB.breakEvery) or 0
+  if every <= 0 then
+    Feat.Break.since = time() -- counting starts when it is turned on
+    return
+  end
+  if InCombatLockdown and InCombatLockdown() then
+    return
+  end
+  local played = time() - (Feat.Break.since or time())
+  if played >= every * 60 then
+    Feat.Break.since = time()
+    local text = string.format(L"Mola zamanı: %d dakikadır oynuyorsun. Biraz su iç, gözlerini dinlendir.", math.floor(played / 60))
+    Tr.print("|cffffd200" .. text .. "|r")
+    if UIErrorsFrame then
+      pcall(UIErrorsFrame.AddMessage, UIErrorsFrame, text, 1, 0.82, 0)
+    end
+  end
+end
+
+function Feat.Break.label()
+  local every = tonumber(DB.breakEvery) or 0
+  return every > 0 and string.format(L"%d dakikada bir", every) or L"Kapalı"
+end
+
+function Feat.Break.step(step)
+  local list, current = Feat.Break.CHOICES, 1
+  for i, v in ipairs(list) do
+    if v == (tonumber(DB.breakEvery) or 0) then
+      current = i
+    end
+  end
+  local v = list[(current - 1 + step) % #list + 1]
+  DB.breakEvery = v > 0 and v or nil
+  Feat.Break.since = time()
+end
+
 function Feat.Sess.start()
   local S = Feat.Sess
   S.begin()
@@ -8526,6 +8567,12 @@ function Feat.start()
   if Feat.ChatLog then
     safe(Feat.ChatLog.start) -- guild / group chat lines in memory for /ai sohbetozeti
   end
+  if Feat.Break then
+    Feat.Break.since = time()
+    C_Timer.NewTicker(60, function()
+      safe(Feat.Break.tick) -- break reminder (off unless set)
+    end)
+  end
 end
 
 end -- 0.6 özellikleri
@@ -8694,6 +8741,17 @@ Feat.SETTINGS = {
         set = function(on)
           DB.answerLinks = on
           renderSession()
+        end,
+      },
+      {
+        kind = "cycle",
+        label = "Mola hatırlatıcısı",
+        help = "Seçilen süre kadar oynayınca ekranın ortasında ve sohbette kısa bir mola hatırlatması. Varsayılan kapalı. Dövüşte beklenir.",
+        get = function()
+          return Feat.Break.label()
+        end,
+        set = function(step)
+          Feat.Break.step(step)
         end,
       },
       {
