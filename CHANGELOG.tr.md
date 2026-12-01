@@ -6,6 +6,8 @@ Oyundaki addon'un (**AI Sohbet**) ve Windows uygulamasının (**WoW AI Bridge**)
 
 ### Yeni
 
+- **Önerilerde "bu türü bir daha gösterme".** Öneriyi kapatan x'e sağ tıklarsan o tür (zar, grup rolü, bir bekçi, dinlenme yerleri...) bir daha önerilmez; sol tık yine yalnız kapatır. `/ai oneriler` kapatılan türleri listeler, `/ai oneriler sifirla` hepsini geri açar.
+
 - **Cesede mi, ruh şifacısına mı?** Ruhunu bırakınca bir öneri sorar: "Ruh hâlindesin: cesede mi koşayım, ruh şifacısına mı?". Ölüyken her soruyla bir durum satırı gider: ruh hâlinde misin, cesedin bu haritada nerede ve sen neredesin, ruh şifacısı seviyende neye mal olur (10. seviyeye kadar bedava; sonra diriliş hastalığı ve %25 dayanıklılık kaybı). Dirilince kalkar.
 
 - **İki yeni tuş ataması.** Oyun menüsü → Ayarlar → Tuş Atamaları → AddOns → AI Sohbet: *Soru menüsünü aç* ve *Cümle menüsünü aç (sohbet)* (dövüş dışında).

@@ -912,4 +912,10 @@ ns.EN = {
   ["ruh şifacısıyla dirilmek: bu seviyede bedava (hastalık yok)"] = "spirit healer: free at this level (no sickness)",
   ["Ruh hâlindesin: cesede mi koşayım, ruh şifacısına mı?"] = "You are a ghost: corpse run or spirit healer?",
   ["Ruh hâlindeyim. Cesedime koşayım mı, ruh şifacısından mı dirileyim? Uzaklığa, seviyeme ve dayanıklılığıma göre kısa söyle."] = "I am a ghost. Should I run back to my corpse or take the spirit healer? Answer briefly from the distance, my level and my durability.",
+  ["Bu tür öneri bir daha gösterilmeyecek. Geri açmak için: /ai oneriler sifirla"] = "This kind of suggestion will not show again. To bring it back: /ai suggestions reset",
+  ["Kapatılan bütün öneri türleri yeniden açıldı."] = "All muted kinds of suggestions are back on.",
+  ["Kapatılmış öneri türü yok. (Öneriyi kapatan x'e sağ tıklarsan o tür bir daha gösterilmez.)"] = "No muted kinds of suggestions. (Right-click the x that closes a suggestion and that kind will not show again.)",
+  ["Bir daha gösterilmeyen öneri türleri: "] = "Muted kinds of suggestions: ",
+  [". Geri açmak için: /ai oneriler sifirla"] = ". To bring them back: /ai suggestions reset",
+  ["/ai oneriler [sifirla]: bir daha gösterilmeyen öneri türleri (önerinin x'ine sağ tık kapatır)."] = "/ai suggestions [reset]: muted kinds of suggestions (right-click a suggestion's x to mute it).",
 }

@@ -4312,8 +4312,15 @@ end
 -- extra: soruyla bağlama eklenecek bilgi. run: soru sormak yerine çalışır (ör. zindan kartı).
 -- quiet: oyuncunun yapmadığı bir şeyden doğan öneri (bekçiler); şeritte "Kaldığın yer"
 -- önerisinin önüne geçmez, onun arkasına girer.
+-- The kind of a suggestion key, for "do not show this again": "roll12-" -> roll, "reward123" ->
+-- reward, "watch-talent" stays, "inn<place>" -> inn.
+function Feat.offerKind(key)
+  key = tostring(key or "")
+  return key:match("^watch%-%a+") or (key:sub(1, 3) == "inn" and "inn") or key:match("^%a+") or key
+end
+
 local function offer(key, text, question, extra, run, quiet)
-  if DB.offers == false then
+  if DB.offers == false or (DB.mutedOffers and DB.mutedOffers[Feat.offerKind(key)]) then
     return
   end
   for i = #offers, 1, -1 do
@@ -4357,9 +4364,40 @@ local function offerAsk()
   end
 end
 
-local function offerDismiss()
-  table.remove(offers, 1)
+-- x: dismiss; right click on x: never show this kind again (/ai oneriler sifirla brings them back).
+local function offerDismiss(_, mouse)
+  local o = table.remove(offers, 1)
+  if o and mouse == "RightButton" then
+    DB.mutedOffers = DB.mutedOffers or {}
+    local kind = Feat.offerKind(o.key)
+    DB.mutedOffers[kind] = o.text or kind
+    for i = #offers, 1, -1 do
+      if Feat.offerKind(offers[i].key) == kind then
+        table.remove(offers, i)
+      end
+    end
+    setStatus(L"Bu tür öneri bir daha gösterilmeyecek. Geri açmak için: /ai oneriler sifirla", 1, 0.82, 0)
+  end
   updateOfferBar()
+end
+
+-- /ai oneriler: the muted suggestion kinds; /ai oneriler sifirla: show them all again.
+function Feat.mutedCommand(arg)
+  arg = strtrim(tostring(arg or "")):lower()
+  frame:Show()
+  showChat()
+  if arg == "sifirla" or arg == "sıfırla" or arg == "reset" then
+    DB.mutedOffers = nil
+    display("sys", L"Kapatılan bütün öneri türleri yeniden açıldı.")
+    return
+  end
+  local list = {}
+  for kind, example in pairs(DB.mutedOffers or {}) do
+    list[#list + 1] = type(example) == "string" and utf8sub(example, 50) or kind
+  end
+  table.sort(list)
+  display("sys", #list == 0 and L"Kapatılmış öneri türü yok. (Öneriyi kapatan x'e sağ tıklarsan o tür bir daha gösterilmez.)"
+    or (L"Bir daha gösterilmeyen öneri türleri: " .. table.concat(list, "; ") .. L". Geri açmak için: /ai oneriler sifirla"))
 end
 
 local function questTitle(questID)
@@ -9548,6 +9586,7 @@ function Feat.helpSections()
       L"/sor <soru>: oyunun sohbetinden sor. /cevir <metin>: İngilizceye çevir.",
       L"/ai sozluk [terim]: kısaltma sözlüğü (lfm, oom, cc...).",
       L"/ai yetenek: Claude'un yazdığı yetenek planı (yapılanlar, sıradaki); /ai yetenek sil siler.",
+      L"/ai oneriler [sifirla]: bir daha gösterilmeyen öneri türleri (önerinin x'ine sağ tık kapatır).",
       L"/ai sohbetozeti [guild|grup]: son guild / grup sohbetinin özeti (yalnız istenince).",
       L"/ai noktalar: Claude'un verdiği son harita noktaları; tıklayınca yeniden işaretler.",
       L"/ai farm: farm başlat / bitir (ganimet, saatlik para, satıcı ve müzayede değeri).",
@@ -10739,6 +10778,7 @@ local function createBottomBars()
     offerBar:SetBackdropBorderColor(1, 0.82, 0, 0.8)
   end
   local offerClose = makeButton(offerBar, "x", 24, offerDismiss)
+  offerClose:RegisterForClicks("LeftButtonUp", "RightButtonUp") -- right click: never show this kind again
   offerClose:SetPoint("RIGHT", -4, 0)
   local offerAskButton = makeButton(offerBar, L"Sor", 46, offerAsk)
   offerAskButton:SetPoint("RIGHT", offerClose, "LEFT", -2, 0)
@@ -11173,6 +11213,10 @@ SlashCmdList.CLAUDECHAT = function(msg)
   end
   if word == "farm" then
     Feat.Farm.command(rest) -- /ai farm: start / stop a farm run
+    return
+  end
+  if word == "oneriler" or word == "öneriler" or word == "suggestions" then
+    Feat.mutedCommand(rest) -- /ai oneriler [sifirla]
     return
   end
   if word == "plan" then
