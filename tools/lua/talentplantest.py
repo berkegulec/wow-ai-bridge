@@ -182,11 +182,46 @@ check("/ai yetenek says the names could not be checked", since(n):find("adlar de
 
 -- WoW Forever: no talent list; points spent per tree from GetSpecializationInfo's 7th value
 GetNumTalentTabs, GetTalentInfo, GetNumTalents = nil, nil, nil
-GetSpecializationInfo = function(i) local spent = { 1, 0, 0 } return 100 + i, "Tree" .. i, "", 0, "DAMAGER", 1, spent[i] end
+GetSpecializationInfo = function(i) return 100 + i, "Tree" .. i, "", 0, "DAMAGER", 1, 5 end
 n = #lines()
 SlashCmdList.CLAUDECHAT("yetenek")
 shown = since(n)
-check("Forever: done estimated from points spent", shown:find("1 yapıldı.", 1, true) and shown:find("Yapılanlar harcanan puan sayısından tahmin edildi", 1, true), shown)
+check("Forever without C_Traits: nothing marked done (the 7th value is not trusted)", shown:find("0 yapıldı.", 1, true) and not shown:find("tahmin edildi", 1, true), shown)
+C_ClassTalents = { GetActiveConfigID = function() return 1 end }
+C_Traits = { GetConfigInfo = function() return { treeIDs = { 9 } } end,
+  GetTreeCurrencyInfo = function() return { { quantity = 0, spent = 1 } } end }
+n = #lines()
+SlashCmdList.CLAUDECHAT("yetenek")
+shown = since(n)
+check("Forever with C_Traits: done estimated from the points spent", shown:find("1 yapıldı.", 1, true) and shown:find("Yapılanlar harcanan puan sayısından tahmin edildi", 1, true), shown)
+C_ClassTalents, C_Traits = nil, nil
+-- WoW Forever as read in game: a tiered talent API (GetMaxTalentTier, GetTalentTierInfo,
+-- C_SpecializationInfo.GetTalentInfo({ tier, column }) as a table)
+local grid = { { "Improved Aspect of the Hawk", "Endurance Training", "Thick Hide" }, { "Efficiency", "Improved Concussive Shot" } }
+local picked = { 2, 0 } -- tier 1: column 2 (Endurance Training); tier 2: none
+GetMaxTalentTier = function() return 2 end
+GetTalentTierInfo = function(tier) return true, picked[tier] end
+C_SpecializationInfo = { GetActiveSpecGroup = function() return 1 end,
+  GetTalentInfo = function(q) local n = grid[q.tier] and grid[q.tier][q.column] if n then return { name = n, selected = picked[q.tier] == q.column } end end }
+answer(ask("yetenek planı ver"), { { lv = 10, n = "Endurance Training", r = 1 }, { lv = 25, n = "Efficiency", r = 1 }, { lv = 30, n = "Nope", r = 1 } })
+local fplan = DB.talentPlan[key]
+check("Forever tiers: plan checked against the tier talents (unknown one skipped)", fplan and #fplan.steps == 2 and not fplan.unchecked
+  and fplan.steps[1].tab == 1 and fplan.steps[1].i == 2 and fplan.steps[2].tab == 2, fplan and #fplan.steps)
+n = #lines()
+SlashCmdList.CLAUDECHAT("yetenek")
+shown = since(n)
+check("Forever tiers: the chosen talent is done, the next is Efficiency", shown:find("1 yapıldı.", 1, true) and shown:find("sıradaki:|r seviye 25: Efficiency 1", 1, true)
+  and not shown:find("tahmin edildi", 1, true), shown)
+ask("Sırada ne var?")
+check("Forever tiers: talents taken in the context", ctx():find("alınan yetenekler: Endurance Training", 1, true) and not ctx():find("ağaçlar", 1, true), ctx():match("Yetenekler:[^\n]*"))
+-- the multi-value form (GetTalentInfoBySpecialization) when the table form gives nothing
+C_SpecializationInfo = { GetTalentInfo = function() return nil end }
+GetTalentInfoBySpecialization = function(spec, tier, column) local nm = grid[tier] and grid[tier][column] if nm then return tier * 10 + column, nm, "tex", picked[tier] == column end end
+picked = { 2, 1 }
+n = #lines()
+SlashCmdList.CLAUDECHAT("yetenek")
+check("Forever tiers, multi-value form: both steps done", since(n):find("2 yapıldı.", 1, true), since(n))
+GetMaxTalentTier, GetTalentTierInfo, C_SpecializationInfo, GetTalentInfoBySpecialization = nil, nil, nil, nil
 
 log(failed == 0 and "all passed" or (failed .. " FAILED"))
 return table.concat(out, "\n")
