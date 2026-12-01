@@ -879,4 +879,7 @@ ns.EN = {
   ["Farm bitti: Claude değerlendirsin mi?"] = "Farm run over: want Claude's take?",
   ["Farm oturumumu değerlendir: saatlik kazancım iyi mi, bu seviyede daha verimli ne yapabilirim, topladıklarımı satıcıya mı müzayedeye mi satayım?"] = "Assess my farm run: is my money per hour good, what could I do more efficiently at this level, and should I vendor or auction what I collected?",
   ["/ai farm: farm başlat / bitir (ganimet, saatlik para, satıcı ve müzayede değeri)."] = "/ai farm: start / end a farm run (loot, money per hour, vendor and auction value).",
+  ["Claude henüz haritada bir yer göstermedi."] = "Claude has not shown a place on the map yet.",
+  ["Son harita noktaları (en yenisi üstte, %d / %d); tıklayınca yeniden işaretlenir:"] = "Last map points (newest first, %d of %d); click one to mark it again:",
+  ["/ai noktalar: Claude'un verdiği son harita noktaları; tıklayınca yeniden işaretler."] = "/ai points: the last map points Claude gave; click one to mark it again.",
 }

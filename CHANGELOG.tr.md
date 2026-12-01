@@ -6,6 +6,8 @@ Oyundaki addon'un (**AI Sohbet**) ve Windows uygulamasının (**WoW AI Bridge**)
 
 ### Yeni
 
+- **Harita noktaları geçmişi.** `/ai noktalar` Claude'un herhangi bir sohbette verdiği son 10 harita noktasını en yenisi üstte listeler; her satır cevabın kendi *Haritada göster* bağlantısı, tek tıkla yeniden işaretler (eskisi gibi ilgili görevi de seçer).
+
 - **Farm raporu.** `/ai farm` bir farm başlatır, yeniden `/ai farm` (ya da `/ai farm bitir`) bitirir. Sürerken kendi ganimet satırların eşya başına sayılır (başkalarınınki sayılmaz), `/reload`'da kaybolmaz. Sonunda sohbete süre, net para ve saatlik para, eşyalar da satıcı değeri ve müzayede aramalarında görüldüyse müzayede değeriyle yazılır; bir öneri Claude'un yorumunu sunar ("saatlik kazancım iyi mi, satıcıya mı müzayedeye mi?").
 
 - **Seviye hızı.** Bir oturumda 10 dakika ve biraz XP'den sonra *Ayrıntılı karakter bilgisi* ile bir "Seviye hızı" satırı gider: bu oturumda saatte yaklaşık kaç XP aldığın, sıradaki seviyeye ne kadar kaldığı ve bu hızla ne kadar süreceği (dinlenme bonusu varken notuyla). "20 olmama ne kadar var?" sorusu gerçek bir tahminle cevaplanır. `/ai durum` aynı satırı gösterir.

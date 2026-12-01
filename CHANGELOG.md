@@ -6,6 +6,8 @@ Changes to the in-game addon (**AI Chat**) and the Windows app (**WoW AI Bridge*
 
 ### Added
 
+- **Map points history.** `/ai points` (`/ai noktalar`) lists the last 10 map points Claude gave in any chat, newest first; each line is the answer's own *Show on map* link, so one click marks it again (and selects the related quest, as before).
+
 - **Farm report.** `/ai farm` starts a farm run and `/ai farm` again (or `/ai farm stop`) ends it. While it runs, your own loot lines are counted per item (other players' loot is ignored), and the run survives a `/reload`. At the end the chat shows the minutes, your net money and money per hour, and the items with their vendor value and, if your auction searches showed them, their auction value; a suggestion offers Claude's take ("is this good money per hour, vendor or auction?").
 
 - **Leveling pace.** After 10 minutes and some XP in a session, a "Leveling pace" line goes with *Detailed character info*: about how much XP per hour you made this session, how much is left to the next level and how long that takes at this pace (with a note while rested XP lasts). So "when will I hit 20?" gets a real estimate. `/ai status` shows the same line.

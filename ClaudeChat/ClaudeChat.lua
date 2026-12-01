@@ -6179,6 +6179,40 @@ function Feat.Farm.start()
   end)
 end
 
+-- /ai noktalar: the last map points Claude gave (in any chat, newest first), each a link that
+-- marks it on the map again (the answer's own "wp" link, so the related quest comes along).
+Feat.POINTS_SHOW = 10
+function Feat.pointsHistory()
+  local list = {}
+  for _, session in ipairs(DB.sessions or {}) do
+    for _, e in ipairs(session.history or {}) do
+      for i, p in ipairs(type(e.p) == "table" and e.p or {}) do
+        list[#list + 1] = { e = e, i = i, p = p }
+      end
+    end
+  end
+  table.sort(list, function(a, b)
+    if a.e.n ~= b.e.n then
+      return (a.e.n or 0) > (b.e.n or 0)
+    end
+    return a.i < b.i
+  end)
+  frame:Show()
+  showChat()
+  if #list == 0 then
+    display("sys", L"Claude henüz haritada bir yer göstermedi.")
+    return
+  end
+  display("sys", string.format(L"Son harita noktaları (en yenisi üstte, %d / %d); tıklayınca yeniden işaretlenir:", math.min(#list, Feat.POINTS_SHOW), #list))
+  for k = 1, math.min(#list, Feat.POINTS_SHOW) do
+    local x = list[k]
+    local label = (x.p.label and x.p.label ~= "") and x.p.label or x.p.map
+    messages:AddMessage(" ") -- a blank line between link lines keeps each one reachable
+    messages:AddMessage("    " .. actionLink("wp", x.e.n, x.i, string.format(L"Haritada göster: %s  (%s %.0f, %.0f)", label,
+      tostring(x.p.map), tonumber(x.p.x) or 0, tonumber(x.p.y) or 0)))
+  end
+end
+
 function Feat.Sess.start()
   local S = Feat.Sess
   S.begin()
@@ -9154,6 +9188,7 @@ function Feat.helpSections()
       L"/sor <soru>: oyunun sohbetinden sor. /cevir <metin>: İngilizceye çevir.",
       L"/ai sozluk [terim]: kısaltma sözlüğü (lfm, oom, cc...).",
       L"/ai yetenek: Claude'un yazdığı yetenek planı (yapılanlar, sıradaki); /ai yetenek sil siler.",
+      L"/ai noktalar: Claude'un verdiği son harita noktaları; tıklayınca yeniden işaretler.",
       L"/ai farm: farm başlat / bitir (ganimet, saatlik para, satıcı ve müzayede değeri).",
       L"/ai plan <süre>: o süreye sığan rehber planı (ör. /ai plan 2, /ai plan 90dk).",
       L"/ai ozet: bu ve geçen oyun oturumunun özeti (seviye, XP, görev, para, ölüm).",
@@ -10745,6 +10780,10 @@ SlashCmdList.CLAUDECHAT = function(msg)
   end
   if lower == "ozet" or lower == "özet" or lower == "summary" or lower == "session" then
     Feat.Sess.command() -- /ai ozet: this and the last play session
+    return
+  end
+  if lower == "noktalar" or lower == "points" or lower == "waypoints" then
+    Feat.pointsHistory() -- /ai noktalar: the last map points, one click marks again
     return
   end
   if word == "farm" then

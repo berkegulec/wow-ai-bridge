@@ -65,6 +65,7 @@ Oyuna tuş gönderilmez, oyunun belleği okunmaz, ekran okunmaz. Blizzard'ın bu
 - **Oturum özeti:** her oyun oturumu karakter başına kaydedilir (seviye, XP, teslim edilen görev, net para, ölüm); sonraki girişte sessiz bir öneri geçen oturumu Claude'a yorumlatmayı önerir, `/ai ozet` bu ve geçen oturumu gösterir.
 - **Seviye hızı:** bu oturumdaki saatlik XP ve sıradaki seviyeye kalan süre bağlamla gider, `/ai durum`'da görünür.
 - **Farm raporu:** `/ai farm` farmı başlatır ve bitirir: eşya başına ganimet, net ve saatlik para, satıcı ve müzayede değeri; tek tıkla Claude'un yorumu.
+- **Harita noktaları geçmişi:** `/ai noktalar` Claude'un verdiği son 10 harita noktasını listeler, tek tıkla yeniden işaretler.
 - **Kaldığın yer:** 15 dakikadan uzun aradan sonra oyuna girince öneri şeridinde "Kaldığın yer: ... Özet ister misin?" çıkar; **Sor** derse önceki oturumun son olayları ve rehberin sıradaki adımı soruyla gider. `/reload`da çıkmaz.
 - **Zindan kartı:** zindana girince öneri şeridi kartı önerir; kart ekranın solunda durur (sürüklenebilir): özet, bosslar ve taktikleri, tuzaklar, sınıfına değerli ganimet, defterindeki zindan görevleri, ipucu. Kart bir kez hazırlanır ve saklanır, sonra hemen açılır; **Yenile** yeniden sorar, **Sohbette sor** ayrıntılı rehberi sohbette ister. `/ai zindan` (bulunduğun zindan), `/ai zindan <ad>`, `/ai zindan yenile`.
 - **Hazır sorular:** tek tıkla sorulan hazır sorular. Kutuya yazdığın bir soruyu menüden kendi hazır sorun yapabilirsin; silmek için üstüne sağ tık.
