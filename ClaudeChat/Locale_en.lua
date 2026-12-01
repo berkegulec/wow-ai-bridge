@@ -918,4 +918,6 @@ ns.EN = {
   ["Bir daha gösterilmeyen öneri türleri: "] = "Muted kinds of suggestions: ",
   [". Geri açmak için: /ai oneriler sifirla"] = ". To bring them back: /ai suggestions reset",
   ["/ai oneriler [sifirla]: bir daha gösterilmeyen öneri türleri (önerinin x'ine sağ tık kapatır)."] = "/ai suggestions [reset]: muted kinds of suggestions (right-click a suggestion's x to mute it).",
+  ["Böyle bir yardım konusu yok: %s. Konular: %s"] = "No such help topic: %s. Topics: %s",
+  ["Bilinmeyen komut: /ai %s. Bunu mu demek istedin: /ai %s? (Claude'a sormak için bir cümle yaz.)"] = "Unknown command: /ai %s. Did you mean /ai %s? (To ask Claude, write a sentence.)",
 }

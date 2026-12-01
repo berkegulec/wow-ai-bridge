@@ -60,6 +60,7 @@ This is an unofficial fan project. It is not affiliated with or endorsed by Bliz
 - **Cancel, progress, notifications.** Cancel a pending question, see "searching the web..." while it happens, and get a small notification when an answer arrives while the window is closed.
 - **Self-test.** `/ai test` checks everything that can only be checked in game and sends the report to the app.
 - **Starred answers.** Star and tag any answer ("farm, macro"); a separate Starred window lets you search, filter by tag and jump back to the chat.
+- **Forgiving commands.** Turkish letters and small typos in `/ai` commands are understood or answered with "Did you mean ...?"; `/ai help <topic>` shows one help section.
 - **Window.** Help opens in its own window (the **?** button or `/ai yardim`), not in the chat. Flat, resizable chat window (down to 400×260; the chat list hides itself when the window is narrow). Settings open in their own window (one or two columns depending on its width, a short explanation for each setting); the game's Esc > Options > AddOns list has an AI Chat page with buttons that open it, the chat window and help. The minimize button turns the window into a small draggable strip on screen that shows "thinking...", "New answer" and suggestions; click it to bring the window back.
 
 ## Whispers (separate addon)

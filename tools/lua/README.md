@@ -43,6 +43,7 @@ They need Python 3 and a Lua 5.1 DLL. By default they use the one that ships wit
 | `bindtest.py ClaudeChat.lua` | Key bindings on `addonharness.py`: every `<Binding>` in `Bindings.xml` calls a defined `ClaudeChat_*` function and has a name without ğ / ş / ı (the game's font) and an English text; the quick questions and phrase bindings open their menus, nothing in combat. |
 | `ghosttest.py ClaudeChat.lua` | Ghost (`Feat.Ghost`) on `addonharness.py`: the "Durum:" line while dead (released or not, corpse and player position, the spirit healer cost by level), none while alive, the missing corpse API; `PLAYER_ALIVE` as a ghost offers corpse run or spirit healer, `PLAYER_UNGHOST` drops it, a normal resurrection offers nothing; English. |
 | `mutetest.py ClaudeChat.lua` | Muting suggestion kinds (`Feat.offerKind`, `offerDismiss`, `/ai oneriler`) on `addonharness.py`: left click on the bar's x only closes, right click mutes the kind (`roll3-` and `roll2-` alike), drops the shown ones of that kind and keeps other kinds, a muted kind is not offered again, the list, reset; English. |
+| `cmdtest.py ClaudeChat.lua` | Command tolerance (`Feat.fold`, `Feat.nearCommand`, `Feat.helpTopic`) on `addonharness.py`: one-word commands with Turkish letters or capitals, "did you mean" for a close unknown word (nothing asked), far words and sentences to Claude, `/ai yardim <konu>` sections and the topic list; English. |
 | `memtest.py ClaudeChat.lua` | Memory context in game: the `tok`/`lim`/`cmp`/`sums` fields of an answer turn into the Memory button's percentage, its hint, and one chat line when a summary starts and one when it is done (Turkish and English sizes); a finished summary drops the chat's sent-gear mark (`session.gear`). |
 | `blockedtest.py ClaudeChat.lua` | Blocked actions ("Interface action failed"): the addon and function the game blames go into `DB.blocked` (last 10) and one chat line per addon and function. |
 | `loctest.py ClaudeChat.lua Locale_en.lua` | English interface: every translation key (`L"..."` and the file-level tables, slot and quality names) has an English text in `Locale_en.lua`, no unused keys, `%s`/`%d` and color codes match (a literal `%%` may move), no Turkish letters left in English. `--eksik` prints the missing keys as Lua lines to paste. |
@@ -90,4 +91,5 @@ python tools\lua\breaktest.py ClaudeChat\ClaudeChat.lua
 python tools\lua\bindtest.py ClaudeChat\ClaudeChat.lua
 python tools\lua\ghosttest.py ClaudeChat\ClaudeChat.lua
 python tools\lua\mutetest.py ClaudeChat\ClaudeChat.lua
+python tools\lua\cmdtest.py ClaudeChat\ClaudeChat.lua
 ```

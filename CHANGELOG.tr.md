@@ -6,6 +6,8 @@ Oyundaki addon'un (**AI Sohbet**) ve Windows uygulamasının (**WoW AI Bridge**)
 
 ### Yeni
 
+- **Hataya dayanıklı komutlar ve yardım konuları.** Tek kelimelik komutlar Türkçe harflerle ve büyük harfle de çalışır (`/ai hatırlat`, `/ai ÖZET`). Bir komuta çok yakın bilinmeyen tek kelime (`/ai hatirla`) Claude'a gitmez, "Bunu mu demek istedin: /ai hatirlat?" der; cümleler yine Claude'a gider. `/ai yardim <konu>` (ör. `komutlar`) o yardım bölümünü sohbete yazar; bilinmeyen konuda konuları sayar.
+
 - **Önerilerde "bu türü bir daha gösterme".** Öneriyi kapatan x'e sağ tıklarsan o tür (zar, grup rolü, bir bekçi, dinlenme yerleri...) bir daha önerilmez; sol tık yine yalnız kapatır. `/ai oneriler` kapatılan türleri listeler, `/ai oneriler sifirla` hepsini geri açar.
 
 - **Cesede mi, ruh şifacısına mı?** Ruhunu bırakınca bir öneri sorar: "Ruh hâlindesin: cesede mi koşayım, ruh şifacısına mı?". Ölüyken her soruyla bir durum satırı gider: ruh hâlinde misin, cesedin bu haritada nerede ve sen neredesin, ruh şifacısı seviyende neye mal olur (10. seviyeye kadar bedava; sonra diriliş hastalığı ve %25 dayanıklılık kaybı). Dirilince kalkar.

@@ -11119,6 +11119,77 @@ local function printStatus()
   p(safe(Feat.Sess.paceText) or L"seviye hızı: henüz ölçülmedi (bu oturumda 10 dakika ve biraz XP gerekir)")
 end
 
+-- Commands forgive Turkish letters and small typos: "hatırlat" = "hatirlat"; an unknown single word
+-- close to a command gets "did you mean ...?" instead of going to Claude.
+Feat.COMMANDS = { "yardim", "help", "durum", "status", "yildiz", "star", "ayarlar", "settings", "yeni", "new",
+  "temizle", "clear", "sus", "dur", "stop", "ekran", "screen", "test", "rehber", "guide", "hatirlat", "remind",
+  "cevir", "translate", "zindan", "dungeon", "vazgec", "cancel", "bilgisayarda", "oku", "read", "buton", "button",
+  "sozluk", "glossary", "yetenek", "talent", "ozet", "summary", "plan", "farm", "noktalar", "points", "sohbetozeti",
+  "chatsummary", "oneriler", "suggestions" }
+
+function Feat.fold(text)
+  local t = tostring(text or ""):lower()
+  for a, b in pairs({ ["ı"] = "i", ["İ"] = "i", ["ş"] = "s", ["Ş"] = "s", ["ğ"] = "g", ["Ğ"] = "g", ["ü"] = "u", ["Ü"] = "u",
+    ["ö"] = "o", ["Ö"] = "o", ["ç"] = "c", ["Ç"] = "c" }) do
+    t = t:gsub(a, b)
+  end
+  return t
+end
+
+-- Edit distance (small words only).
+function Feat.distance(a, b)
+  local prev = {}
+  for j = 0, #b do
+    prev[j] = j
+  end
+  for i = 1, #a do
+    local cur = { [0] = i }
+    for j = 1, #b do
+      cur[j] = math.min(prev[j] + 1, cur[j - 1] + 1, prev[j - 1] + (a:sub(i, i) == b:sub(j, j) and 0 or 1))
+    end
+    prev = cur
+  end
+  return prev[#b]
+end
+
+-- The closest command to a single word (distance 1-2, the word at least 4 letters), or nil.
+function Feat.nearCommand(word)
+  word = Feat.fold(word)
+  if #word < 4 or #word > 16 or word:find("[^%a]") then
+    return nil
+  end
+  local best, bestD
+  for _, c in ipairs(Feat.COMMANDS) do
+    local d = Feat.distance(word, c)
+    if d <= 2 and (not bestD or d < bestD) then
+      best, bestD = c, d
+    end
+  end
+  return best
+end
+
+-- /ai yardim <konu>: that help section in the chat (titles matched without case or Turkish letters).
+function Feat.helpTopic(topic)
+  local want = Feat.fold(strtrim(topic))
+  local titles = {}
+  for _, section in ipairs(Feat.helpSections()) do
+    titles[#titles + 1] = section[1]
+    if want ~= "" and Feat.fold(section[1]):find(want, 1, true) then
+      frame:Show()
+      showChat()
+      display("sys", "|cffffd200" .. section[1] .. "|r")
+      for _, line in ipairs(section[2]) do
+        display("sys", "  " .. line)
+      end
+      return true
+    end
+  end
+  frame:Show()
+  showChat()
+  display("sys", string.format(L"Böyle bir yardım konusu yok: %s. Konular: %s", topic, table.concat(titles, ", ")))
+  return false
+end
+
 -- /ai sağlayıcıdan bağımsız ana komut; /claude eski alışkanlık için, /sor doğrudan soru için.
 -- Alt komutların Türkçesi ve İngilizcesi ikisi de çalışır (arayüz dili ne olursa olsun).
 SLASH_CLAUDECHAT1 = "/ai"
@@ -11136,6 +11207,23 @@ SlashCmdList.CLAUDECHAT = function(msg)
   if lower == "yardim" or lower == "yardım" or lower == "help" then
     Feat.openHelp(true)
     return
+  end
+  local first, topic = msg:match("^(%S+)%s+(.+)$")
+  if first and (Feat.fold(first) == "yardim" or first:lower() == "help") then
+    Feat.helpTopic(topic) -- /ai yardim komutlar
+    return
+  end
+  -- Turkish letters in a one-word command: "/ai hatırlat" -> "/ai hatirlat" (also capitals).
+  if not msg:find("%s") then
+    local folded = Feat.fold(msg)
+    if folded ~= lower then
+      for _, c in ipairs(Feat.COMMANDS) do
+        if c == folded then
+          SlashCmdList.CLAUDECHAT(folded)
+          return
+        end
+      end
+    end
   end
   if lower == "durum" or lower == "status" then
     printStatus()
@@ -11265,6 +11353,14 @@ SlashCmdList.CLAUDECHAT = function(msg)
     DB.hideButton = not DB.hideButton
     placeMinimapButton()
     print(TITLE .. L": minimap simgesi " .. (DB.hideButton and L"gizlendi (/ai buton ile geri gelir)." or L"gösteriliyor."))
+    return
+  end
+  -- One unknown word close to a command: a hint instead of a question to Claude.
+  local near = not msg:find("%s") and Feat.nearCommand(msg)
+  if near then
+    frame:Show()
+    showChat()
+    display("sys", string.format(L"Bilinmeyen komut: /ai %s. Bunu mu demek istedin: /ai %s? (Claude'a sormak için bir cümle yaz.)", msg, near))
     return
   end
   -- Sohbet kutusu kapandıktan sonra odağı kendi kutumuza almak için bir kare bekle.
