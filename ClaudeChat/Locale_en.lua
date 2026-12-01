@@ -985,4 +985,5 @@ ns.EN = {
   ["Gruba / raide yaz"] = "Post to group / raid",
   ["Guild'e yaz"] = "Post to guild",
   ["(Yazmak için iki kez seçilir: ilki yalnız hazırlar.)"] = "(Posting takes two picks: the first one only prepares it.)",
+  ["Satıcıda gri eşya satma (/ai gri), meslek planı, zindanda sıradaki boss (/ai simdi), ehlileştirme sorusu, Aspect bekçisi, görev zinciri önerisi, ayarlarda Varsayılanlar."] = "Selling gray items (/ai gray), profession plan, next dungeon boss (/ai now), taming question, Aspect watcher, quest chain suggestion, Defaults in settings.",
 }

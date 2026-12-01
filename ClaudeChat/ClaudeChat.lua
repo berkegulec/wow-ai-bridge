@@ -6742,6 +6742,7 @@ function Feat.newsLines()
     L"Öneriler: zar danışmanı, grup rolü, tehlikeli hedef, ruh hâli; x'e sağ tık o türü kapatır (/ai oneriler).",
     L"İpucunda görev hedefi, guild/grup sohbeti özeti (/ai sohbetozeti), mola hatırlatıcısı (Ayarlar), yeni tuş atamaları.",
     L"Komutlar Türkçe harfle de çalışır; /ai yardim <konu> tek bölümü gösterir.",
+    L"Satıcıda gri eşya satma (/ai gri), meslek planı, zindanda sıradaki boss (/ai simdi), ehlileştirme sorusu, Aspect bekçisi, görev zinciri önerisi, ayarlarda Varsayılanlar.",
   }
 end
 
