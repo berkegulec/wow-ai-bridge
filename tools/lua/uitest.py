@@ -28,6 +28,7 @@ setmetatable(G, { __index = function(_, k)
   if type(k) == "string" and k:match("^[A-Z]") and not k:match("^ClaudeChat") then return loose end
 end })
 NUM_BAG_SLOTS, NUM_BANKBAGSLOTS, MAX_ACCOUNT_MACROS, MAX_CHARACTER_MACROS = 4, 7, 120, 18
+NUM_TOTAL_EQUIPPED_BAG_SLOTS = 4
 function strtrim(s) return (tostring(s or ""):gsub("^%s+", ""):gsub("%s+$", "")) end
 function wipe(t) for k in pairs(t) do t[k] = nil end return t end
 tinsert = table.insert
@@ -342,6 +343,23 @@ local gh = find(ClaudeChatHelp, function(c) return c._kind == "Button" and c._te
 gh:Click()
 check("GitHub'ı kopyala: adres kopyalama kutusunda", ClaudeChatCopy and ClaudeChatCopy:IsShown() and ClaudeChatCopy.text == "https://github.com/berkegulec/wow-ai-bridge")
 ClaudeChatCopy:Hide()
+
+-- /ai test: the report goes into the help window, the chat gets one summary line
+local beforeTest = #(chat._lines or {})
+rawset(K, "usedSlots", 3)
+local okTest, errTest = pcall(SlashCmdList.CLAUDECHAT, "test")
+if not okTest then log("HATA  /ai test: " .. tostring(errTest)) end
+ClaudeChatHelp.scroll:SetSize(500, 380)
+local reportText = ClaudeChatHelp.text:GetText() or ""
+local summary
+for i = beforeTest + 1, #(chat._lines or {}) do
+  if chat._lines[i]:find("sınaması ayrı pencerede", 1, true) then summary = true end
+end
+check("/ai test: rapor kendi penceresinde, sohbete özet", okTest and ClaudeChatHelp:IsShown() and reportText:find("tamam", 1, true)
+  and not reportText:find("Başlarken", 1, true) and summary and (#chat._lines - beforeTest) <= 8)
+SlashCmdList.CLAUDECHAT("yardim")
+check("yardım yeniden yardımı gösterir", (ClaudeChatHelp.text:GetText() or ""):find("Başlarken", 1, true) ~= nil)
+SlashCmdList.CLAUDECHAT("yardim")
 SlashCmdList.CLAUDECHAT("yeni")
 local hintLine
 for _, l in ipairs(chat._lines or {}) do if l:find("addon:claudechat:help", 1, true) then hintLine = l end end

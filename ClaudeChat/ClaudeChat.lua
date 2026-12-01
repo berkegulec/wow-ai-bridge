@@ -4615,6 +4615,20 @@ function Feat.Watch.readAmmo()
   ammo = type(ammo) == "string" and ammo or nil
   -- hunter: azalan/eksik cephane yalnız avcıya önerilir (savaşçı, haydut yay/tüfeği çekmek için taşır)
   local state = { need = need, count = 0, name = ammo and ammo:match("%[(.-)%]") or nil, hunter = class == "HUNTER" }
+  if not ammo then
+    -- WoW Forever'da cephane yuvaya takılmaz, sadaktan/çantadan kullanılır: çantalardaki
+    -- (sadak dahil) oklar/mermiler sayılır. Silaha uyan tür varsa o, yoksa öbür tür (uymuyor).
+    local kinds = W.bagAmmo()
+    local fit = need == "any" and (kinds.arrow.count >= kinds.bullet.count and kinds.arrow or kinds.bullet) or kinds[need]
+    local other = need == "arrow" and kinds.bullet or need == "bullet" and kinds.arrow or nil
+    state.bag = true
+    if fit and fit.count > 0 then
+      state.count, state.name = fit.count, fit.name
+    elseif other and other.count > 0 then
+      state.count, state.name, state.mismatch = other.count, other.name, true
+    end
+    return state
+  end
   if ammo then
     state.count = tonumber((W.call("GetInventoryItemCount", "player", 0))) or 0
     local r = W.itemInfo(ammo)
@@ -4624,6 +4638,48 @@ function Feat.Watch.readAmmo()
     end
   end
   return state
+end
+
+-- Çantalardaki (sadak ve cephane kesesi dahil) ok ve mermiler: tür başına toplam adet ve en
+-- büyük yığının adı. Cephane sınıfı 6; alt sınıf 2 ok, 3 mermi.
+function Feat.Watch.bagAmmo()
+  local W = Feat.Watch
+  local kinds = { arrow = { count = 0 }, bullet = { count = 0 } }
+  local numSlots = (C_Container and C_Container.GetContainerNumSlots) or _G.GetContainerNumSlots
+  local itemInfo = C_Container and C_Container.GetContainerItemInfo
+  if type(numSlots) ~= "function" then
+    return kinds
+  end
+  for bag = 0, (NUM_TOTAL_EQUIPPED_BAG_SLOTS or NUM_BAG_SLOTS or 4) do
+    local ok, n = pcall(numSlots, bag)
+    for slot = 1, (ok and tonumber(n) or 0) do
+      local link, count
+      if type(itemInfo) == "function" then
+        local okInfo, info = pcall(itemInfo, bag, slot)
+        if okInfo and type(info) == "table" then
+          link, count = info.hyperlink, info.stackCount
+        end
+      elseif type(_G.GetContainerItemInfo) == "function" then
+        local okInfo, _, c, _, _, _, _, l = pcall(_G.GetContainerItemInfo, bag, slot)
+        if okInfo then
+          link, count = l, c
+        end
+      end
+      if type(link) == "string" then
+        local r = W.itemInfo(link)
+        local kind = r[13] == 6 and (r[14] == 2 and "arrow" or r[14] == 3 and "bullet") or nil
+        if kind then
+          local k = kinds[kind]
+          count = tonumber(count) or 1
+          k.count = k.count + count
+          if count > (k.biggest or 0) then
+            k.biggest, k.name = count, link:match("%[(.-)%]")
+          end
+        end
+      end
+    end
+  end
+  return kinds
 end
 
 function Feat.Watch.ammoNoun(need)
@@ -4696,7 +4752,7 @@ function Feat.Watch.supplyText()
   local parts = {}
   local a = safe(W.readAmmo)
   if a then
-    parts[#parts + 1] = (a.name and string.format(L"cephane %d %s", a.count, a.name) or L"cephane takılı değil")
+    parts[#parts + 1] = (a.name and string.format(L"cephane %d %s", a.count, a.name) or (a.bag and L"cephane yok" or L"cephane takılı değil"))
       .. (a.mismatch and string.format(L" (silaha uymuyor, %s gerekir)", W.ammoNoun(a.need)) or "")
   end
   local d = safe(W.readDurability)
@@ -4748,8 +4804,15 @@ Feat.Watch.RULES = {
         if not s.hunter then
           return nil -- avcı değil: menzilli silah çoğu zaman yalnız özellikleri için takılı
         end
+        if s.bag then
+          return string.format(L"Cephane bitti: çantanda %s yok", noun),
+            string.format(L"Çantamda hiç %s kalmadı (silahım %s kullanıyor). Seviyeme uygun cephaneyi nereden alırım, en yakın satıcı nerede, kaç tane almalıyım?", noun, noun)
+        end
         return L"Cephane takılı değil: menzilli silah ateş edemez",
           string.format(L"[Çanta] Menzilli silahıma takılı cephane yok (silahım %s kullanıyor). Çantamda uygun cephane var mı, yoksa en yakın nereden alırım?", noun)
+      elseif s.mismatch and s.bag then
+        return string.format(L"Çantandaki %s silahına uymuyor: %s gerekir", s.name, noun),
+          string.format(L"Çantamdaki cephane (%s) silahıma uymuyor, silahım %s kullanıyor. Uygun cephaneyi nereden alırım?", s.name, noun)
       elseif s.mismatch then
         return string.format(L"%s silahına uymuyor: %s gerekir", s.name, noun),
           string.format(L"[Çanta] Takılı cephanem (%s) silahıma uymuyor, silahım %s kullanıyor. Çantamda uygun cephane var mı, yoksa en yakın nereden alırım?", s.name, noun)
@@ -4759,7 +4822,7 @@ Feat.Watch.RULES = {
       end
     end,
     show = function(s)
-      return s.name and string.format("%d %s", s.count, s.name) or L"takılı değil"
+      return s.name and string.format("%d %s", s.count, s.name) or (s.bag and L"çantada yok" or L"takılı değil")
     end,
     none = function()
       return L"silah cephane istemiyor"
@@ -6119,12 +6182,23 @@ function Feat.selfTest()
   add(blocked and "info" or true, L"Engellenen eylem", blocked
     and string.format("%s, %s() · %s", blocked.addon, blocked.fn, date("%d.%m %H:%M", blocked.at)) or L"yok")
 
-  display("sys", TITLE .. L" sınaması:")
-  local report = {}
+  -- Sonuç sohbeti doldurmasın: kendi penceresinde (yardım penceresi), sohbete tek özet satırı.
+  local report, lines, counts = {}, {}, { ok = 0, info = 0, bad = 0 }
   for _, l in ipairs(list) do
     local tag = l.ok == true and L"|cff59e659tamam|r" or l.ok == "info" and L"|cffbbbbbbbilgi|r" or L"|cffff6666sorun|r"
-    display("sys", "  " .. tag .. "  " .. l.name .. ": " .. l.detail)
+    local key = l.ok == true and "ok" or l.ok == "info" and "info" or "bad"
+    counts[key] = counts[key] + 1
+    lines[#lines + 1] = tag .. "  " .. l.name .. ": " .. l.detail
     report[#report + 1] = (l.ok == true and L"[tamam] " or l.ok == "info" and L"[bilgi] " or L"[sorun] ") .. l.name .. ": " .. l.detail
+  end
+  local shown = Feat.showReport and safe(Feat.showReport, TITLE .. L" sınaması", table.concat(lines, "\n"))
+  if shown then
+    display("sys", string.format(L"%s sınaması ayrı pencerede: %d tamam, %d sorun, %d bilgi.", TITLE, counts.ok, counts.bad, counts.info))
+  else
+    display("sys", TITLE .. L" sınaması:")
+    for _, line in ipairs(lines) do
+      display("sys", "  " .. line)
+    end
   end
   display("sys", L"Bağlantıları da dene: aşağıdakine ve oyunun sohbet penceresindekine tıkla.")
   messages:AddMessage("    " .. actionLink("test", 0, 1, L"Sınama: bu bağlantıya tıkla"))
@@ -7659,7 +7733,7 @@ local function createHelpWindow()
       return
     end
     text:SetWidth(width - 6)
-    text:SetText(helpText())
+    text:SetText(f.source and f.source() or helpText())
     content:SetSize(width, (text:GetStringHeight() or 0) + 8)
   end
   scroll:SetScript("OnSizeChanged", layout)
@@ -7710,12 +7784,36 @@ local function createHelpWindow()
   return f
 end
 
--- show: true her zaman açar; yoksa açıkken kapatır.
-function Feat.openHelp(show)
+function Feat.helpWindow()
   local f = Feat.helpFrame
   if not f then
     f = createHelpWindow()
     Feat.helpFrame = f
+    f:Hide()
+  end
+  return f
+end
+
+-- Aynı pencerede başka bir metin (ör. /ai test sonucu): başlık ve metin verilir; Yardım
+-- açılınca pencere yeniden yardıma döner. Dönüş: true (gösterildi).
+function Feat.showReport(title, body)
+  local f = Feat.helpWindow()
+  f.source = function()
+    return body
+  end
+  f.title:SetText(title)
+  f:Hide()
+  f:Show()
+  f:Raise()
+  return true
+end
+
+-- show: true her zaman açar; yoksa açıkken kapatır.
+function Feat.openHelp(show)
+  local f = Feat.helpWindow()
+  if f.source then -- rapordan yardıma dön
+    f.source = nil
+    f.title:SetText(L"Yardım  |cff8a8a8a" .. TITLE .. " " .. VERSION .. "|r")
     f:Hide()
   end
   if f:IsShown() and not show then

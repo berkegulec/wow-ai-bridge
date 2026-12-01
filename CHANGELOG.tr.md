@@ -10,9 +10,14 @@ Oyundaki addon'un (**AI Sohbet**) ve Windows uygulamasının (**WoW AI Bridge**)
 
 - **Görev etiketleri ve defter ayıklama.** Bağlamdaki görev defteri artık hangi görevin grup istediğini (`[grup 3]`), hangisinin elit olduğunu (`[elit]` ya da oyunun Dungeon gibi başka etiketi) ve oyunun sana göre zorluk rengini (gri / yeşil / sarı / turuncu / kırmızı) kısa bir açıklamayla söyler; Claude'a seni tek başına elit, grup, turuncu ya da kırmızı göreve göndermemesi söylenir. *Ekle* menüsü seviyeyi o renkte, grup ve elit etiketleriyle gösterir; sağ tık görevi oyunun görev defterinde açar. Defterde en fazla beş boş yer kalınca (15/20) sessiz bir öneri çıkar: "Görev defterin dolmak üzere (15/20): ayıklayayım mı?" (sayı başına bir kez, daha yüksek sayıda yarım saat sonra yeniden; girişte çıkmaz). Bu öneri ve *Ekle* menüsündeki yeni *Defterimi ayıkla* satırı Claude'dan her görevi şimdi / sonra / grup / bırak diye etiketlemesini ister. Etiketler karakter başına kaydedilir, *Ekle* menüsünde, rehber adımlarında ve bağlamda renkli görünür, görev teslim edilince ya da defterden çıkınca silinir. Addon hiçbir görevi bırakmaz: "bırak" denenler sohbete yazılır, sağ tık onları görev defterinde açar, bırakmayı sen yaparsın. Ayarlar → *Defter ayıklama önerisi* öneriyi kapatır; `/ai test` görev sayısını, okunan etiketleri ve `GetQuestLogTitle`'ın 3. değerini (istemcinin dönüş sırasını görmek için) gösterir. Uygulama görev etiketi kuralını yalnız açıklama bağlamdayken, ayıklama kuralını yalnız ayıklama sorusunda ekler; `@gorev` satırları cevaptan ayıklanır.
 
+### Değişen
+
+- **`/ai test` kendi penceresinde açılır.** Sınama sonuçları artık sohbeti doldurmuyor: yardım penceresinde (kaydırılabilir, aynı renklerle) açılıyor; sohbete tek özet satırı ("AI Sohbet sınaması ayrı pencerede: 8 tamam, 1 sorun, 10 bilgi.") ve sınama bağlantısı düşer. Yardımı yeniden açınca yardım görünür.
+
 ### Düzelen
 
 - **WoW Forever'da pet yetenekleri.** Pet'in yetenekleri Claude'a gitmiyordu: Forever'da pet'in yetenek kitabındaki girdiler ayrı bir türde ve atlanıyordu. Artık rütbeleriyle gidiyor ("Pet: Bite (Rank 2), Claw (Rank 2), Growl (Rank 1)"); Attack, Aggressive gibi pet komutları gitmez. Pet mutluluğu, sadakat, eğitim puanı ve yemek türü de eksikti: Forever bu işlevleri `C_PetInfo`'ya taşımış, addon artık onları oradan okuyor (pet mutsuz uyarısı ve Beast Training danışmanı da); `C_PetInfo.CanPetEatItem` çantadaki yemeklerden pet'in gerçekten yediklerini seçer. Pet satırında pet'in canı, zırhı ve saldırı gücü de var.
+- **WoW Forever'da cephane uyarısı.** Bekçi "Cephane takılı değil" diyordu, oysa Forever'da cephane takılmıyor: ok ve mermi sadaktan ve çantadan kullanılıyor. Artık çantadaki (sadak dahil) cephaneyi sayıyor; yalnız azalınca, bitince ya da çantada yalnız yanlış tür varken uyarıyor.
 
 ## 0.7.0 · 2026-12-01
 

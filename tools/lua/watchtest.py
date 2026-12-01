@@ -107,6 +107,12 @@ end
 function GetInventoryItemDurability(slot) local d = state.durability[slot]; if d then return d[1], d[2] end end
 function GetContainerNumFreeSlots(bag) local b = state.bags[bag]; if b then return b[1], b[2] end return 0, 0 end
 function UnitCharacterPoints() return state.points, 0 end
+-- Bag contents (WoW Forever keeps ammo in the quiver/bags, not in an ammo slot)
+function GetContainerNumSlots(bag) return state.bagItems and state.bagItems[bag] and #state.bagItems[bag] or 0 end
+function GetContainerItemInfo(bag, slot)
+  local it = state.bagItems and state.bagItems[bag] and state.bagItems[bag][slot]
+  if it then return 1, it.count, false, 1, false, false, it.item.link end
+end
 '''
 
 tests = r'''
@@ -208,8 +214,30 @@ reset()
 DB.watchSeen = nil
 state.slots[0] = nil
 W.check()
-check("no ammo equipped", find("watch-ammo") and find("watch-ammo").text == "Cephane takılı değil: menzilli silah ateş edemez",
+check("no ammo slot item and none in bags", find("watch-ammo") and find("watch-ammo").text == "Cephane bitti: çantanda ok yok",
   find("watch-ammo") and find("watch-ammo").text)
+
+-- WoW Forever: nothing in the ammo slot, arrows in the quiver are counted
+reset()
+DB.watchSeen = nil
+state.slots[0] = nil
+state.bagItems = { [2] = { { item = items.arrow, count = 200 }, { item = items.arrow, count = 150 } } }
+W.check()
+check("Forever: 350 arrows in the quiver, no warning", find("watch-ammo") == nil, find("watch-ammo") and find("watch-ammo").text)
+local s = W.readAmmo()
+check("Forever: counted from bags", s and s.bag and s.count == 350 and s.name == "Rough Arrow", s and s.count)
+state.bagItems = { [2] = { { item = items.arrow, count = 43 } } }
+W.check()
+check("Forever: low arrows in bags", find("watch-ammo") and find("watch-ammo").text == "Cephane azaldı: 43 Rough Arrow kaldı",
+  find("watch-ammo") and find("watch-ammo").text)
+reset()
+DB.watchSeen = nil
+state.slots[0] = nil
+state.bagItems = { [1] = { { item = items.bullet, count = 200 } } }
+W.check()
+check("Forever: only bullets for a bow", find("watch-ammo") and find("watch-ammo").text == "Çantandaki Light Shot silahına uymuyor: ok gerekir",
+  find("watch-ammo") and find("watch-ammo").text)
+state.bagItems = nil
 
 -- Thrown weapon: no ammo rule
 reset()
