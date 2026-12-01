@@ -1455,6 +1455,7 @@ Cevabın en sonuna plandaki her yetenek puanı için seviye sırasıyla bir sat�
 - Yetenek puanı 10. seviyede başlar, her seviyede bir puan: 10'dan 60'a kadar en fazla 51 satır; oyuncu başka bir seviyeye kadar isterse oraya kadar.
 - Adı oyunun yetenek ağacındaki gibi yaz (OYUN BAĞLAMI'ndaki istemci dilinde); rütbe o yeteneğin o seviyedeki toplam rütbesi (aynı yeteneğe ikinci puan: 2).
 - Oyuncunun şimdiye kadar verdiği puanları (OYUN BAĞLAMI'ndaki Yetenekler satırı) planın başında koru.
+- Yetenekler satırında ""alınan yetenekler"" varsa (kademeli sistem: her kademede bir seçim), seviye o kademenin açıldığı seviye ve rütbe 1 olsun; her kademe için bir satır.
 - Normal metinde planı kısaca özetle (hangi ağaç, neden, önemli seviyeler); satırları metinde tekrar sayma.
 - Anahtar kelime @yetenek her dilde aynen kalır. Plan istenmediyse hiç ekleme.";
 
@@ -1466,6 +1467,7 @@ Example: @yetenek 11 Improved Aspect of the Hawk 2
 - Talent points start at level 10, one per level: at most 51 lines from 10 to 60; up to another level if the player asks for that.
 - Write the name as in the game's talent tree (in the client language from the GAME CONTEXT); the rank is the talent's total rank at that level (a second point in the same talent: 2).
 - Keep the points the player has already spent (the Talents line in the GAME CONTEXT) at the start of the plan.
+- If the Talents line lists ""talents taken"" (a tiered system: one choice per tier), use the level at which that tier opens and rank 1; one line per tier.
 - Sum up the plan briefly in the normal text (which tree, why, key levels); do not list the lines again in the text.
 - Write the keyword @yetenek exactly like this in every language. If no plan was asked for, add none.";
 

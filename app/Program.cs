@@ -684,6 +684,8 @@ static class Program
                 && talentEn.Substring(talentEn.IndexOf("TALENT PLAN (")).IndexOfAny("çğıöşüÇĞİÖŞÜ".ToCharArray()) < 0
                 && Prompts.Prompt(new Bridge.Request { Question = "3 harcanmamış yetenek puanım var. Hangi yeteneğe vermeliyim?" }, cfg).Contains("YETENEK PLANI (")
                 && !Prompts.Prompt(new Bridge.Request { Question = "Hogger nerede?", Context = context }, cfg).Contains("@yetenek"));
+            Check("talent rule: the tiered-system line in both languages", talentTr.Contains("kademeli sistem: her kademede bir seçim")
+                && talentEn.Contains("a tiered system: one choice per tier"));
             Check("the talent rule's template does not parse, its example does",
                 Bridge.ExtractTalentPlan(talentTr, out _).Count == 0 && Bridge.ExtractTalentPlan(talentEn, out _).Count == 0
                 && Bridge.ExtractTalentPlan(talentEn.Split('\n').First(l => l.StartsWith("Example: @yetenek")).Substring(9), out _)[0].Rank == 2);

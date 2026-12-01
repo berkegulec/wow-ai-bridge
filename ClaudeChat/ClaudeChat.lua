@@ -652,10 +652,54 @@ function Feat.traitPoints()
   return unspent, spent
 end
 
+-- WoW Forever's talents (checked in game, 2026-12-01): no GetNumTalentTabs / GetTalentInfo /
+-- GetTalentTabInfo, but a tiered API: GetMaxTalentTier, GetTalentTierInfo(tier, specGroup),
+-- C_SpecializationInfo.GetTalentInfo({ tier, column, ... }) and GetTalentInfoBySpecialization;
+-- its only "specialization" is the class itself. Every tier (row) and column (1-4) is read: the
+-- table form (name, selected, a rank / maxRank if the client gives one) or the multi-value form
+-- (talentID, name, icon, selected, ...); a talent counts rank 1 when selected and the client gives
+-- no rank. Return values not yet seen in game: all through pcall and type checks. Returns
+-- { {tier, column, name, rank, max, selected} } and the source, or nil.
+function Feat.talentTiers()
+  local maxTier = tonumber((Feat.api("GetMaxTalentTier")))
+  if not maxTier or maxTier <= 0 then
+    return nil
+  end
+  local group = tonumber((Feat.apiIn("C_SpecializationInfo", "GetActiveSpecGroup"))) or tonumber((Feat.api("GetActiveSpecGroup"))) or 1
+  local list, source = {}, nil
+  for tier = 1, math.min(maxTier, 15) do
+    local _, chosen = Feat.api("GetTalentTierInfo", tier, group)
+    for column = 1, 4 do
+      local name, rank, max, selected
+      local info = Feat.apiIn("C_SpecializationInfo", "GetTalentInfo", { tier = tier, column = column, groupIndex = group, specializationIndex = 1 })
+      if type(info) == "table" and type(info.name) == "string" then
+        name, selected = info.name, info.selected
+        rank, max = tonumber(info.rank or info.currentRank), tonumber(info.maxRank or info.maxRanks)
+        source = "C_SpecializationInfo.GetTalentInfo"
+      else
+        local r = { Feat.api("GetTalentInfoBySpecialization", 1, tier, column) }
+        if type(r[2]) == "string" then
+          name, selected = r[2], r[4]
+          source = "GetTalentInfoBySpecialization"
+        end
+      end
+      if type(name) == "string" and name ~= "" then
+        if selected == nil and type(chosen) == "number" then
+          selected = chosen == column
+        end
+        selected = selected and true or false
+        rank = rank or (selected and 1 or 0)
+        list[#list + 1] = { tier = tier, column = column, name = name, rank = rank, max = max or 1, selected = selected or rank > 0 }
+      end
+    end
+  end
+  return #list > 0 and list or nil, source
+end
+
 -- Talent trees: names and spent points. Old clients: GetNumTalentTabs / GetTalentTabInfo. WoW
--- Forever has neither (checked in game): there only the tree names come from GetSpecializationInfo
--- (no points: its other values were never confirmed to be spent points), and the total spent from
--- Feat.traitPoints when it answers. Returns { {name, spent} }, the source, and the total spent (nil
+-- Forever has neither: there the spent total is the sum of the ranks read from the tiers
+-- (Feat.talentTiers), else C_Traits' spent points (Feat.traitPoints); no tree names (its one
+-- specialization is the class). Returns { {name, spent} }, the source, and the total spent (nil
 -- when unknown).
 function Feat.talentTrees()
   local trees, total = {}, nil
@@ -678,18 +722,16 @@ function Feat.talentTrees()
     end
     return trees, "GetTalentTabInfo", total
   end
-  local count = tonumber((Feat.api("GetNumSpecializations"))) or tonumber((Feat.apiIn("C_SpecializationInfo", "GetNumSpecializations"))) or 3
-  for i = 1, math.min(count, 4) do
-    local r = { Feat.api("GetSpecializationInfo", i) }
-    if r[2] == nil then
-      r = { Feat.apiIn("C_SpecializationInfo", "GetSpecializationInfo", i) }
+  local tiers, source = Feat.talentTiers()
+  if tiers then
+    local spent = 0
+    for _, t in ipairs(tiers) do
+      spent = spent + (t.rank or 0)
     end
-    if type(r[2]) == "string" and r[2] ~= "" then
-      trees[#trees + 1] = { name = r[2] }
-    end
+    return trees, source, spent
   end
   local _, spent = Feat.traitPoints()
-  return trees, #trees > 0 and "GetSpecializationInfo" or nil, spent
+  return trees, spent and "C_Traits" or nil, spent
 end
 
 -- Unspent talent points: { points, source }, only from a function that returns the game's own
@@ -721,7 +763,8 @@ local function talentText()
       parts[#parts + 1] = L"uzmanlık " .. name
     end
   end
-  if GetNumTalentTabs and GetTalentTabInfo then
+  local tabsAPI = type(_G.GetNumTalentTabs) == "function" and type(_G.GetTalentTabInfo) == "function"
+  if tabsAPI then
     local trees = {}
     for t = 1, GetNumTalentTabs() or 0 do
       -- Classic: ad, simge, puan. Sonraki sürümler: id, ad, açıklama, simge, puan.
@@ -740,15 +783,16 @@ local function talentText()
       parts[#parts + 1] = L"ağaçlar " .. table.concat(trees, " / ")
     end
   end
-  if not (GetNumTalentTabs and GetTalentTabInfo) then
-    -- WoW Forever: trees as specializations (Feat.talentTrees)
-    local trees = Feat.talentTrees()
+  if not tabsAPI then
+    -- WoW Forever: the talents taken, from the tiered API (Feat.talentTiers)
     local list = {}
-    for _, t in ipairs(trees or {}) do
-      list[#list + 1] = t.name .. " " .. (t.spent and tostring(t.spent) or "?")
+    for _, t in ipairs(Feat.talentTiers() or {}) do
+      if t.rank > 0 and #list < 30 then
+        list[#list + 1] = t.max > 1 and string.format("%s %d/%d", t.name, t.rank, t.max) or t.name
+      end
     end
     if #list > 0 then
-      parts[#parts + 1] = L"ağaçlar " .. table.concat(list, " / ")
+      parts[#parts + 1] = L"alınan yetenekler: " .. table.concat(list, ", ")
     end
   end
   local tp = Feat.talentPoints()
@@ -5610,7 +5654,7 @@ function Feat.Watch.start()
   -- isim plakaları) güç tiki işleyiciye gelirdi. Bu istemcide yoksa RegisterEvent + onEvent süzgeci.
   local units = { UNIT_HAPPINESS = "pet", UNIT_POWER_UPDATE = "pet", UNIT_PET = "player", UNIT_INVENTORY_CHANGED = "player" }
   for _, e in ipairs({ "UNIT_HAPPINESS", "UNIT_POWER_UPDATE", "UNIT_PET", "UPDATE_INVENTORY_DURABILITY",
-    "UNIT_INVENTORY_CHANGED", "BAG_UPDATE_DELAYED", "CHARACTER_POINTS_CHANGED", "PLAYER_LEVEL_UP",
+    "UNIT_INVENTORY_CHANGED", "BAG_UPDATE_DELAYED", "CHARACTER_POINTS_CHANGED", "PLAYER_TALENT_UPDATE", "PLAYER_LEVEL_UP",
     "PLAYER_REGEN_ENABLED" }) do
     local ok = units[e] and type(f.RegisterUnitEvent) == "function" and pcall(f.RegisterUnitEvent, f, e, units[e])
     if not ok then
@@ -5642,7 +5686,16 @@ Feat.TalentPlan = { MAX = 51, SHOW = 8 }
 function Feat.TalentPlan.read()
   local tabs = Feat.api("GetNumTalentTabs")
   if type(tabs) ~= "number" or type(_G.GetNumTalents) ~= "function" or type(_G.GetTalentInfo) ~= "function" then
-    return nil
+    -- WoW Forever: the tiered talent API (tier as tab, column as index)
+    local tiers = Feat.talentTiers()
+    if not tiers then
+      return nil
+    end
+    local all = {}
+    for _, t in ipairs(tiers) do
+      all[t.name:lower()] = { name = t.name, tab = t.tier, index = t.column, rank = t.rank, max = t.max }
+    end
+    return all
   end
   local all = {}
   for tab = 1, tabs do

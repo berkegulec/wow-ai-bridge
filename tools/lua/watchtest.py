@@ -580,6 +580,27 @@ C_Traits = { GetConfigInfo = function() return { treeIDs = {} } end, GetTreeCurr
 lines = {}
 W.report(add)
 check("C_Traits without a tree: 'okunamadı'", lines[6].detail == "okunamadı", lines[6].detail)
+-- WoW Forever as read in game: GetNumUnspentTalents gives the count (0 with every point spent)
+C_ClassTalents, C_Traits = nil, nil
+local unspent = 0
+GetNumUnspentTalents = function() return unspent end
+lines = {}
+W.report(add)
+check("Forever GetNumUnspentTalents: all spent -> 0", lines[6].detail == "0 harcanmamış puan (GetNumUnspentTalents)", lines[6].detail)
+offers = {}
+DB.watchSeen = nil
+W.talentSince = nil
+W.login = true
+W.check()
+W.login = nil
+check("Forever GetNumUnspentTalents: all spent -> no warning (the old false '10')", find("watch-talent") == nil, find("watch-talent") and find("watch-talent").text)
+unspent = 1
+W.talentSince = nil
+W.login = true
+W.check()
+W.login = nil
+check("Forever GetNumUnspentTalents: 1 -> warning", find("watch-talent") and find("watch-talent").text == "1 harcanmamış yetenek puanın var", find("watch-talent") and find("watch-talent").text)
+GetNumUnspentTalents = nil
 GetSpecializationInfo, GetNumSpecializations, C_SpecializationInfo, C_ClassTalents, C_Traits = nil, nil, nil, nil, nil
 UnitLevel = savedLevel
 offers = {}
@@ -633,8 +654,8 @@ local realCreate = CreateFrame
 CreateFrame = function() local f = realCreate(); registered = f; return f end
 W.start()
 local want = { UNIT_HAPPINESS = true, UNIT_POWER_UPDATE = true, UNIT_PET = true, UPDATE_INVENTORY_DURABILITY = true,
-  UNIT_INVENTORY_CHANGED = true, BAG_UPDATE_DELAYED = true, CHARACTER_POINTS_CHANGED = true, PLAYER_LEVEL_UP = true,
-  PLAYER_REGEN_ENABLED = true }
+  UNIT_INVENTORY_CHANGED = true, BAG_UPDATE_DELAYED = true, CHARACTER_POINTS_CHANGED = true, PLAYER_TALENT_UPDATE = true,
+  PLAYER_LEVEL_UP = true, PLAYER_REGEN_ENABLED = true }
 local n = 0
 for _, e in ipairs(registered.events) do
   if want[e] then n = n + 1 end
@@ -642,14 +663,14 @@ end
 for e in pairs(registered.unitEvents) do
   if want[e] then n = n + 1 end
 end
-check("start registers the watched events", n == 9, n)
+check("start registers the watched events (PLAYER_TALENT_UPDATE too)", n == 10, n)
 check("unit events only for their unit", registered.unitEvents.UNIT_HAPPINESS == "pet" and registered.unitEvents.UNIT_POWER_UPDATE == "pet"
-  and registered.unitEvents.UNIT_PET == "player" and registered.unitEvents.UNIT_INVENTORY_CHANGED == "player" and #registered.events == 5,
+  and registered.unitEvents.UNIT_PET == "player" and registered.unitEvents.UNIT_INVENTORY_CHANGED == "player" and #registered.events == 6,
   #registered.events)
 -- No RegisterUnitEvent on this client (or it fails): plain RegisterEvent, onEvent filters
 unitEvents = false
 W.start()
-check("no RegisterUnitEvent: all 9 with RegisterEvent", #registered.events == 9, #registered.events)
+check("no RegisterUnitEvent: all 10 with RegisterEvent", #registered.events == 10, #registered.events)
 unitEvents = true
 CreateFrame = function()
   local f = realCreate()
@@ -658,7 +679,7 @@ CreateFrame = function()
   return f
 end
 W.start()
-check("failing RegisterUnitEvent: falls back to RegisterEvent", #registered.events == 9, #registered.events)
+check("failing RegisterUnitEvent: falls back to RegisterEvent", #registered.events == 10, #registered.events)
 CreateFrame = realCreate
 
 
