@@ -6588,6 +6588,36 @@ function Feat.Ghost.start()
   end)
 end
 
+-- "New in this version": once per Feat.NEWS_ID, a quiet suggestion; a click writes the short list
+-- (CHANGELOG's highlights) into the chat. Marked as seen when offered, so it never comes back.
+Feat.NEWS_ID = "2026-12-bulut"
+function Feat.newsLines()
+  return {
+    L"İfadeler (Hazır sorular menüsünde) ve mesajlardaki [?] kısaltma açıklaması; çevirinin yanında [Cevapla].",
+    L"Para hedefi (\"90 altınım olunca binek almayı hatırlat\"), yetenek planı (/ai yetenek), müzayede kıyası (Ekle > Müzayede sonuçları).",
+    L"Oturum özeti (/ai ozet), vaktine göre plan (/ai plan 2), farm raporu (/ai farm), harita noktaları geçmişi (/ai noktalar).",
+    L"Öneriler: zar danışmanı, grup rolü, tehlikeli hedef, ruh hâli; x'e sağ tık o türü kapatır (/ai oneriler).",
+    L"İpucunda görev hedefi, guild/grup sohbeti özeti (/ai sohbetozeti), mola hatırlatıcısı (Ayarlar), yeni tuş atamaları.",
+    L"Komutlar Türkçe harfle de çalışır; /ai yardim <konu> tek bölümü gösterir.",
+  }
+end
+
+function Feat.newsOffer()
+  if DB.newsSeen == Feat.NEWS_ID then
+    return
+  end
+  DB.newsSeen = Feat.NEWS_ID
+  offer("news", L"Bu sürümde yeni: neler eklendi?", nil, nil, function()
+    frame:Show()
+    showChat()
+    display("sys", "|cffffd200" .. L"Bu sürümde yeni" .. "|r")
+    for _, l in ipairs(Feat.newsLines()) do
+      display("sys", "  - " .. l)
+    end
+    display("sys", L"Ayrıntılar: /ai yardim ve CHANGELOG.")
+  end, true)
+end
+
 function Feat.Sess.start()
   local S = Feat.Sess
   S.begin()
@@ -6600,6 +6630,7 @@ function Feat.Sess.start()
   end)
   C_Timer.After(9, function()
     safe(S.offer) -- after the recap (8 s), quiet: it goes behind it
+    safe(Feat.newsOffer) -- "new in this version", once
   end)
 end
 

@@ -920,4 +920,13 @@ ns.EN = {
   ["/ai oneriler [sifirla]: bir daha gösterilmeyen öneri türleri (önerinin x'ine sağ tık kapatır)."] = "/ai suggestions [reset]: muted kinds of suggestions (right-click a suggestion's x to mute it).",
   ["Böyle bir yardım konusu yok: %s. Konular: %s"] = "No such help topic: %s. Topics: %s",
   ["Bilinmeyen komut: /ai %s. Bunu mu demek istedin: /ai %s? (Claude'a sormak için bir cümle yaz.)"] = "Unknown command: /ai %s. Did you mean /ai %s? (To ask Claude, write a sentence.)",
+  ["İfadeler (Hazır sorular menüsünde) ve mesajlardaki [?] kısaltma açıklaması; çevirinin yanında [Cevapla]."] = "Phrases (in the Quick questions menu) and the [?] abbreviation help on messages; [Reply] next to a translation.",
+  ["Para hedefi (\"90 altınım olunca binek almayı hatırlat\"), yetenek planı (/ai yetenek), müzayede kıyası (Ekle > Müzayede sonuçları)."] = "Money goals (\"remind me to buy a mount when I have 90 gold\"), talent plan (/ai talent), auction comparison (Add > Auction results).",
+  ["Oturum özeti (/ai ozet), vaktine göre plan (/ai plan 2), farm raporu (/ai farm), harita noktaları geçmişi (/ai noktalar)."] = "Session summary (/ai summary), a plan for your time (/ai plan 2), farm report (/ai farm), map points history (/ai points).",
+  ["Öneriler: zar danışmanı, grup rolü, tehlikeli hedef, ruh hâli; x'e sağ tık o türü kapatır (/ai oneriler)."] = "Suggestions: loot rolls, group role, dangerous targets, ghost; right-click the x to mute a kind (/ai suggestions).",
+  ["İpucunda görev hedefi, guild/grup sohbeti özeti (/ai sohbetozeti), mola hatırlatıcısı (Ayarlar), yeni tuş atamaları."] = "Quest targets in tooltips, guild / group chat summary (/ai chatsummary), break reminder (Settings), new key bindings.",
+  ["Komutlar Türkçe harfle de çalışır; /ai yardim <konu> tek bölümü gösterir."] = "Commands forgive typos; /ai help <topic> shows one section.",
+  ["Bu sürümde yeni: neler eklendi?"] = "New in this version: what was added?",
+  ["Bu sürümde yeni"] = "New in this version",
+  ["Ayrıntılar: /ai yardim ve CHANGELOG."] = "Details: /ai help and the CHANGELOG.",
 }

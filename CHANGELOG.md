@@ -6,6 +6,8 @@ Changes to the in-game addon (**AI Chat**) and the Windows app (**WoW AI Bridge*
 
 ### Added
 
+- **"New in this version".** Once after updating, a quiet suggestion "New in this version: what was added?" appears; a click writes a short list of the new features into the chat (nothing is asked). It does not come back after that, also if you just close it.
+
 - **Forgiving commands and help topics.** One-word commands work with Turkish letters and capitals (`/ai hatırlat`, `/ai ÖZET`). An unknown single word close to a command (`/ai hatirla`) gets "Did you mean /ai hatirlat?" instead of going to Claude; sentences still go to Claude. `/ai help <topic>` (`/ai yardim <konu>`, e.g. `commands`) writes that help section into the chat; an unknown topic lists the topics.
 
 - **"Do not show this kind again" for suggestions.** Right-click the x that closes a suggestion and that kind (loot rolls, group role, a watcher, rest areas...) is not offered again; a left click still only closes it. `/ai suggestions` lists the muted kinds, `/ai suggestions reset` brings them all back.

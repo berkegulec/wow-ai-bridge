@@ -118,7 +118,12 @@ def run(src_path, locale, pre, tests, name):
     prelude += "\n_G.frames, _G.fire, _G.runTimers, _G.K, _G.log, _G.out, _G.printed = frames, fire, runTimers, K, log, out, printed\n"
     locale_src = open(os.path.join(os.path.dirname(os.path.abspath(src_path)), "Locale_en.lua"), encoding="utf-8").read()
     loc = ";(function(...)\n" + locale_src + "\nend)(\"ClaudeChat\", ns)\n"
-    chunk = (prelude + loc + COMMON_BEFORE + (pre or "") + "\nlocal chunk = function(...)\n" + src
+    # The one-time "new in this version" suggestion would sit in front of every test's suggestions:
+    # marked as seen (newstest.py clears it in its pre).
+    import re
+    news = re.search(r'Feat.NEWS_ID = "([^"]*)"', src)
+    seen = 'ClaudeChatDB = { newsSeen = "%s" }\n' % news.group(1) if news else ""
+    chunk = (prelude + loc + COMMON_BEFORE + seen + (pre or "") + "\nlocal chunk = function(...)\n" + src
              + "\nend\nchunk(\"ClaudeChat\", ns)\n" + COMMON_AFTER + tests).encode("utf-8")
     lua = _lua()
     L = lua.luaL_newstate()
