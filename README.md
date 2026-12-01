@@ -25,6 +25,7 @@ This is an unofficial fan project. It is not affiliated with or endorsed by Bliz
 - **Guide mode.** "Guide: plan for the next hour" gives a step list on the side of the screen; quest steps tick themselves off when you turn the quest in.
 - **A plan for the time you have.** `/ai plan 2` (hours; `1.5` or `90m` too) gives a guide plan that fits that time.
 - **Dungeon cards.** When you enter a dungeon, open a small card with the bosses and tactics, dangers, loot for your class and related quests. Cards are cached.
+- **Dungeon "what now?".** With a saved dungeon card, the next boss and its tactic follow your kills (`/ai now`).
 - **Death analysis.** "Why did I die?" uses the last seconds of damage taken (when the combat log is available to addons) and your target's state.
 - **Corpse run or spirit healer?** As a ghost a suggestion and a state line (corpse position, spirit healer cost) help decide.
 - **Reminders.** "Remind me to buy a mount at level 20", "...when I enter Stormwind", "...in 30 minutes".

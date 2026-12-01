@@ -6,6 +6,8 @@ Changes to the in-game addon (**AI Chat**) and the Windows app (**WoW AI Bridge*
 
 ### Added
 
+- **Dungeon "what now?".** Inside a dungeon whose card is saved, the card's bosses are followed in order. After a boss dies a quiet suggestion shows "Rhahk'Zor is dead. Next: Sneed (tactic?)"; its click writes the next boss's tactic into the chat without asking Claude, and `/ai now` (`/ai simdi`) does the same any time. Questions asked inside carry the progress (killed, next). Kills are read from the game's encounter end, boss kill or the combat log, whichever this client sends; another dungeon starts over.
+
 - **Profession plan.** Opening a profession window gives a quiet "Profession: Tailoring 74/150. How do I level it?". Click it and Claude sees the recipes that still give skill (orange, yellow, green), how many you can make and each reagent as "in bags / needed", and plans the cheapest way up with a shopping list for what is missing. A question typed while the window is open sees the list too. Nothing is crafted for you. Reads the old profession API with reagents, or the newer one (names and difficulty only), whichever exists.
 
 - **Pet taming guide and stable (hunters).** *Quick questions* has "Hunter: which beast should I tame?": Claude compares the beasts around you and the abilities they teach with what your pet knows. When you open the stable, the stabled pets are saved (per character) and go with *Detailed character info* ("Stable: Wolfie (Wolf, 12)"). The stable is read with the old or the newer API, whichever exists; not yet checked on WoW Forever.

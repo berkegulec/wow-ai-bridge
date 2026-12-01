@@ -6,6 +6,8 @@ Oyundaki addon'un (**AI Sohbet**) ve Windows uygulamasının (**WoW AI Bridge**)
 
 ### Yeni
 
+- **Zindanda "şimdi ne?".** Kartı kaydedilmiş bir zindanda kartın bossları sırayla izlenir. Bir boss ölünce sessiz bir öneri çıkar: "Rhahk'Zor öldü. Sıradaki: Sneed (taktik?)"; tıklayınca sıradaki bossun taktiği Claude'a sormadan sohbete yazılır, `/ai simdi` de her an aynısını yapar. Zindanda sorulan sorular ilerlemeyi (öldürülenler, sıradaki) taşır. Ölümler oyunun karşılaşma sonu, boss öldü ya da dövüş kaydı olayından (bu istemci hangisini gönderiyorsa) okunur; başka zindanda baştan başlar.
+
 - **Meslek planı.** Meslek penceresini açınca sessiz bir öneri: "Meslek: Tailoring 74/150. Nasıl yükselteyim?". Tıklarsan Claude hâlâ beceri veren tarifleri (turuncu, sarı, yeşil), kaç tane yapabileceğini ve her malzemeyi "çantada / gerekli" olarak görür; en ucuz yükselme yolunu ve eksikler için alışveriş listesini çıkarır. Pencere açıkken yazdığın soru da listeyi görür. Senin yerine hiçbir şey üretilmez. Eski meslek API'sinden (malzemelerle) ya da yenisinden (yalnız ad ve zorluk), hangisi varsa okunur.
 
 - **Pet ehlileştirme rehberi ve ahır (avcı).** *Hazır sorular*da "Avcı: hangi hayvanı ehlileştireyim?": Claude çevredeki hayvanları ve öğrettikleri yetenekleri pet'inin bildikleriyle kıyaslar. Ahırı açınca oradaki pet'ler (karakter başına) kaydedilir ve *Ayrıntılı karakter bilgisi* ile gider ("Ahır: Wolfie (Wolf, 12)"). Ahır eski ya da yeni API'den, hangisi varsa okunur; WoW Forever'da henüz denenmedi.

@@ -50,6 +50,7 @@ They need Python 3 and a Lua 5.1 DLL. By default they use the one that ships wit
 | `chaintest.py ClaudeChat.lua` | Quest chain suggestion (`Feat.chainOffer`) on `addonharness.py`: a quiet suggestion after `QUEST_TURNED_IN` (title from `C_QuestLog.GetTitleForQuestID`), not again within 3 minutes, again after; `QUEST_ACCEPTED` drops it; no title or the setting off: nothing; the click asks about the chain; English. |
 | `stabletest.py ClaudeChat.lua` | Pet taming guide and stable (`Feat.Stable`) on `addonharness.py`: the hunter-only taming question in the quick menu; `PET_STABLE_SHOW` / `UPDATE` save the pets (`C_StableInfo.GetStablePetInfo` table or the old `GetStablePetInfo`); the "Ahır" context line for hunters only, none before a visit; English. |
 | `proftest.py ClaudeChat.lua` | Profession plan (`Feat.Prof`) on `addonharness.py`: the quiet suggestion on `TRADE_SKILL_SHOW`, recipes sorted by difficulty with what can be made and reagents (in bags / needed), gray ones counted, the list once in a question, a typed question while open, closing drops it, the `C_TradeSkillUI` fallback, nothing crafted; English. |
+| `dungeontest.py ClaudeChat.lua` | Dungeon "what now?" (`Feat.Dungeon`, `/ai simdi`) on `addonharness.py`: the card's `Boss:` lines in order; kills from `ENCOUNTER_END` (success only), `BOSS_KILL`, combat log `UNIT_DIED` (partial names match, other deaths ignored); the quiet next-boss suggestion whose click shows the tactic and asks nothing; the context progress line; the last boss; leaving drops it, another instance starts over; no card: one line; English. |
 | `memtest.py ClaudeChat.lua` | Memory context in game: the `tok`/`lim`/`cmp`/`sums` fields of an answer turn into the Memory button's percentage, its hint, and one chat line when a summary starts and one when it is done (Turkish and English sizes); a finished summary drops the chat's sent-gear mark (`session.gear`). |
 | `blockedtest.py ClaudeChat.lua` | Blocked actions ("Interface action failed"): the addon and function the game blames go into `DB.blocked` (last 10) and one chat line per addon and function. |
 | `loctest.py ClaudeChat.lua Locale_en.lua` | English interface: every translation key (`L"..."` and the file-level tables, slot and quality names) has an English text in `Locale_en.lua`, no unused keys, `%s`/`%d` and color codes match (a literal `%%` may move), no Turkish letters left in English. `--eksik` prints the missing keys as Lua lines to paste. |
@@ -104,4 +105,5 @@ python tools\lua\leveltest.py ClaudeChat\ClaudeChat.lua
 python tools\lua\chaintest.py ClaudeChat\ClaudeChat.lua
 python tools\lua\stabletest.py ClaudeChat\ClaudeChat.lua
 python tools\lua\proftest.py ClaudeChat\ClaudeChat.lua
+python tools\lua\dungeontest.py ClaudeChat\ClaudeChat.lua
 ```

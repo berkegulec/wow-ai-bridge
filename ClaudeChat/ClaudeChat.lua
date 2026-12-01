@@ -2446,6 +2446,9 @@ function buildContext(raw)
   Feat.bagStatsLeft = Feat.BAG_STATS_TOTAL -- [Çanta] ve [Banka] tek stat bütçesini paylaşır (Feat.containers)
   local fns = { locationText, characterText, targetText, questDialogText, questText, journalText }
   fns[#fns + 1] = Feat.trainerContext -- açık eğitmen / Beast Training penceresi
+  fns[#fns + 1] = function() -- inside a dungeon with a saved card: killed and next boss
+    return Feat.Dungeon and Feat.Dungeon.contextText()
+  end
   fns[#fns + 1] = function() -- open profession window: skill line and recipes
     return Feat.Prof and Feat.Prof.context()
   end
@@ -7058,6 +7061,144 @@ function Feat.Prof.start()
   end)
 end
 
+---------------------------------------------------------------------------
+-- Dungeon "what now?": inside a dungeon whose card is saved (DB.cards), its "Boss: <name> -
+-- <tactic>" lines are the order. Boss kills come from ENCOUNTER_END (success), BOSS_KILL or the
+-- combat log's UNIT_DIED (each registered with pcall; which ones fire on WoW Forever is not known
+-- yet). After a kill a quiet suggestion shows the next boss's tactic in the chat (no question to
+-- Claude); /ai simdi does the same; questions inside carry "Zindan ilerlemesi: ...". The kills
+-- are forgotten when another instance is entered.
+---------------------------------------------------------------------------
+
+Feat.Dungeon = { killed = {} }
+
+function Feat.Dungeon.name()
+  local inside = Feat.api("IsInInstance")
+  if not inside then
+    return nil
+  end
+  local name = plain(Feat.api("GetInstanceInfo"))
+  return type(name) == "string" and name ~= "" and name or nil
+end
+
+function Feat.Dungeon.bosses()
+  local name = Feat.Dungeon.name()
+  local card = name and DB.cards and DB.cards[name]
+  local list = {}
+  for line in tostring(card and card.t or ""):gmatch("[^\n]+") do
+    local boss, tactic = line:match("^[%s%-]*Boss:%s*(.-)%s+[%-–]%s+(.+)$")
+    boss = boss or line:match("^[%s%-]*Boss:%s*(.-)%s*$")
+    if boss and boss ~= "" then
+      list[#list + 1] = { name = boss, tactic = tactic or "" }
+    end
+  end
+  return list, name
+end
+
+-- The card's boss matching a dead unit's name (case ignored; "Edwin VanCleef" matches "VanCleef").
+function Feat.Dungeon.match(dead)
+  dead = tostring(dead or ""):lower()
+  if dead == "" then
+    return nil
+  end
+  for _, b in ipairs((Feat.Dungeon.bosses())) do
+    local n = b.name:lower()
+    if n == dead or n:find(dead, 1, true) or dead:find(n, 1, true) then
+      return b
+    end
+  end
+end
+
+function Feat.Dungeon.next()
+  local list = Feat.Dungeon.bosses()
+  local done = {}
+  for _, b in ipairs(list) do
+    if Feat.Dungeon.killed[b.name] then
+      done[#done + 1] = b.name
+    end
+  end
+  for _, b in ipairs(list) do
+    if not Feat.Dungeon.killed[b.name] then
+      return b, done, list
+    end
+  end
+  return nil, done, list
+end
+
+function Feat.Dungeon.contextText()
+  local b, done, list = Feat.Dungeon.next()
+  if #list == 0 then
+    return nil
+  end
+  return L"Zindan ilerlemesi (kartın boss sırasıyla): öldürülen: " .. (#done > 0 and table.concat(done, ", ") or L"henüz yok")
+    .. "; " .. (b and (L"sıradaki: " .. b.name) or L"karttaki bütün bosslar öldü")
+end
+
+function Feat.Dungeon.show()
+  frame:Show()
+  showChat()
+  local b, done, list = Feat.Dungeon.next()
+  if #list == 0 then
+    display("sys", L"Bu zindanın kaydedilmiş kartı yok (ya da zindanda değilsin). Kart için: /ai zindan")
+    return
+  end
+  if not b then
+    display("sys", L"Karttaki bütün bosslar öldü. Sıradaki iş için Claude'a sorabilirsin.")
+    return
+  end
+  display("sys", string.format(L"Sıradaki boss (%d/%d): %s", #done + 1, #list, b.name) .. (b.tactic ~= "" and (" - " .. b.tactic) or ""))
+end
+
+function Feat.Dungeon.kill(name)
+  local b = Feat.Dungeon.match(name)
+  if not b or Feat.Dungeon.killed[b.name] then
+    return
+  end
+  Feat.Dungeon.killed[b.name] = true
+  local nextBoss = Feat.Dungeon.next()
+  offer("nextboss", nextBoss and string.format(L"%s öldü. Sıradaki: %s (taktik?)", b.name, nextBoss.name)
+    or string.format(L"%s öldü: karttaki son boss.", b.name), nil, nil, Feat.Dungeon.show, true)
+end
+
+function Feat.Dungeon.onEvent(event, ...)
+  local D = Feat.Dungeon
+  if event == "PLAYER_ENTERING_WORLD" or event == "ZONE_CHANGED_NEW_AREA" then
+    local name = D.name()
+    if name and name ~= D.current then
+      D.current, D.killed = name, {}
+    end
+    if not name then
+      dropOffers("nextboss")
+    end
+  elseif event == "ENCOUNTER_END" then
+    local _, name, _, _, success = ...
+    if success == 1 or success == true then
+      D.kill(name)
+    end
+  elseif event == "BOSS_KILL" then
+    local _, name = ...
+    D.kill(name)
+  elseif event == "COMBAT_LOG_EVENT_UNFILTERED" and D.current then
+    local get = CombatLogGetCurrentEventInfo
+    if type(get) == "function" then
+      local ok, _, sub, _, _, _, _, _, _, destName = pcall(get)
+      if ok and sub == "UNIT_DIED" and not (issecretvalue and issecretvalue(destName)) then
+        D.kill(destName)
+      end
+    end
+  end
+end
+
+function Feat.Dungeon.start()
+  local f = CreateFrame("Frame")
+  for _, e in ipairs({ "PLAYER_ENTERING_WORLD", "ZONE_CHANGED_NEW_AREA", "ENCOUNTER_END", "BOSS_KILL", "COMBAT_LOG_EVENT_UNFILTERED" }) do
+    pcall(f.RegisterEvent, f, e)
+  end
+  f:SetScript("OnEvent", function(_, event, ...)
+    safe(Feat.Dungeon.onEvent, event, ...)
+  end)
+end
+
 function Feat.Sess.start()
   local S = Feat.Sess
   S.begin()
@@ -9306,6 +9447,9 @@ function Feat.start()
   if Feat.Prof then
     safe(Feat.Prof.start) -- profession window: skill, recipes, reagents
   end
+  if Feat.Dungeon then
+    safe(Feat.Dungeon.start) -- dungeon progress along the saved card's bosses
+  end
   if Feat.Break then
     Feat.Break.since = time()
     C_Timer.NewTicker(60, function()
@@ -10080,6 +10224,7 @@ function Feat.helpSections()
       L"/sor <soru>: oyunun sohbetinden sor. /cevir <metin>: İngilizceye çevir.",
       L"/ai sozluk [terim]: kısaltma sözlüğü (lfm, oom, cc...).",
       L"/ai yetenek: Claude'un yazdığı yetenek planı (yapılanlar, sıradaki); /ai yetenek sil siler.",
+      L"/ai simdi: zindan kartındaki sıradaki boss ve taktiği.",
       L"/ai gri: satıcı açıkken gri eşyaları sat (en fazla 12, Geri Al sekmesinden geri alınabilir).",
       L"/ai oneriler [sifirla]: bir daha gösterilmeyen öneri türleri (önerinin x'ine sağ tık kapatır).",
       L"/ai sohbetozeti [guild|grup]: son guild / grup sohbetinin özeti (yalnız istenince).",
@@ -11620,7 +11765,7 @@ Feat.COMMANDS = { "yardim", "help", "durum", "status", "yildiz", "star", "ayarla
   "temizle", "clear", "sus", "dur", "stop", "ekran", "screen", "test", "rehber", "guide", "hatirlat", "remind",
   "cevir", "translate", "zindan", "dungeon", "vazgec", "cancel", "bilgisayarda", "oku", "read", "buton", "button",
   "sozluk", "glossary", "yetenek", "talent", "ozet", "summary", "plan", "farm", "noktalar", "points", "sohbetozeti",
-  "chatsummary", "oneriler", "suggestions", "gri", "gray" }
+  "chatsummary", "oneriler", "suggestions", "gri", "gray", "simdi", "now" }
 
 function Feat.fold(text)
   local t = tostring(text or ""):lower()
@@ -11800,6 +11945,10 @@ SlashCmdList.CLAUDECHAT = function(msg)
   end
   if word == "oneriler" or word == "öneriler" or word == "suggestions" then
     Feat.mutedCommand(rest) -- /ai oneriler [sifirla]
+    return
+  end
+  if lower == "simdi" or lower == "şimdi" or lower == "now" or lower == "sonraki" or lower == "next" then
+    Feat.Dungeon.show() -- /ai simdi: the next boss of the dungeon card
     return
   end
   if lower == "gri" or lower == "grey" or lower == "gray" then
