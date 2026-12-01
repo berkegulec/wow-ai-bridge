@@ -6,6 +6,8 @@ Oyundaki addon'un (**AI Sohbet**) ve Windows uygulamasının (**WoW AI Bridge**)
 
 ### Yeni
 
+- **Cevap altı bağlantılar daha derli toplu.** Cevabın altındaki satırda artık *Yıldızla*, *Kopyala* ve **Daha fazla ›** var (etiketlenmiş cevapta etiketler de); *Etiketle*, *Gruba / raide yaz*, *Guild'e yaz* ve *Sesli oku* *Daha fazla* menüsünde. Yazmak yine iki seçim ister: ilki yalnız hazırlar. Harita, görev, makro, çubuk ve takip soruları bağlantıları eskisi gibi, her biri kendi satırında.
+
 - **Ayarlar daha anlaşılır bölümlerde; Varsayılanlar.** Ayarlar penceresi artık beş bölüm: *Görünüm*, *Cevap gelince*, *Sohbet ve çeviri*, *Claude'a giden bilgiler* ve *Öneriler ve bekçiler* (en üstte ana anahtar *Akıllı öneriler*). Yeni **Varsayılanlar** düğmesi (iki tık) bütün ayarları varsayılana döndürür; dil, sohbetler, planlar ve kayıtlar kalır. Satırın üstüne gelince açıklaması yine yazar.
 
 - **Zindanda "şimdi ne?".** Kartı kaydedilmiş bir zindanda kartın bossları sırayla izlenir. Bir boss ölünce sessiz bir öneri çıkar: "Rhahk'Zor öldü. Sıradaki: Sneed (taktik?)"; tıklayınca sıradaki bossun taktiği Claude'a sormadan sohbete yazılır, `/ai simdi` de her an aynısını yapar. Zindanda sorulan sorular ilerlemeyi (öldürülenler, sıradaki) taşır. Ölümler oyunun karşılaşma sonu, boss öldü ya da dövüş kaydı olayından (bu istemci hangisini gönderiyorsa) okunur; başka zindanda baştan başlar.

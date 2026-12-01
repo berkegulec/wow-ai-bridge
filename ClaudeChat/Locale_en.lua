@@ -19,7 +19,6 @@ ns.EN = {
   ["Yıldızla"] = "Star",
   ["Etiket: "] = "Tags: ",
   ["Etiketle"] = "Tag",
-  ["Gruba yaz"] = "Post to group",
   ["Sesli oku"] = "Read aloud",
   ["Kopyala"] = "Copy",
   ["Sorunu aşağıdaki kutuya yaz, Enter'a bas. Neler yapabildiğimi görmek için: "] = "Type your question in the box below and press Enter. To see what I can do: ",
@@ -981,4 +980,9 @@ ns.EN = {
   ["Bu penceredeki bütün ayarları varsayılana döndürür (iki tık). Dil, sohbetler, planlar ve kayıtlar kalır."] = "Puts every setting in this window back to its default (two clicks). Language, chats, plans and saved data stay.",
   ["Sor: soruyu sorar. x: kapatır; x'e sağ tık: bu türü bir daha gösterme."] = "Ask: asks the question. x: closes it; right-click x: never show this kind again.",
   ["Sırada %d öneri daha: %s. "] = "Waiting suggestions: %d: %s. ",
+  ["Daha fazla ›"] = "More ›",
+  ["Etiketle, gruba ya da guild'e yaz, sesli oku."] = "Tag, post to the group or guild, read aloud.",
+  ["Gruba / raide yaz"] = "Post to group / raid",
+  ["Guild'e yaz"] = "Post to guild",
+  ["(Yazmak için iki kez seçilir: ilki yalnız hazırlar.)"] = "(Posting takes two picks: the first one only prepares it.)",
 }

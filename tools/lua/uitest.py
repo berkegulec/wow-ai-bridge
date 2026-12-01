@@ -491,7 +491,7 @@ runTimers()
 local lines = {}
 for _, f in ipairs(frames) do for _, t in ipairs(f._lines or {}) do lines[#lines + 1] = t end end
 local all = table.concat(lines, "\n")
-check("EN: cevap altında Star / Tag / Copy", all:find("[Star]", 1, true) and all:find("[Tag]", 1, true) and all:find("[Copy]", 1, true))
+check("EN: cevap altında Star / Copy / More", all:find("[Star]", 1, true) and all:find("[More ›]", 1, true) and all:find("[Copy]", 1, true))
 
 -- Menüler: hazır sorular ve ekle
 for _, f in ipairs(frames) do

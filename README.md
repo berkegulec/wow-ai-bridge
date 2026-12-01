@@ -70,6 +70,7 @@ This is an unofficial fan project. It is not affiliated with or endorsed by Bliz
 - **Forgiving commands.** Turkish letters and small typos in `/ai` commands are understood or answered with "Did you mean ...?"; `/ai help <topic>` shows one help section.
 - **New in this version.** After an update a one-time suggestion lists what is new.
 - **Settings sections and Defaults.** Five sections (appearance, answers, chat and translation, info sent, suggestions and watchers) and a two-click Defaults button.
+- **Links under answers.** Star, Copy and a More menu (tag, post to group or guild, read aloud).
 - **Window.** Help opens in its own window (the **?** button or `/ai yardim`), not in the chat. Flat, resizable chat window (down to 400×260; the chat list hides itself when the window is narrow). Settings open in their own window (one or two columns depending on its width, a short explanation for each setting); the game's Esc > Options > AddOns list has an AI Chat page with buttons that open it, the chat window and help. The minimize button turns the window into a small draggable strip on screen that shows "thinking...", "New answer" and suggestions; click it to bring the window back.
 
 ## Whispers (separate addon)

@@ -6,6 +6,8 @@ Changes to the in-game addon (**AI Chat**) and the Windows app (**WoW AI Bridge*
 
 ### Added
 
+- **Tidier links under answers.** The row under an answer now shows *Star*, *Copy* and **More ›** (and the tags once an answer is tagged); *Tag*, *Post to group / raid*, *Post to guild* and *Read aloud* are in the *More* menu. Posting still takes two picks: the first only prepares it. The map, quest, macro, bar and follow-up links stay where they were, each on its own line.
+
 - **Settings in clearer sections, and Defaults.** The settings window now has five sections: *Appearance*, *When an answer arrives*, *Chat and translation*, *Info sent to Claude* and *Suggestions and watchers* (with *Smart suggestions* as the master switch on top). A new **Defaults** button (two clicks) puts every setting back to its default; the language, chats, plans and saved data stay. Hovering a row still explains it.
 
 - **Dungeon "what now?".** Inside a dungeon whose card is saved, the card's bosses are followed in order. After a boss dies a quiet suggestion shows "Rhahk'Zor is dead. Next: Sneed (tactic?)"; its click writes the next boss's tactic into the chat without asking Claude, and `/ai now` (`/ai simdi`) does the same any time. Questions asked inside carry the progress (killed, next). Kills are read from the game's encounter end, boss kill or the combat log, whichever this client sends; another dungeon starts over.

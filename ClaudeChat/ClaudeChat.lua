@@ -2662,10 +2662,12 @@ local function displayEntry(entry)
     if lastLink then
       messages:AddMessage(" ")
     end
+    -- The most used ones in the row; tagging, posting to the group / guild and reading aloud in
+    -- "Daha fazla" (Feat.moreMenu). A tagged answer still shows its tags here.
     messages:AddMessage("    " .. (star and actionLink("star", entry.n, 0, L"Yıldızlı", "|cffffd200") or actionLink("star", entry.n, 0, L"Yıldızla", dim))
-      .. "    " .. actionLink("tag", entry.n, 0, tags ~= "" and (L"Etiket: " .. tags) or L"Etiketle", dim)
-      .. "    " .. actionLink("say", entry.n, 0, L"Gruba yaz", dim) .. "    " .. actionLink("tts", entry.n, 0, L"Sesli oku", dim)
-      .. "    " .. actionLink("copy", entry.n, 0, L"Kopyala", dim))
+      .. (tags ~= "" and ("    " .. actionLink("tag", entry.n, 0, L"Etiket: " .. tags, dim)) or "")
+      .. "    " .. actionLink("copy", entry.n, 0, L"Kopyala", dim)
+      .. "    " .. actionLink("more", entry.n, 0, L"Daha fazla ›", dim))
   end
   messages:AddMessage(" ")
   Feat.follow(bottom)
@@ -3975,6 +3977,8 @@ local function onLink(_, data, _, button)
     end
   elseif kind == "say" then
     sendToGroup(entry, button)
+  elseif kind == "more" then
+    Feat.moreMenu(entry, entrySession)
   elseif kind == "tts" then
     readAloud(entry)
   elseif kind == "macro" then
@@ -4020,6 +4024,8 @@ local function onLinkEnter(_, data)
     setStatus(L"Görevi seçer: takibe alır, görev defterinde açar, yön okunu ona çevirir.", 0.8, 0.8, 0.8)
   elseif kind == "tts" then
     setStatus(L"Cevabı bilgisayarda sesli okur.", 0.8, 0.8, 0.8)
+  elseif kind == "more" then
+    setStatus(L"Etiketle, gruba ya da guild'e yaz, sesli oku.", 0.8, 0.8, 0.8)
   elseif kind == "help" then
     setStatus(L"Yardım penceresini açar.", 0.8, 0.8, 0.8)
   elseif kind == "reload" then
@@ -4289,6 +4295,26 @@ local function quickMenu()
     items[#items + 1] = { text = L"(Kendi sorunu silmek için üstüne sağ tıkla)", color = GREY }
   end
   openMenu(quickButton, items)
+end
+
+-- "Daha fazla ›" under an answer: the less used actions in one menu. Posting keeps its two clicks
+-- (the first one only arms it; open the menu again and click once more).
+function Feat.moreMenu(entry, session)
+  openMenu(quickButton, {
+    { text = L"Etiketle", onClick = function()
+      Feat.editTags(entry, session)
+    end },
+    { text = L"Gruba / raide yaz", onClick = function()
+      sendToGroup(entry, "LeftButton")
+    end },
+    { text = L"Guild'e yaz", onClick = function()
+      sendToGroup(entry, "RightButton")
+    end },
+    { text = L"Sesli oku", onClick = function()
+      readAloud(entry)
+    end },
+    { text = L"(Yazmak için iki kez seçilir: ilki yalnız hazırlar.)", color = { 0.6, 0.6, 0.6 } },
+  })
 end
 
 ---------------------------------------------------------------------------
