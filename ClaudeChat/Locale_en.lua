@@ -200,6 +200,7 @@ ns.EN = {
   ["Rehber / hatırlatma"] = "Guide / reminders",
   ["Engellenen eylem"] = "Blocked action",
   [" sınaması"] = " self-test",
+  ["durum okunamıyor (oyun ses dosyalarını bellekte tutuyor); cevaplar yine gelir"] = "state unreadable (the game keeps sound files in memory); answers still come",
   ["%s sınaması ayrı pencerede: %d tamam, %d sorun, %d bilgi."] = "%s self-test is in its own window: passed %d, problems %d, info %d.",
   ["İfadelerime ekle"] = "Add to my phrases",
   ["Oyun bir eylemi engelledi (\"Interface action failed\"): sorumlu addon %s, işlev %s()%s."] = "The game blocked an action (\"Interface action failed\"): blamed addon %s, function %s()%s.",

@@ -8767,7 +8767,10 @@ function Feat.selfTest()
     or K.voiceBroken and L"kurulu ama bu oturumda gönderemedi (/reload sıfırlar)" or L"kurulu")
   add(K.soundOK and true or false, L"Oyun sesi (zil)", K.soundOK and L"açık" or L"kapalı: cevaplar zilsiz, geç gelir")
   local appState = K:AppState()
-  add(appState == "ready", L"Uygulama", appState)
+  -- "unknown": both heartbeat files keep playing. WoW Forever keeps a sound file it has played
+  -- in memory, so the app emptying it is not seen (checked in game 2026-12-01); answers still come.
+  add(appState == "ready" or (appState == "unknown" and "info"), L"Uygulama", appState == "unknown"
+    and L"durum okunamıyor (oyun ses dosyalarını bellekte tutuyor); cevaplar yine gelir" or appState)
   local slots = addonPresent("ClaudeChat_S01")
   local all = addonPresent(string.format("ClaudeChat_S%02d", K.SLOTS))
   add(slots and all and true or false, L"Posta kutuları", string.format(L"%s, bu oturumda kullanılan %d/%d",
