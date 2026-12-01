@@ -6,6 +6,8 @@ Changes to the in-game addon (**AI Chat**) and the Windows app (**WoW AI Bridge*
 
 ### Added
 
+- **Corpse run or spirit healer?** After you release your spirit, a suggestion asks "You are a ghost: corpse run or spirit healer?". While you are dead every question carries a state line: whether you are a ghost, where your corpse is on this map and where you are, and what the spirit healer costs at your level (free up to level 10; resurrection sickness and 25% durability above). Gone when you are alive again.
+
 - **Two new key bindings.** Game menu → Options → Keybindings → AddOns → AI Chat: *Open the quick questions menu* and *Open the English phrases menu* (out of combat).
 
 - **Break reminder.** Settings → *Break reminder* (off by default; every 45, 60, 90 or 120 minutes): after that much play a short reminder shows in the middle of the screen and in the chat. It waits while you are in combat.

@@ -6,6 +6,8 @@ Oyundaki addon'un (**AI Sohbet**) ve Windows uygulamasının (**WoW AI Bridge**)
 
 ### Yeni
 
+- **Cesede mi, ruh şifacısına mı?** Ruhunu bırakınca bir öneri sorar: "Ruh hâlindesin: cesede mi koşayım, ruh şifacısına mı?". Ölüyken her soruyla bir durum satırı gider: ruh hâlinde misin, cesedin bu haritada nerede ve sen neredesin, ruh şifacısı seviyende neye mal olur (10. seviyeye kadar bedava; sonra diriliş hastalığı ve %25 dayanıklılık kaybı). Dirilince kalkar.
+
 - **İki yeni tuş ataması.** Oyun menüsü → Ayarlar → Tuş Atamaları → AddOns → AI Sohbet: *Soru menüsünü aç* ve *Cümle menüsünü aç (sohbet)* (dövüş dışında).
 
 - **Mola hatırlatıcısı.** Ayarlar → *Mola hatırlatıcısı* (varsayılan kapalı; 45, 60, 90 ya da 120 dakikada bir): o kadar oynayınca ekranın ortasında ve sohbette kısa bir hatırlatma çıkar. Dövüşteyken bekler.

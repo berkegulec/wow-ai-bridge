@@ -903,4 +903,13 @@ ns.EN = {
   ["Yapılanlar harcanan puan sayısından tahmin edildi (plan sırasıyla)."] = "Done steps are estimated from the points spent (in plan order).",
   ["Soru menüsünü aç"] = "Open the quick questions menu",
   ["Cümle menüsünü aç (sohbet)"] = "Open the English phrases menu",
+  ["Durum: ölü, ruh hâlinde"] = "State: dead, a ghost",
+  ["Durum: ölü (ruh henüz bırakılmadı)"] = "State: dead (spirit not released yet)",
+  ["ceset bu haritada %.0f, %.0f"] = "corpse on this map at %.0f, %.0f",
+  [" (sen %.0f, %.0f)"] = " (you at %.0f, %.0f)",
+  ["ceset bu haritada değil ya da okunamadı"] = "corpse not on this map, or unreadable",
+  ["ruh şifacısıyla dirilmek: diriliş hastalığı ve ekipmana %25 dayanıklılık kaybı"] = "spirit healer: resurrection sickness and 25% durability loss on gear",
+  ["ruh şifacısıyla dirilmek: bu seviyede bedava (hastalık yok)"] = "spirit healer: free at this level (no sickness)",
+  ["Ruh hâlindesin: cesede mi koşayım, ruh şifacısına mı?"] = "You are a ghost: corpse run or spirit healer?",
+  ["Ruh hâlindeyim. Cesedime koşayım mı, ruh şifacısından mı dirileyim? Uzaklığa, seviyeme ve dayanıklılığıma göre kısa söyle."] = "I am a ghost. Should I run back to my corpse or take the spirit healer? Answer briefly from the distance, my level and my durability.",
 }

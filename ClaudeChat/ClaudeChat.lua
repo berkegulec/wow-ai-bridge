@@ -2446,6 +2446,9 @@ function buildContext(raw)
   Feat.bagStatsLeft = Feat.BAG_STATS_TOTAL -- [Çanta] ve [Banka] tek stat bütçesini paylaşır (Feat.containers)
   local fns = { locationText, characterText, targetText, questDialogText, questText, journalText }
   fns[#fns + 1] = Feat.trainerContext -- açık eğitmen / Beast Training penceresi
+  fns[#fns + 1] = function() -- "Durum: ölü, ruh hâlinde; ceset ..." while dead
+    return Feat.Ghost and Feat.Ghost.text()
+  end
   if DB.richContext ~= false then
     -- Karakter değerleri ve eşya statları yalnız gerektiğinde (Feat.gearContext); yoksa yalnız adlar.
     local charLine, gearLine = safe(Feat.gearContext, raw)
@@ -6490,6 +6493,63 @@ function Feat.Break.step(step)
   Feat.Break.since = time()
 end
 
+---------------------------------------------------------------------------
+-- Ghost: after releasing the spirit (PLAYER_ALIVE while a ghost) a suggestion asks "corpse run or
+-- spirit healer?"; while dead or a ghost every question carries a "Durum: ..." line with where
+-- the corpse is (C_DeathInfo.GetCorpseMapPosition) and the spirit healer's cost by level (Classic
+-- rule: resurrection sickness and 25% durability from level 11). Gone when alive (PLAYER_UNGHOST).
+---------------------------------------------------------------------------
+
+Feat.Ghost = {}
+
+function Feat.Ghost.text()
+  local dead, ghost = Feat.api("UnitIsDeadOrGhost", "player"), Feat.api("UnitIsGhost", "player")
+  if not dead then
+    return nil
+  end
+  local parts = { ghost and L"Durum: ölü, ruh hâlinde" or L"Durum: ölü (ruh henüz bırakılmadı)" }
+  local map = Feat.apiIn("C_Map", "GetBestMapForUnit", "player")
+  local corpse = map and Feat.apiIn("C_DeathInfo", "GetCorpseMapPosition", map)
+  local me = map and Feat.apiIn("C_Map", "GetPlayerMapPosition", map, "player")
+  local function xy(v)
+    if type(v) == "table" then
+      local ok, x, y = pcall(v.GetXY, v)
+      if ok and tonumber(x) then
+        return x * 100, y * 100
+      end
+    end
+  end
+  local cx, cy = xy(corpse)
+  if cx then
+    local px, py = xy(me)
+    parts[#parts + 1] = string.format(L"ceset bu haritada %.0f, %.0f", cx, cy) .. (px and string.format(L" (sen %.0f, %.0f)", px, py) or "")
+  elseif ghost then
+    parts[#parts + 1] = L"ceset bu haritada değil ya da okunamadı"
+  end
+  local level = tonumber((Feat.api("UnitLevel", "player"))) or 0
+  parts[#parts + 1] = level > 10 and L"ruh şifacısıyla dirilmek: diriliş hastalığı ve ekipmana %25 dayanıklılık kaybı"
+    or L"ruh şifacısıyla dirilmek: bu seviyede bedava (hastalık yok)"
+  return table.concat(parts, "; ")
+end
+
+function Feat.Ghost.onEvent(event)
+  if event == "PLAYER_UNGHOST" or (event == "PLAYER_ALIVE" and not Feat.api("UnitIsGhost", "player")) then
+    dropOffers("ghost")
+  elseif event == "PLAYER_ALIVE" then
+    offer("ghost", L"Ruh hâlindesin: cesede mi koşayım, ruh şifacısına mı?",
+      L"Ruh hâlindeyim. Cesedime koşayım mı, ruh şifacısından mı dirileyim? Uzaklığa, seviyeme ve dayanıklılığıma göre kısa söyle.")
+  end
+end
+
+function Feat.Ghost.start()
+  local f = CreateFrame("Frame")
+  pcall(f.RegisterEvent, f, "PLAYER_ALIVE")
+  pcall(f.RegisterEvent, f, "PLAYER_UNGHOST")
+  f:SetScript("OnEvent", function(_, event)
+    safe(Feat.Ghost.onEvent, event)
+  end)
+end
+
 function Feat.Sess.start()
   local S = Feat.Sess
   S.begin()
@@ -8724,6 +8784,9 @@ function Feat.start()
   end
   if Feat.ChatLog then
     safe(Feat.ChatLog.start) -- guild / group chat lines in memory for /ai sohbetozeti
+  end
+  if Feat.Ghost then
+    safe(Feat.Ghost.start) -- corpse run or spirit healer?
   end
   if Feat.Break then
     Feat.Break.since = time()
