@@ -2466,6 +2466,9 @@ function buildContext(raw)
     end, groupText }) do
       fns[#fns + 1] = fn
     end
+    fns[#fns + 1] = function() -- "Ahır:" stabled pets (hunters, saved at the stable)
+      return Feat.Stable and Feat.Stable.isHunter() and Feat.Stable.text()
+    end
     fns[#fns + 1] = function() -- "Malzeme:" (cephane, dayanıklılık, boş yer); Feat.Watch aşağıda kurulur
       return Feat.Watch and Feat.Watch.supplyText()
     end
@@ -4235,6 +4238,14 @@ local function quickMenu()
         else
           ask(text)
         end
+      end,
+    }
+  end
+  if Feat.Stable and Feat.Stable.isHunter() then
+    items[#items + 1] = {
+      text = L"Avcı: hangi hayvanı ehlileştireyim?",
+      onClick = function()
+        ask(L"Bu bölgede ve yakınında seviyeme uygun hangi hayvanı ehlileştireyim? Her biri pet'ime hangi yeteneği ve rütbeyi öğretir (Bite, Claw, Dash, Cower...), pet'imin bildikleriyle karşılaştır; nerede bulunur, ne zaman ehlileştirebilirim?")
       end,
     }
   end
@@ -6874,6 +6885,63 @@ function Feat.chainOffer(questID, title)
     nil, nil, true)
 end
 
+---------------------------------------------------------------------------
+-- Pet taming guide (hunters): a quick question "which beast should I tame here?" (the pet line in
+-- the context already lists the pet's abilities), and the stable: when the stable window opens
+-- (PET_STABLE_SHOW) the stabled pets are saved per character and go with the rich context
+-- ("Ahır (gg.aa): Wolf, 12; ..."). Classic GetStablePetInfo(i) or C_StableInfo.GetStablePetInfo(i)
+-- (table), both pcall'd; neither is confirmed on WoW Forever yet.
+---------------------------------------------------------------------------
+
+Feat.Stable = { SLOTS = 5 }
+
+function Feat.Stable.read()
+  local pets = {}
+  for i = 1, Feat.Stable.SLOTS do
+    local name, level, family
+    local info = Feat.apiIn("C_StableInfo", "GetStablePetInfo", i)
+    if type(info) == "table" then
+      name, level, family = info.name, info.level, info.familyName or info.family
+    else
+      local _, n, l, f = Feat.api("GetStablePetInfo", i)
+      name, level, family = n, l, f
+    end
+    if type(name) == "string" and name ~= "" then
+      pets[#pets + 1] = string.format("%s (%s, %s)", name, tostring(family or "?"), tostring(level or "?"))
+    end
+  end
+  return pets
+end
+
+function Feat.Stable.save()
+  local pets = Feat.Stable.read()
+  DB.stable = DB.stable or {}
+  DB.stable[charKey()] = { at = time(), pets = pets }
+end
+
+function Feat.Stable.text()
+  local st = DB.stable and DB.stable[charKey()]
+  if not st or type(st.pets) ~= "table" then
+    return nil
+  end
+  return string.format(L"Ahır (%s tarihinde görüldü): ", date("%d.%m", st.at or 0))
+    .. (#st.pets > 0 and table.concat(st.pets, "; ") or L"boş")
+end
+
+function Feat.Stable.isHunter()
+  local _, class = Feat.api("UnitClass", "player")
+  return class == "HUNTER"
+end
+
+function Feat.Stable.start()
+  local f = CreateFrame("Frame")
+  pcall(f.RegisterEvent, f, "PET_STABLE_SHOW")
+  pcall(f.RegisterEvent, f, "PET_STABLE_UPDATE")
+  f:SetScript("OnEvent", function()
+    Feat.later("stable", 0.5, Feat.Stable.save)
+  end)
+end
+
 function Feat.Sess.start()
   local S = Feat.Sess
   S.begin()
@@ -9115,6 +9183,9 @@ function Feat.start()
   end
   if Feat.Grey then
     safe(Feat.Grey.start) -- sell gray items at a vendor (player's click, 12 at most)
+  end
+  if Feat.Stable then
+    safe(Feat.Stable.start) -- stabled pets, saved when the stable window opens
   end
   if Feat.Break then
     Feat.Break.since = time()

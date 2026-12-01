@@ -6,6 +6,8 @@ Changes to the in-game addon (**AI Chat**) and the Windows app (**WoW AI Bridge*
 
 ### Added
 
+- **Pet taming guide and stable (hunters).** *Quick questions* has "Hunter: which beast should I tame?": Claude compares the beasts around you and the abilities they teach with what your pet knows. When you open the stable, the stabled pets are saved (per character) and go with *Detailed character info* ("Stable: Wolfie (Wolf, 12)"). The stable is read with the old or the newer API, whichever exists; not yet checked on WoW Forever.
+
 - **Aspect watcher (hunters).** A new silent watcher: a hunter who knows an Aspect but has none on (not resting, mounted or dead) gets "No Aspect on"; click it and Claude says which Aspect fits right now. Like the other watchers: never in combat, at most every half hour, gone when an Aspect is on; Settings → *Watchers*, or right-click the x to mute just this one. `/ai test` shows the Aspect read.
 
 - **Quest chain follow-up.** After you turn in a quest, a quiet suggestion asks "Turned in: Webwood Venom. Is there a follow-up?"; click it and Claude tells you whether the chain goes on and who gives the next quest, where. During a run of turn-ins at most one every 3 minutes; gone when you take a new quest. Settings → *Quest chain suggestion*.

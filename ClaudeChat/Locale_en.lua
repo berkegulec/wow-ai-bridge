@@ -954,4 +954,7 @@ ns.EN = {
   ["açık: %s"] = "on: %s",
   ["avcı değil"] = "not a hunter",
   ["Bekçi: Aspect"] = "Watcher: Aspect",
+  ["Ahır (%s tarihinde görüldü): "] = "Stable (seen on %s): ",
+  ["Avcı: hangi hayvanı ehlileştireyim?"] = "Hunter: which beast should I tame?",
+  ["Bu bölgede ve yakınında seviyeme uygun hangi hayvanı ehlileştireyim? Her biri pet'ime hangi yeteneği ve rütbeyi öğretir (Bite, Claw, Dash, Cower...), pet'imin bildikleriyle karşılaştır; nerede bulunur, ne zaman ehlileştirebilirim?"] = "Which beast around here, fitting my level, should I tame? What ability and rank does each teach my pet (Bite, Claw, Dash, Cower...), compared with what my pet knows; where is it, and when can I tame it?",
 }

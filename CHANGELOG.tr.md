@@ -6,6 +6,8 @@ Oyundaki addon'un (**AI Sohbet**) ve Windows uygulamasının (**WoW AI Bridge**)
 
 ### Yeni
 
+- **Pet ehlileştirme rehberi ve ahır (avcı).** *Hazır sorular*da "Avcı: hangi hayvanı ehlileştireyim?": Claude çevredeki hayvanları ve öğrettikleri yetenekleri pet'inin bildikleriyle kıyaslar. Ahırı açınca oradaki pet'ler (karakter başına) kaydedilir ve *Ayrıntılı karakter bilgisi* ile gider ("Ahır: Wolfie (Wolf, 12)"). Ahır eski ya da yeni API'den, hangisi varsa okunur; WoW Forever'da henüz denenmedi.
+
 - **Aspect bekçisi (avcı).** Yeni sessiz bekçi: bir Aspect bilen ama hiçbiri açık olmayan avcıya (dinlenmiyorken, binekte değilken, ölü değilken) "Aspect açık değil" önerisi çıkar; tıklarsan Claude şu an hangi Aspect'in uygun olduğunu söyler. Öbür bekçiler gibi: dövüşte bakılmaz, en fazla yarım saatte bir, Aspect açılınca kalkar; Ayarlar → *Bekçiler*, ya da yalnız bunu kapatmak için x'e sağ tık. `/ai test` okunan Aspect'i gösterir.
 
 - **Görev zinciri devamı.** Bir görevi teslim edince sessiz bir öneri sorar: "Teslim edildi: Webwood Venom. Devamı var mı?"; tıklarsan Claude zincirin sürüp sürmediğini ve sıradaki görevi kimin, nerede verdiğini söyler. Arka arkaya teslimlerde en fazla 3 dakikada bir; yeni görev alınca kalkar. Ayarlar → *Görev zinciri önerisi*.
