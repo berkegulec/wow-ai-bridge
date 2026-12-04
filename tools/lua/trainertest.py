@@ -403,6 +403,32 @@ T.onEvent("TRAINER_SHOW")
 runTimers()
 check("class trainer stays a class trainer", offers[1] and find(offers[1].text, "Eğitmen: ") and not find(offers[1].extra, "eğitim puanı"), offers[1] and offers[1].text)
 C_Trainer = nil
+-- WoW Forever's hunter class trainer as read in game (2026-12-02): GetTrainerServiceInfo gives
+-- name, kind, icon, level, rank; GetTrainerType is 0; one money cost per service; the training
+-- points label is shown here too, with the trainer NPC targeted.
+reset()
+UnitClass = function() return "Avcı", "HUNTER" end
+C_Trainer = { GetTrainerType = function() return 0 end }
+ClassTrainerFrameTrainingPointsLabel = { IsShown = function() return true end }
+UnitExists = function(u) return u == "npc" end
+local realInfo2, realReq2 = GetTrainerServiceInfo, GetTrainerServiceLevelReq
+services = { { name = "Track Undead", kind = "available", req = 18, rank = "", cost = 1440 },
+  { name = "Aimed Shot", kind = "available", req = 20, rank = "Rank 1", cost = 1890 },
+  { name = "Volley", kind = "unavailable", req = level + 1, rank = "Rank 1", cost = 2500 } }
+GetTrainerServiceInfo = function(i) local s = services[i] return s.name, s.kind, 136142, s.req, s.rank, "" end
+GetTrainerServiceLevelReq = nil
+GetTrainerServiceCost = function(i) return services[i].cost end
+T.onEvent("TRAINER_SHOW")
+runTimers()
+check("Forever class trainer: not pet training despite the training points label", offers[1] and find(offers[1].text, "Eğitmen: ") and not find(offers[1].extra, "Pet eğitim"), offers[1] and offers[1].text)
+check("Forever class trainer: services read in Forever's order", offers[1] and find(offers[1].extra, "ALINABİLİR: Track Undead 14g 40b, seviye 18; Aimed Shot (Rank 1) 18g 90b, seviye 20")
+  and find(offers[1].extra, "Volley (Rank 1) 25g, seviye " .. (level + 1)), offers[1] and offers[1].extra)
+-- the same label without a trainer NPC (Beast Training opened from the spellbook): pet training
+UnitExists = function() return false end
+local isPet, how = Feat.isPetTrainer(#services)
+check("label without an NPC: pet training", isPet == true and how == "TrainingPointsLabel", tostring(how))
+GetTrainerServiceInfo, GetTrainerServiceLevelReq = realInfo2, realReq2
+C_Trainer, ClassTrainerFrameTrainingPointsLabel, UnitExists = nil, nil, nil
 GetNumCrafts, GetCraftInfo, GetCraftName, GetPetTrainingPoints, GetTrainerServiceCost, UnitClass = saved[1], saved[2], saved[3], saved[4], saved[5], saved[6]
 C_PetInfo = nil
 

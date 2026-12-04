@@ -6,6 +6,10 @@ Oyundaki addon'un (**AI Sohbet**) ve Windows uygulamasının (**WoW AI Bridge**)
 
 ### Yeni
 
+- **Hazır sorularda "teslimleri sırala".** Teslime hazır bir görev varken *Hazır sorular*da "Rehber: teslimleri sırala (N hazır)" çıkar. Toplu teslim önerisiyle aynı rehber sorusunu gönderir (biten görevler, çantadaki boş yer, en kısa yol, yoldaki satıcı ya da tamirci, sıradaki görevler); ekranın sağında rehber listesi açılır, önerinin çıkmasını beklemen gerekmez.
+
+- **Pencerelerde kaydırma çubuğu.** Sohbet, sohbet listesi, Ayarlar, Yardım (ve `/ai test` raporu), Yıldızlılar ve Kopyala kutusu içerik sığmayınca sağda ince bir kaydırma çubuğu gösterir: sürükleyebilir ya da üstünde fare tekerini çevirebilirsin. Her şey sığınca gizlenir. Rehber listesi de artık yaklaşık 300 px'te uzamayı bırakıp kayar; yeni sıradaki adım görünür yere kaydırılır.
+
 - **Rehber penceresinde küçültme ve Temizle.** Rehber listesinin başlığında iki yeni düğme var. *-* listeyi küçültür: yalnız başlık ve sıradaki adım kalır; *+* bütün adımları geri açar (seçim kaydedilir). *Temizle* yapıldı işaretli adımları listeden siler, kalanlar sırasını korur; hepsi yapıldıysa rehber kapanır. *Bitir* eskisi gibi rehberi tümden siler.
 
 - **Cevap altı bağlantılar daha derli toplu.** Cevabın altındaki satırda artık *Yıldızla*, *Kopyala* ve **Daha fazla ›** var (etiketlenmiş cevapta etiketler de); *Etiketle*, *Gruba / raide yaz*, *Guild'e yaz* ve *Sesli oku* *Daha fazla* menüsünde. Yazmak yine iki seçim ister: ilki yalnız hazırlar. Harita, görev, makro, çubuk ve takip soruları bağlantıları eskisi gibi, her biri kendi satırında.
@@ -74,12 +78,18 @@ Oyundaki addon'un (**AI Sohbet**) ve Windows uygulamasının (**WoW AI Bridge**)
 
 ### Değişen
 
+- **Claude emir vermez, öneri verir.** Her soruyla artık bir üslup kuralı gider: Claude seçenekleri ve görüşünü söyler ama "al", "alışverişi kapat", "parayı tut", "dön ve kas" demez; neyi ne zaman bırakacağına ve sonra ne yapacağına sen karar verirsin, bakmaya devam etmek istersen bakmayı sürdürür. Hafızası açık, süren sohbetlere de gider.
+
 - **`/ai test` kendi penceresinde açılır.** Sınama sonuçları artık sohbeti doldurmuyor: yardım penceresinde (kaydırılabilir, aynı renklerle) açılıyor; sohbete tek özet satırı ("AI Sohbet sınaması ayrı pencerede: 8 tamam, 1 sorun, 10 bilgi.") ve sınama bağlantısı düşer. Yardımı yeniden açınca yardım görünür.
 
 ### Düzelen
 
+- **Müzayede sonuçları etiketsiz, rastgele ekler.** Müzayede penceresinde bir arama açıkken artık her soru sonuçları taşır; *[Müzayede]* yazmak gerekmez. Rastgele ekli eşyalar ("Dervish Cape of the Monkey") tam adıyla gider; WoW Forever'ın göz atma listesinde yalnız temel eşyanın statları var, bu yüzden Claude'a ek statlarının eksik olduğu söylenir; eşyaya tıklayıp ilanlarını açınca kesin statlar ilandan okunur. Yeni ayar *Claude'a giden bilgiler* → **Müzayede sonuçları** kaç sonucun gideceğini seçer: 20 (varsayılan), 50, 100 ya da 200, her biri statlarıyla; çok sonuç Claude'un listenin aşağısındaki ekli eşyaları da görmesini sağlar ama her soruyu uzatır (200 sonuç yaklaşık 10 bin token).
+
 - **WoW Forever: yanlış "10 harcanmamış yetenek puanın var".** Yetenek bekçisi ve bağlam sayıyı seviyeden, harcanan puan olduğu hiç doğrulanmamış bir değeri çıkararak hesaplıyordu; bütün puanlarını harcamış karaktere 10 puan kaldı deniyordu. Sayı artık yalnız oyunun kendi sayısını veren bir işlevden gelir: WoW Forever'da `GetNumUnspentTalents` (oyunda doğrulandı: yetenekler kademeli bir sistem), öbür istemcilerde eski işlevler, yoksa `C_Traits.GetTreeCurrencyInfo`. Seviyeden hiçbir şey hesaplanmaz, `C_SpecializationInfo.HasPlayerEarnedATalentPoint` (10. seviyeden sonra hep true) kullanılmaz. Sayı okunamazsa uyarı yok, `/ai test` "okunamadı" der. Alınan yetenekler kademeli API'den okunur (`GetMaxTalentTier`, `GetTalentTierInfo`, `C_SpecializationInfo.GetTalentInfo` ya da `GetTalentInfoBySpecialization`): bağlam "ağaçlar Hunter" yerine onları yazar, yetenek planı adları ve yapılan adımları onlara göre denetler (uygulamanın plan kuralı da kademeli sistemi kapsıyor). Bekçi `PLAYER_TALENT_UPDATE` olayını da dinler.
 - **WoW Forever: alınan yetenekler Claude'a gidiyor.** Claude "Yetenekler satırını göremiyorum" diyordu: Forever'ın yetenek ağaçları `C_Traits` sisteminde (oyunda ölçüldü: tek ağaçta 52 düğüm), addon ise kademeli işlevlere bakıyordu. Artık bağlamda "alınan yetenekler: Improved Aspect of the Hawk 2/2, Endurance Training 1/5 ..." rütbeleriyle gidiyor; yetenek planı adları ve yapılanları da bu ağaçtan denetliyor. Harcanmamış puan da ağacın kendi sayacından okunuyor: `GetNumUnspentTalents` Forever'da boş puan varken de 0 diyordu.
+
+- **WoW Forever: sınıf eğitmeni pet eğitimi sanılıyordu.** Avcının sınıf eğitmeni açıkken Claude "açık pencere pet eğitimi, alınabilir bir şey yok" diyordu. İki sebep vardı (oyunda ölçüldü): Forever eğitmen penceresinde "eğitim puanı" yazısını sınıf eğitmeninde de gösteriyor, addon bunu pet eğitimi işareti sayıyordu; ve Forever dersleri başka sırayla veriyor (ad, tür, simge, seviye, rütbe), addon ders türünü bulamayıp hiçbirini listelemiyordu. Artık ikisi de doğru okunuyor: eğitmendeki dersler fiyat ve seviyeleriyle gidiyor; "eğitim puanı" yazısı yalnız eğitmen NPC'si yokken (Beast Training) pet eğitimi sayılıyor.
 
 - **Öneri şeridinin üstüne gelmek.** Kendi işini yapan (sorusu olmayan, ör. zindan kartı) bir önerinin üstüne gelmek Lua hatası verebiliyordu. Artık tıklayınca ne sorulacağını (soru varsa), sonra sıradaki önerileri sırasıyla ("Sırada 2 öneri daha: ...") ve düğmelerin ne yaptığını (x'e sağ tık dahil) gösterir.
 - **Görev zorluğu yalnız renkle değil.** *Ekle* menüsü kırmızı ya da turuncu görev seviyesinin yanına "zor", gri olanın yanına "gri" de yazar ("[20 zor]"); renkleri ayırt edemeyenler için.

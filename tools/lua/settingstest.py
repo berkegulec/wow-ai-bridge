@@ -17,14 +17,14 @@ titles = re.findall(r'^    title = "([^"]*)"', block, re.M)
 labels = re.findall(r'label = "((?:[^"\\]|\\.)*)"', block)
 statics = [
     ("five sections in order", titles == ["Görünüm", "Cevap gelince", "Sohbet ve çeviri", "Claude'a giden bilgiler", "Öneriler ve bekçiler"]),
-    ("every row once (21)", len(labels) == 21 and len(set(labels)) == 21),
+    ("every row once (22)", len(labels) == 22 and len(set(labels)) == 22),
 ]
 
 tests_tr = r'''
 SlashCmdList.CLAUDECHAT("ayarlar")
 local defaults = button("Varsayılanlar")
 check("Defaults button", defaults ~= nil)
-DB.offers, DB.translate, DB.breakEvery, DB.fontSize, DB.mobHints = false, "all", 60, 17, false
+DB.offers, DB.translate, DB.breakEvery, DB.fontSize, DB.mobHints, DB.ahMax = false, "all", 60, 17, false, 200
 DB.mutedOffers = { roll = "x" }
 DB.phrases = { { en = "hi" } }
 local sessions = #DB.sessions
@@ -32,7 +32,7 @@ defaults:Click()
 check("first click: nothing changed yet", DB.offers == false and DB.translate == "all" and DB.fontSize == 17)
 defaults:Click()
 check("second click: settings back to defaults", DB.offers == nil and DB.translate == nil and DB.breakEvery == nil and DB.mobHints == nil
-  and DB.mutedOffers == nil and DB.fontSize == 13, DB.fontSize)
+  and DB.mutedOffers == nil and DB.ahMax == nil and DB.fontSize == 13, DB.fontSize)
 check("chats and saved data kept", #DB.sessions == sessions and DB.phrases and DB.phrases[1].en == "hi")
 DB.offers = false
 defaults:Click()

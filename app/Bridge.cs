@@ -1396,6 +1396,7 @@ Writing rules:
         sb.AppendLine();
         sb.Append(T("OYUNCUNUN SORUSU: ", "PLAYER'S QUESTION: ")).AppendLine(req.Question);
         sb.AppendLine(AnswerLanguage(req.Lang)); // sorunun hemen altında: gözden kaçmasın
+        sb.AppendLine(T(ToneRule, ToneRuleEn)); // her soruda: süren (hafızalı) oturumlara da gider
         sb.AppendLine();
         sb.AppendLine(req.Guide ? T(GuideRule, GuideRuleEn) : T(PointsRule, PointsRuleEn));
         sb.AppendLine();
@@ -1437,6 +1438,13 @@ Writing rules:
         }
         return sb.ToString();
     }
+
+    // Tone (user, 2026-12-04: "bana emir verme", "kapat yeter gibi konuşuyor"): advise, do not
+    // decide for the player when to stop shopping, save money or move on.
+    const string ToneRule =
+@"ÜSLUP: Oyuncuya emir verme, kararı ona bırak. Seçenekleri ve artısını eksisini söyle, önerini ""bence"" diye ver; ""al"", ""bitir"", ""kapat"", ""bu kadar yeter"", ""parayı tut"" gibi buyurma. Bir işi (alışveriş, arama, görev) ne zaman bırakacağına, parasını nasıl harcayacağına ya da sonra ne yapacağına oyuncu karar verir: o sormadıkça işi kapatmayı ya da başka işe geçmeyi önerme. Oyuncu devam etmek isterse istediğine bakmayı sürdür.";
+    const string ToneRuleEn =
+@"TONE: Do not give the player orders; leave the decision to them. Give the options with their pros and cons and offer your view as advice (""I would...""), not commands like ""buy"", ""finish"", ""stop here"", ""that's enough"", ""save your money"". The player decides when to stop something (shopping, searching, a quest), how to spend their money and what to do next: unless they ask, do not suggest wrapping up or moving on to something else. If the player wants to keep going, keep looking at what they ask for.";
 
     // The talent plan rule goes only with questions about talents (also the talent watcher's
     // question "N unspent talent points..."), not with every question.

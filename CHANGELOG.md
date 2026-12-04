@@ -6,6 +6,10 @@ Changes to the in-game addon (**AI Chat**) and the Windows app (**WoW AI Bridge*
 
 ### Added
 
+- **"Order my turn-ins" in Quick questions.** While a quest is ready to turn in, *Quick questions* has "Guide: order my turn-ins (N ready)". It sends the same guide question as the batch turn-in suggestion (the finished quests, free bag slots, shortest route, vendor or repair on the way, follow-up quests), so a guide list opens on the right; you no longer need to wait for the suggestion.
+
+- **Scroll bars in the windows.** The chat, the chat list, Settings, Help (and the `/ai test` report), Starred and the Copy box now show a thin scroll bar on the right once their content does not fit: drag it, or use the mouse wheel over it. It hides when everything fits. The guide list now stops growing at about 300 px and scrolls too; a new next step is scrolled into view.
+
 - **Minimize and Clear in the guide window.** The guide list has two new buttons in its title. *-* minimizes it to the title and the next step; *+* shows every step again (the choice is saved). *Clear* removes the steps marked done and keeps the rest in order; when all are done the guide closes. *End* still removes the whole guide.
 
 - **Tidier links under answers.** The row under an answer now shows *Star*, *Copy* and **More ›** (and the tags once an answer is tagged); *Tag*, *Post to group / raid*, *Post to guild* and *Read aloud* are in the *More* menu. Posting still takes two picks: the first only prepares it. The map, quest, macro, bar and follow-up links stay where they were, each on its own line.
@@ -74,12 +78,18 @@ Changes to the in-game addon (**AI Chat**) and the Windows app (**WoW AI Bridge*
 
 ### Changed
 
+- **Claude advises instead of ordering.** Every question now carries a tone rule: Claude gives the options and its view, but no longer tells you "buy it", "stop shopping", "save your money" or "go back and level"; when to stop and what to do next is your call, and if you want to keep looking it keeps looking. It reaches chats with memory that are already running, too.
+
 - **`/ai test` opens in its own window.** The self-test results no longer fill the chat: they open in the help window (scrollable, with the same colors), and the chat gets one summary line ("AI Chat self-test is in its own window: passed 8, problems 1, info 10") plus the test link. Opening the help again shows the help.
 
 ### Fixed
 
+- **Auction results without the token, and random suffixes.** While the auction window shows a search, every question now carries its results; *[Auction]* is no longer needed. Random-suffix items ("Dervish Cape of the Monkey") now go with their full name; WoW Forever's browse list only has the base item's stats, so Claude is told the suffix stats are missing, and once you click the item to open its auctions the exact stats are read from the listing. A new setting, *Info sent to Claude* → **Auction results**, picks how many results go: 20 (default), 50, 100 or 200, each with its stats; more results let Claude see the suffix items further down the list but make every question longer (200 are about 10 thousand tokens).
+
 - **WoW Forever: false "10 unspent talent points".** The talent watcher and the context worked the count out as the level minus a value that was never confirmed to be the points spent, so a character with every point spent was told it had 10 left. The count now only comes from a function that gives the game's own number: `GetNumUnspentTalents` on WoW Forever (checked in game: its talents are a tiered system), the old functions on other clients, else `C_Traits.GetTreeCurrencyInfo`. Nothing is worked out from the level anymore, and `C_SpecializationInfo.HasPlayerEarnedATalentPoint` (true at any level above 9) is no longer used. When the count cannot be read there is no warning and `/ai test` says "could not be read". The talents taken are read from the tiered API (`GetMaxTalentTier`, `GetTalentTierInfo`, `C_SpecializationInfo.GetTalentInfo` or `GetTalentInfoBySpecialization`): the context lists them instead of "trees Hunter", and the talent plan checks names and marks steps done against them (the app's plan rule now also covers a tiered system). The watcher also listens to `PLAYER_TALENT_UPDATE`.
 - **WoW Forever: talents taken go to Claude.** Claude said it could not see the talents line: Forever keeps its talent trees in `C_Traits` (measured in game: one tree of 52 nodes) while the addon looked at the tiered functions. The context now carries "talents taken: Improved Aspect of the Hawk 2/2, Endurance Training 1/5 ..." with ranks, and the talent plan checks names and done steps against this tree. Unspent points also come from the tree's own counter: in Forever `GetNumUnspentTalents` said 0 even with a point unspent.
+
+- **WoW Forever: the class trainer was taken for pet training.** With the hunter's class trainer open Claude said "the open window is pet training, nothing to learn". Two causes (measured in game): Forever shows the trainer window's "training points" label at the class trainer too, which the addon took as a sign of pet training; and Forever gives the services in another order (name, kind, icon, level, rank), so the addon found no service kind and listed none. Both are read right now: the trainer's services go with their costs and levels, and the "training points" label counts as pet training only without a trainer NPC (Beast Training).
 
 - **Suggestion bar hover.** Hovering a suggestion that runs its own action (no question, such as the dungeon card) could raise a Lua error. It now shows what a click asks (when there is a question), then the waiting suggestions in order ("Waiting suggestions: 2: ...") and what the buttons do, including the right-click on x.
 - **Quest difficulty not by color alone.** The *Add* menu now also says "hard" next to a red or orange quest level and "gray" next to a gray one ("[20 hard]"), for players who cannot tell the colors apart.

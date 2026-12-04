@@ -1068,7 +1068,7 @@ Feat.GEAR_WORDS = { "eşya", "esya", "ekipman", "item", "gear", "upgrade", "stat
 function Feat.gearWanted(raw)
   raw = tostring(raw or "")
   if raw:find("|Hitem:", 1, true) or raw:find("[Çanta]", 1, true) or raw:find("[Banka]", 1, true) or Feat.rewardOpen
-    or raw:find("[Müzayede]", 1, true) or raw:find("[Auction]", 1, true) then
+    or raw:find("[Müzayede]", 1, true) or raw:find("[Auction]", 1, true) or (Feat.AH and Feat.AH.open) then
     return true
   end
   local q = " " .. clean(raw):lower()
@@ -1631,12 +1631,23 @@ end
 -- Auction house (WoW Forever has the modern C_AuctionHouse, not QueryAuctionItems). The addon only
 -- reads what the player's own search in the Blizzard auction window shows: it never searches,
 -- buys, bids or posts. (a) "[Müzayede]" in a question adds the open search's results (top
--- Feat.AH.MAX, with stats and what is worn in that slot); (b) an item link in a question gets
+-- Feat.AH.limit(), with stats and what is worn in that slot); (b) an item link in a question gets
 -- its auction price when the window is open (or the last price seen); (c) every browse result
 -- seen is remembered per realm (lowest price, when), and "[Çanta]" questions get the remembered
 -- prices of bag items, for "vendor or auction?". Every API is called through pcall; missing
 -- ones give nothing. Events: Feat.AH.start (from Feat.start).
-Feat.AH = { MAX = 20, STATS_MAX = 160, KEEP = 300, OLD = 7 * 24 * 3600 }
+Feat.AH = { MAX = 20, STATS_MAX = 160, KEEP = 300, OLD = 7 * 24 * 3600, LIMITS = { 20, 50, 100, 200 } }
+
+-- How many results go (Settings > Auction results; DB.ahMax, default MAX).
+function Feat.AH.limit()
+  local n = tonumber(DB.ahMax)
+  for _, v in ipairs(Feat.AH.LIMITS) do
+    if v == n then
+      return n
+    end
+  end
+  return Feat.AH.MAX
+end
 
 function Feat.AH.call(name, ...)
   local api = C_AuctionHouse
@@ -1672,7 +1683,8 @@ function Feat.AH.results()
     local key = type(info) == "table" and info.itemKey
     local id = type(key) == "table" and tonumber(key.itemID)
     if id then
-      out[#out + 1] = { id = id, key = key, ilvl = tonumber(key.itemLevel), price = tonumber(info.minPrice), qty = tonumber(info.totalQuantity) }
+      out[#out + 1] = { id = id, key = key, ilvl = tonumber(key.itemLevel), price = tonumber(info.minPrice), qty = tonumber(info.totalQuantity),
+        suffix = tonumber(key.itemSuffix) or 0 }
     end
   end
   return out
@@ -1683,10 +1695,24 @@ function Feat.AH.itemInfo(r)
   local k = Feat.AH.call("GetItemKeyInfo", r.key)
   local name, link, quality, _, _, _, _, _, equipLoc = GetItemInfoAny(r.id)
   if type(k) == "table" then
-    name = name or k.itemName
+    -- Random suffix ("of the Monkey"): only the key's name carries it (checked in game, 2026-12-04).
+    name = ((r.suffix or 0) > 0 and type(k.itemName) == "string" and k.itemName) or name or k.itemName
     quality = quality or k.quality
   end
   return name, link, quality, equipLoc
+end
+
+-- The real link of a result whose auctions the player opened (item search); a random-suffix
+-- item's exact stats are only there. The browse list and its key tooltip have the base item's
+-- stats only ("Items in this group may vary in stats").
+function Feat.AH.searchLink(r)
+  local A = Feat.AH
+  if (tonumber(A.call("GetNumItemSearchResults", r.key)) or 0) < 1 then
+    return nil
+  end
+  local info = A.call("GetItemSearchResultInfo", r.key, 1)
+  local link = type(info) == "table" and info.itemLink
+  return type(link) == "string" and link:find("item:", 1, true) and link or nil
 end
 
 -- (c) Remembers the lowest price of every browse result seen (per realm, at most KEEP items).
@@ -1739,14 +1765,19 @@ function Feat.AH.browseText()
   if #results == 0 then
     return L"MÜZAYEDE: açık bir arama sonucu yok (oyuncu müzayede penceresinde henüz arama yapmamış ya da sonuç boş)."
   end
-  local lines, slots = {}, {}
-  for i = 1, math.min(#results, A.MAX) do
+  local lines, slots, baseOnly = {}, {}, false
+  for i = 1, math.min(#results, A.limit()) do
     local r = results[i]
     local name, _, quality, equipLoc = A.itemInfo(r)
-    local stats = safe(Feat.itemStats, "link", "item:" .. r.id)
+    local exact = r.suffix > 0 and safe(A.searchLink, r)
+    local stats = safe(Feat.itemStats, "link", exact or ("item:" .. r.id))
     local q = QUALITY_NAMES[quality or -1]
     local line = string.format(L"%d. %s (%s%s): en ucuz %s, %s adet", i, name or ("item " .. r.id),
       r.ilvl and r.ilvl > 0 and ("ilvl " .. r.ilvl) or "?", q and (", " .. L(q)) or "", coins(r.price) or "?", tostring(r.qty or "?"))
+    if r.suffix > 0 and not exact then
+      line = line .. L" [ek statları yok, yalnız temel eşya]"
+      baseOnly = true
+    end
     if stats and stats ~= "" then
       line = line .. " | " .. utf8sub(stats, A.STATS_MAX)
     end
@@ -1768,6 +1799,9 @@ function Feat.AH.browseText()
   local money = GetMoney and coins(GetMoney()) or nil
   local head = string.format(L"MÜZAYEDE (oyuncunun açık aramasının sonuçları, ilk %d / %d; fiyat en ucuz tanesinin; paran %s; addon satın alamaz, oyuncu kendisi alır):",
     #lines, #results, money or "0")
+  if baseOnly then
+    head = head .. "\n" .. L"Adı \"of the ...\" / \"of ...\" ile biten eşyalar rastgele ekli: ekin statları (ör. of the Monkey: Agility + Stamina) bu listede yok, gösterilen yalnız temel eşyanınki; ekin değeri eşya seviyesiyle artar. Oyuncu eşyaya tıklayıp ilanlarını açarsa kesin statları okunur."
+  end
   return head .. "\n" .. table.concat(lines, "\n") .. (#worn > 0 and ("\n" .. table.concat(worn, "\n")) or "")
 end
 
@@ -1814,6 +1848,11 @@ function Feat.AH.bagMemory()
   end
   return L"MÜZAYEDE FİYAT HAFIZASI (çantadaki eşyalardan oyuncunun müzayede aramalarında görülen en ucuz fiyat, tanesi; son 7 gün; satıcıya satış fiyatıyla kıyasla, müzayedenin kesintisini unutma): "
     .. table.concat(parts, ", ")
+end
+
+-- The auction window is open with search results: every question gets them, no token needed.
+function Feat.AH.showing()
+  return Feat.AH.open and #Feat.AH.results() > 0 or false
 end
 
 function Feat.AH.onEvent(event)
@@ -2058,13 +2097,6 @@ function Feat.isPetTrainer(n)
   if type(kind) == "string" then
     return kind:lower():find("pet", 1, true) ~= nil, "GetTrainerType " .. kind
   end
-  local label = _G.ClassTrainerFrameTrainingPointsLabel
-  if type(label) == "table" and type(label.IsShown) == "function" then
-    local ok, shown = pcall(label.IsShown, label)
-    if ok and shown then
-      return true, "TrainingPointsLabel"
-    end
-  end
   local _, class = Feat.api("UnitClass", "player")
   if class == "HUNTER" then
     for i = 1, math.min(tonumber(n) or 0, 60) do
@@ -2072,6 +2104,16 @@ function Feat.isPetTrainer(n)
       if (tonumber(tp) or 0) > 0 then
         return true, "GetTrainerServiceCost"
       end
+    end
+  end
+  -- The training points label alone says nothing: in WoW Forever it is shown at the hunter's class
+  -- trainer too (checked in game, 2026-12-02; GetTrainerType was 0 there, one money cost per
+  -- service). Only without a trainer NPC (Beast Training opened from the spellbook) does it count.
+  local label = _G.ClassTrainerFrameTrainingPointsLabel
+  if type(label) == "table" and type(label.IsShown) == "function" and not Feat.api("UnitExists", "npc") then
+    local ok, shown = pcall(label.IsShown, label)
+    if ok and shown then
+      return true, "TrainingPointsLabel"
     end
   end
   return false, kind ~= nil and ("GetTrainerType " .. tostring(kind)) or nil
@@ -2090,11 +2132,16 @@ function Feat.trainerText()
   pet = pet and not profession
   local avail, soon, count, total = {}, {}, 0, 0
   for i = 1, n do
-    local name, rank, kind = api("GetTrainerServiceInfo", i)
+    local r = { api("GetTrainerServiceInfo", i) }
+    local name, rank, kind, level2 = r[1], r[2], r[3], nil
+    if r[2] == "available" or r[2] == "unavailable" or r[2] == "used" then
+      -- WoW Forever (checked in game, 2026-12-02): name, kind, icon, level, rank
+      name, kind, rank, level2 = r[1], r[2], r[5], tonumber(r[4])
+    end
     if type(name) == "string" and name ~= "" and (kind == "available" or kind == "unavailable") then
       local cost, tp = api("GetTrainerServiceCost", i)
       cost, tp = tonumber(cost) or 0, tonumber(tp) or 0
-      local req = tonumber((api("GetTrainerServiceLevelReq", i))) or 0
+      local req = tonumber((api("GetTrainerServiceLevelReq", i))) or level2 or 0
       if kind == "available" or (req > 0 and req <= level + 2) then
         local row = name .. ((type(rank) == "string" and rank ~= "") and (" (" .. rank .. ")") or "") .. " "
           .. (coins(cost) or L"bedava") .. ((pet and tp > 0) and string.format(L", %d eğitim puanı", tp) or "")
@@ -2514,8 +2561,9 @@ local function attachedText(raw)
   if raw:find("[Karakterlerim]", 1, true) then
     out[#out + 1] = Feat.altsText and safe(Feat.altsText) or L"KARAKTERLER: okunamadı"
   end
-  if raw:find("[Müzayede]", 1, true) then
-    out[#out + 1] = safe(Feat.AH.browseText) or L"MÜZAYEDE: okunamadı" -- (a) the open search's results
+  -- (a) the open search's results: with the token, or by themselves while the window shows a search
+  if raw:find("[Müzayede]", 1, true) or safe(Feat.AH.showing) then
+    out[#out + 1] = safe(Feat.AH.browseText) or L"MÜZAYEDE: okunamadı"
   end
   return out
 end
@@ -4286,7 +4334,7 @@ local function questMenu()
       -- Only reads the player's own search in the auction window (Feat.AH); never searches.
       text = L"Müzayede sonuçları" .. (Feat.AH and Feat.AH.open and "" or L"  |cff999999(müzayede penceresi açık değil)|r"),
       onClick = function()
-        insertToken(L"[Müzayede] ", L"Müzayede eklendi: müzayede penceresinde yaptığın aramanın ilk 20 sonucu statlarıyla soruyla gider (ör. \"1 altının altında bana en iyi yay hangisi?\").")
+        insertToken(L"[Müzayede] ", string.format(L"Müzayede eklendi: müzayede penceresinde yaptığın aramanın ilk %d sonucu statlarıyla soruyla gider (ör. \"1 altının altında bana en iyi yay hangisi?\"). Sayı: Ayarlar > Müzayede sonuçları.", Feat.AH.limit()))
       end,
     },
     { text = L"Görevler:", color = GREY },
@@ -4352,6 +4400,16 @@ local function quickMenu()
       text = q[1],
       onClick = function()
         ask(q[2])
+      end,
+    }
+  end
+  -- Same guide question as the batch suggestion, any time a quest is ready to turn in.
+  local ready, free = Feat.readyQuests()
+  if #ready > 0 then
+    items[#items + 1] = {
+      text = string.format(L"Rehber: teslimleri sırala (%d hazır)", #ready),
+      onClick = function()
+        ask(Feat.batchQuestion(ready, free))
       end,
     }
   end
@@ -4451,7 +4509,7 @@ local function updateOfferBar()
   local bottom = Feat.atBottom()
   if not o or DB.offers == false then
     offerBar:Hide()
-    messages:SetPoint("BOTTOMRIGHT", toolbar, "TOPRIGHT", -2, 4)
+    messages:SetPoint("BOTTOMRIGHT", toolbar, "TOPRIGHT", -10, 4)
     if minimapDot then
       minimapDot:Hide()
     end
@@ -4462,7 +4520,7 @@ local function updateOfferBar()
   local more = #offers > 1 and string.format("  |cff999999(+%d)|r", #offers - 1) or ""
   offerText:SetText(o.text .. more)
   offerBar:Show()
-  messages:SetPoint("BOTTOMRIGHT", offerBar, "TOPRIGHT", -2, 4)
+  messages:SetPoint("BOTTOMRIGHT", offerBar, "TOPRIGHT", -10, 4)
   if minimapDot then
     minimapDot:SetShown(not frame:IsShown())
   end
@@ -4687,17 +4745,34 @@ function Feat.batchCheck(initial)
   else
     text = string.format(L"%d görev teslime hazır: yolu planla", n)
   end
+  offer("batch", text, Feat.batchQuestion(ready, free))
+end
+
+-- The "Rehber:" question that orders the turn-ins into a guide (the batch suggestion and
+-- Quick questions > Order my turn-ins). ready: titles of the finished quests; free: bag slots.
+function Feat.batchQuestion(ready, free)
   local list = {}
-  for i = 1, math.min(n, Feat.BATCH_MAX) do
+  for i = 1, math.min(#ready, Feat.BATCH_MAX) do
     list[i] = L"[Görev: " .. ready[i] .. "]"
   end
   local question = L"Rehber: Bu görevlerin hedeflerini bitirdim, teslime hazırlar: " .. table.concat(list, " ") .. ". "
   if free then
     question = question .. string.format(L"Çantamda %d boş yer var. ", free)
   end
-  question = question
+  return question
     .. L"Teslimleri en kısa yol sırasına diz, her teslim adımına görevin adını yaz. Yolda satıcı ya da tamirci gerekiyorsa araya koy; teslimden sonra o NPC'lerden alınabilecek sıradaki görevleri de ekle."
-  offer("batch", text, question)
+end
+
+-- Finished quests and free bag slots now (Quick questions menu).
+function Feat.readyQuests()
+  local ready = {}
+  for _, q in ipairs(safe(questLog) or {}) do
+    if q.done and q.title and q.title ~= "" then
+      ready[#ready + 1] = q.title
+    end
+  end
+  local bags = Feat.Watch and Feat.Watch.readBags and safe(Feat.Watch.readBags)
+  return ready, type(bags) == "table" and tonumber(bags.free) or nil
 end
 
 -- Quest log triage: when the log is nearly full (FREE_LEFT free slots or fewer) one quiet
@@ -8179,6 +8254,8 @@ function Guide.load(steps)
   display("sys", L"Rehber hazır: " .. #list .. L" adım ekranın sağında. Adıma tıkla: haritada göster. Sağ tık: yapıldı / geri al.")
 end
 
+Guide.MAX_H = 300 -- px of steps before the guide scrolls
+
 function Guide.build()
   local f = CreateFrame("Frame", "ClaudeChatGuide", UIParent, BackdropTemplateMixin and "BackdropTemplate" or nil)
   Guide.frame = f
@@ -8224,6 +8301,14 @@ function Guide.build()
     Guide.refresh()
   end)
   f.minButton:SetPoint("RIGHT", clear, "LEFT", -2, 0)
+  -- Steps scroll once they are taller than Guide.MAX_H.
+  f.scroll = CreateFrame("ScrollFrame", nil, f)
+  f.scroll:SetPoint("TOPLEFT", 12, -34)
+  f.scroll:SetSize(250, 20)
+  f.content = CreateFrame("Frame", nil, f.scroll)
+  f.content:SetSize(250, 20)
+  f.scroll:SetScrollChild(f.content)
+  Feat.scrollBar(f.scroll, 30)
   f.rows = {}
 end
 
@@ -8255,7 +8340,7 @@ function Guide.row(i)
   if f.rows[i] then
     return f.rows[i]
   end
-  local r = CreateFrame("Button", nil, f)
+  local r = CreateFrame("Button", nil, f.content)
   r:RegisterForClicks("LeftButtonUp", "RightButtonUp")
   r.text = r:CreateFontString(nil, "OVERLAY")
   r.text:SetFontObject(chatFont)
@@ -8285,7 +8370,7 @@ function Guide.placeRow(r, i, s, isNext, y)
     r.text:SetText(i .. ". " .. tri .. s.t .. where)
   end
   r:ClearAllPoints()
-  r:SetPoint("TOPLEFT", 12, y)
+  r:SetPoint("TOPLEFT", 0, y)
   local h = math.max(14, (r.text:GetStringHeight() or 12) + 4)
   r:SetSize(250, h)
   r:Show()
@@ -8317,23 +8402,36 @@ function Guide.refresh()
   if f.minButton then
     f.minButton:SetText(min and "+" or "-")
   end
-  local y = -34
+  local y, nextTop = 0, 0
   for i, s in ipairs(g.steps) do
     local r = Guide.row(i)
     r.index = i
     if min and i ~= nextIndex then
       r:Hide()
     else
+      if i == nextIndex then
+        nextTop = -y
+      end
       y = Guide.placeRow(r, i, s, i == nextIndex, y)
     end
-  end
-  if min and not nextIndex then
-    y = -30 -- every step done: the title alone
   end
   for i = #g.steps + 1, #f.rows do
     f.rows[i]:Hide()
   end
-  f:SetHeight(-y + 8)
+  local total = -y
+  local view = math.min(total, Guide.MAX_H)
+  f.content:SetHeight(math.max(1, total))
+  f.scroll:SetHeight(math.max(1, view))
+  f.scroll:SetShown(total > 0)
+  -- A new next step: scroll it into view (the player's own scrolling stays otherwise).
+  if nextIndex ~= f.shownNext then
+    f.shownNext = nextIndex
+    f.scroll:SetVerticalScroll(math.max(0, math.min(total - view, nextTop - 20)))
+  end
+  if f.scroll.bar then
+    f.scroll.bar.update()
+  end
+  f:SetHeight(total > 0 and 34 + view + 8 or 38) -- every step done and minimized: the title alone
   f:Show()
 end
 
@@ -8832,6 +8930,86 @@ function Feat.panel(name, w, h, posKey, point)
   return f
 end
 
+-- A thin scroll bar right of `anchor`: track, draggable thumb, mouse wheel. read() returns
+-- value, max, share (0 = top; share = visible part, sizes the thumb); write(value) scrolls;
+-- onWheel(delta) handles the mouse wheel over the bar. Hidden while everything fits;
+-- bar.update() resyncs it.
+function Feat.makeBar(anchor, read, write, onWheel)
+  local bar = CreateFrame("Slider", nil, anchor:GetParent())
+  bar:SetOrientation("VERTICAL")
+  bar:SetWidth(6)
+  bar:SetPoint("TOPLEFT", anchor, "TOPRIGHT", 2, 0)
+  bar:SetPoint("BOTTOMLEFT", anchor, "BOTTOMRIGHT", 2, 0)
+  bar:SetFrameLevel((anchor:GetFrameLevel() or 1) + 3)
+  local track = bar:CreateTexture(nil, "BACKGROUND")
+  track:SetAllPoints()
+  track:SetColorTexture(1, 1, 1, 0.07)
+  bar:SetThumbTexture(WHITE)
+  local thumb = bar.GetThumbTexture and bar:GetThumbTexture()
+  if thumb then
+    thumb:SetVertexColor(0.85, 0.47, 0.34, 0.8)
+    thumb:SetWidth(6)
+  end
+  local syncing
+  function bar.update()
+    local value, max, share = read()
+    max = max or 0
+    bar.max = max
+    if max <= 0.5 then
+      bar:SetAlpha(0)
+      bar:EnableMouse(false)
+      return
+    end
+    bar:SetAlpha(1)
+    bar:EnableMouse(true)
+    syncing = true
+    bar:SetMinMaxValues(0, max)
+    bar:SetValue(math.max(0, math.min(max, value or 0)))
+    syncing = nil
+    if thumb then
+      thumb:SetHeight(math.max(16, (bar:GetHeight() or 0) * math.min(1, share or 0.5)))
+    end
+  end
+  bar:SetScript("OnValueChanged", function(_, value)
+    if not syncing then
+      write(value)
+    end
+  end)
+  bar:SetScript("OnSizeChanged", bar.update)
+  bar:SetScript("OnShow", bar.update)
+  bar:EnableMouseWheel(true)
+  bar:SetScript("OnMouseWheel", function(_, delta)
+    onWheel(delta)
+  end)
+  bar:SetAlpha(0)
+  bar:EnableMouse(false)
+  return bar
+end
+
+-- Scroll bar and mouse wheel (step pixels a notch) for a template-less ScrollFrame.
+function Feat.scrollBar(scroll, step)
+  local function wheel(delta)
+    local range = scroll:GetVerticalScrollRange() or 0
+    scroll:SetVerticalScroll(math.max(0, math.min(range, (scroll:GetVerticalScroll() or 0) - delta * step)))
+  end
+  local bar = Feat.makeBar(scroll, function()
+    local range = scroll:GetVerticalScrollRange() or 0
+    local cur = scroll:GetVerticalScroll() or 0
+    local view = scroll:GetHeight() or 0
+    return cur, range, view > 0 and view / (view + range) or 0.5
+  end, function(value)
+    scroll:SetVerticalScroll(value)
+  end, wheel)
+  scroll:HookScript("OnScrollRangeChanged", bar.update)
+  scroll:HookScript("OnVerticalScroll", bar.update)
+  scroll:EnableMouseWheel(true)
+  scroll:SetScript("OnMouseWheel", function(_, delta)
+    wheel(delta)
+  end)
+  scroll.bar = bar
+  return bar
+end
+
 -- Sınama ----------------------------------------------------------------
 
 local function addonPresent(name)
@@ -9023,6 +9201,9 @@ function Feat.atBottom()
 end
 
 function Feat.updateDown()
+  if Feat.msgBar then
+    Feat.msgBar.update()
+  end
   local b = Feat.downButton
   if not b then
     return
@@ -9051,6 +9232,27 @@ function Feat.stick()
     Feat.stickQueued = nil
     messages:ScrollToBottom()
     Feat.updateDown()
+  end)
+end
+
+-- Scroll bar for the messages (offset 0 = the newest line at the bottom).
+function Feat.messageBar()
+  if not (messages.GetMaxScrollRange and messages.GetScrollOffset and messages.SetScrollOffset) then
+    return
+  end
+  Feat.msgBar = Feat.makeBar(messages, function()
+    local max = messages:GetMaxScrollRange() or 0
+    local lines = math.max(1, (messages:GetHeight() or 0) / 15)
+    return max - (messages:GetScrollOffset() or 0), max, lines / (lines + max)
+  end, function(value)
+    local max = messages:GetMaxScrollRange() or 0
+    messages:SetScrollOffset(math.max(0, math.floor(max - value + 0.5)))
+    Feat.updateDown()
+  end, function(delta)
+    local wheel = messages:GetScript("OnMouseWheel")
+    if wheel then
+      wheel(messages, delta)
+    end
   end)
 end
 
@@ -9594,12 +9796,12 @@ function Feat.copy(entry, title)
     f.title:SetText(L"Cevap seçili: Ctrl+C ile kopyala, Esc kapatır")
     local scroll = CreateFrame("ScrollFrame", nil, f)
     scroll:SetPoint("TOPLEFT", 12, -36)
-    scroll:SetPoint("BOTTOMRIGHT", -12, 12)
+    scroll:SetPoint("BOTTOMRIGHT", -16, 12)
     local edit = CreateFrame("EditBox", nil, scroll)
     edit:SetMultiLine(true)
     edit:SetAutoFocus(false)
     edit:SetFontObject(chatFont)
-    edit:SetWidth(412)
+    edit:SetWidth(408)
     edit:SetScript("OnEscapePressed", function()
       f:Hide()
     end)
@@ -9610,11 +9812,7 @@ function Feat.copy(entry, title)
       end
     end)
     scroll:SetScrollChild(edit)
-    scroll:EnableMouseWheel(true)
-    scroll:SetScript("OnMouseWheel", function(self, delta)
-      local range = self:GetVerticalScrollRange() or 0
-      self:SetVerticalScroll(math.max(0, math.min(range, self:GetVerticalScroll() - delta * 40)))
-    end)
+    Feat.scrollBar(scroll, 40)
     f.scroll, f.edit = scroll, edit
   end
   f.title:SetText(title or L"Cevap seçili: Ctrl+C ile kopyala, Esc kapatır")
@@ -10031,6 +10229,23 @@ Feat.SETTINGS = {
           DB.richContext = on
         end,
       },
+      {
+        kind = "cycle",
+        label = "Müzayede sonuçları",
+        help = "Müzayede penceresinde arama açıkken soruyla giden sonuç sayısı (pencerenin sırasıyla, her biri statlarıyla). Çok sonuç Claude'un ekli eşyaları da görmesini sağlar ama her soruyu uzatır: 200 sonuç yaklaşık 10 bin token.",
+        get = function()
+          return tostring(Feat.AH.limit())
+        end,
+        set = function(step)
+          local current = 1
+          for i, n in ipairs(Feat.AH.LIMITS) do
+            if n == Feat.AH.limit() then
+              current = i
+            end
+          end
+          DB.ahMax = Feat.AH.LIMITS[(current - 1 + step) % #Feat.AH.LIMITS + 1]
+        end,
+      },
     },
   },
   {
@@ -10161,7 +10376,7 @@ end
 -- place, chats, plans and saved data stay). Two clicks, like posting to the group.
 Feat.SETTING_KEYS = { "autoSidebar", "closeToMini", "hideButton", "answerLinks", "followUps", "mobHints", "soundAlert",
   "autoOpen", "toast", "translate", "glossHints", "memDefault", "richContext", "offers", "watchers", "batchOffer",
-  "travelOffer", "chainOffer", "triageOffer", "breakEvery", "mutedOffers" }
+  "travelOffer", "chainOffer", "triageOffer", "breakEvery", "mutedOffers", "ahMax" }
 
 function Feat.resetSettings(confirmed)
   if not confirmed then
@@ -10427,12 +10642,7 @@ local function createSettingsWindow()
   local content = CreateFrame("Frame", nil, scroll)
   content:SetSize(10, 10)
   scroll:SetScrollChild(content)
-  scroll:EnableMouseWheel(true)
-  scroll:SetScript("OnMouseWheel", function(self, delta)
-    local range = self:GetVerticalScrollRange() or 0
-    local y = (self:GetVerticalScroll() or 0) - delta * ROW_H_SET * 2
-    self:SetVerticalScroll(math.max(0, math.min(range, y)))
-  end)
+  Feat.scrollBar(scroll, ROW_H_SET * 2)
   f.scroll, f.content = scroll, content
 
   f.rows, f.sections = {}, {}
@@ -10524,7 +10734,7 @@ function Feat.helpSections()
     { L"Soruya eklemek", {
       L"Ekle: çantanın ya da bankanın tamamı, bütün karakterlerin ya da bir görevin tam metni (takip ettiğin görevler en üstte).",
       L"Çantadaki bir eşyaya Shift+tık: eşya kutuya düşer (\"bu bana iyi mi?\").",
-      L"Ekle > Müzayede sonuçları: müzayede penceresinde yaptığın aramanın ilk 20 sonucu statlarıyla gider; pencere açıkken eşya linkine fiyatı eklenir. Addon arama yapmaz, satın almaz.",
+      L"Müzayede: pencerede arama açıkken sonuçlar statlarıyla her soruyla gider ([Müzayede] yazmak gerekmez; kaç sonuç: Ayarlar > Müzayede sonuçları); pencere açıkken eşya linkine fiyatı eklenir. Addon arama yapmaz, satın almaz.",
       L"Ekran ekle: o an ekranda açık olanın (yetenek ağacı, eşya, harita) görüntüsü soruyla gider; sağ tık kaldırır.",
       L"Hazır sorular: tek tıkla sorulur; kutudaki soruyu oradan kendi hazır sorun yapabilirsin.",
       L"Hazır sorular > İfadeler: hazır İngilizce cümleler oyunun sohbet kutusuna doğru önekle (/p, /w...) yazılır; Enter'a sen basarsın. Mesajların yanındaki [?] kısaltmaları açıklar.",
@@ -10638,12 +10848,7 @@ local function createHelpWindow()
     content:SetSize(width, (text:GetStringHeight() or 0) + 8)
   end
   scroll:SetScript("OnSizeChanged", layout)
-  scroll:EnableMouseWheel(true)
-  scroll:SetScript("OnMouseWheel", function(self, delta)
-    local range = self:GetVerticalScrollRange() or 0
-    local y = (self:GetVerticalScroll() or 0) - delta * 40
-    self:SetVerticalScroll(math.max(0, math.min(range, y)))
-  end)
+  Feat.scrollBar(scroll, 40)
   local hint = f:CreateFontString(nil, "OVERLAY")
   hint:SetFontObject(buttonFontHighlight)
   hint:SetTextColor(0.55, 0.55, 0.55)
@@ -11263,11 +11468,7 @@ local function scrollable(parent)
   local child = CreateFrame("Frame", nil, scroll)
   child:SetSize(10, 10)
   scroll:SetScrollChild(child)
-  scroll:EnableMouseWheel(true)
-  scroll:SetScript("OnMouseWheel", function(self, delta)
-    local range = self:GetVerticalScrollRange() or 0
-    self:SetVerticalScroll(math.max(0, math.min(range, (self:GetVerticalScroll() or 0) - delta * ROW)))
-  end)
+  Feat.scrollBar(scroll, ROW)
   return scroll, child
 end
 
@@ -11611,19 +11812,14 @@ local function createSidebar()
   end)
   Feat.starButton:SetPoint("TOP", newButton, "BOTTOM", 0, -4)
 
-  -- Şablonsuz kaydırma: fare tekeriyle. (Hazır kaydırma şablonları sürümler arasında değişiyor.)
+  -- Şablonsuz kaydırma: fare tekeri ve ince çubuk. (Hazır kaydırma şablonları sürümler arasında değişiyor.)
   local scroll = CreateFrame("ScrollFrame", nil, side)
   scroll:SetPoint("TOPLEFT", 6, -58)
-  scroll:SetPoint("BOTTOMRIGHT", -6, 8)
+  scroll:SetPoint("BOTTOMRIGHT", -10, 8)
   list = CreateFrame("Frame", nil, scroll)
-  list:SetSize(SIDEBAR_W - 12, 10)
+  list:SetSize(SIDEBAR_W - 16, 10)
   scroll:SetScrollChild(list)
-  scroll:EnableMouseWheel(true)
-  scroll:SetScript("OnMouseWheel", function(self, delta)
-    local range = self:GetVerticalScrollRange() or 0
-    local y = (self:GetVerticalScroll() or 0) - delta * ROW_H
-    self:SetVerticalScroll(math.max(0, math.min(range, y)))
-  end)
+  Feat.scrollBar(scroll, ROW_H)
 end
 
 -- Sağ: seçili sohbetin başlığı (tıklayınca adı değişir)
@@ -11804,7 +12000,7 @@ end
 local function createChatArea()
   messages = CreateFrame("ScrollingMessageFrame", nil, main)
   messages:SetPoint("TOPLEFT", titleButton, "BOTTOMLEFT", 2, -4)
-  messages:SetPoint("BOTTOMRIGHT", toolbar, "TOPRIGHT", -2, 4)
+  messages:SetPoint("BOTTOMRIGHT", toolbar, "TOPRIGHT", -10, 4)
   messages:SetFontObject(messageFont(DB.fontSize))
   -- Cevap altındaki bağlantılar tıklanabilsin; boş yerden sürükleyince pencere taşınır.
   messages:SetHyperlinksEnabled(true)
@@ -11852,6 +12048,7 @@ local function createChatArea()
     end
     Feat.updateDown()
   end)
+  Feat.messageBar()
   -- Pencere boyutu değişince: en alttaysa en altta kalsın. (HookScript: çerçevenin kendi
   -- yerleşim işleyicisi bozulmasın.)
   messages:HookScript("OnSizeChanged", function()

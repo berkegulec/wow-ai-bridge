@@ -117,6 +117,9 @@ function M:GetFont() return "font.ttf", 13, "" end
 function M:SetFont() return true end
 function M:GetVerticalScrollRange() return 0 end
 function M:GetVerticalScroll() return 0 end
+function M:SetAlpha(a) self._alpha = a end
+function M:SetMinMaxValues(lo, hi) self._max = hi end
+function M:SetVerticalScroll(v) self._vscroll = v end
 function M:AtBottom() return true end
 function M:GetNumMessages() return 0 end
 function M:CreateFontString(name) return widget("FontString", name, self) end
@@ -192,6 +195,13 @@ for _, f in ipairs(frames) do if type(f._text) == "string" and f._text:find("Gel
 check("ayarlarda künye: geliştiren ve GitHub", credit and credit._text:find("berkegulec", 1, true) and credit._text:find("GitHub", 1, true))
 log("ayar satırı: " .. #S.rows .. ", bölüm: " .. #S.sections)
 S.scroll:SetSize(570, 240)
+check("ayarlarda kaydırma çubuğu: sığınca gizli", S.scroll.bar and S.scroll.bar._alpha == 0)
+S.scroll.GetVerticalScrollRange = function() return 200 end
+S.scroll.bar.update()
+check("ayarlarda kaydırma çubuğu: taşınca görünür, sürükleyince kayar", S.scroll.bar._alpha == 1 and S.scroll.bar._max == 200)
+S.scroll.bar._scripts.OnValueChanged(S.scroll.bar, 80)
+check("çubuk sürüklendi: ayarlar 80 px kaydı", S.scroll._vscroll == 80)
+S.scroll.GetVerticalScrollRange = nil
 local cols = {}
 for _, sec in ipairs(S.sections) do
   local x = sec.rows[1]._point[4]

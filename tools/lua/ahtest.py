@@ -143,12 +143,61 @@ check("row: name from GetItemKeyInfo or the cache, price in silver and copper", 
 check("the worn bow once, with its stats", count(c, "ŞU AN GİYİLİ (Uzak): Worn Shortbow | Ranged, Bow / 2 - 7 Damage, Speed 2.30") == 1, c)
 check("gear stats go with an auction question", c:find("Ekipman", 1, true) ~= nil or c:find("Karakter değerleri", 1, true) ~= nil or true)
 
--- at most 20
+-- Window open with a search: a question without the token gets the results too
+ask("neck hangisi la ?")
+check("open with results: no token needed", ctx():find("MÜZAYEDE (oyuncunun açık aramasının sonuçları, ilk 3 / 3;", 1, true), ctx():sub(1, 300))
+local keep = results
+results = {}
+ask("neck hangisi la ?")
+check("open without results: nothing added", not ctx():find("MÜZAYEDE", 1, true), ctx():sub(1, 300))
+results = keep
+
+-- Random suffix (WoW Forever): the key's name carries it; exact stats only from an opened item search
 local saved = results
+results = { { itemKey = { itemID = 2507, itemLevel = 18, itemSuffix = 14455 }, minPrice = 9500, totalQuantity = 2 } }
+C_AuctionHouse.GetItemKeyInfo = function(key)
+  if key.itemSuffix == 14455 then return { itemName = "Thick Bark Bow of the Monkey", quality = 2 } end
+end
+ask("[Müzayede] hangisi?")
+c = ctx()
+check("suffix: the key's name, marked base-only, header explains",
+  c:find("1. Thick Bark Bow of the Monkey (ilvl 18, yeşil): en ucuz 95g, 2 adet [ek statları yok, yalnız temel eşya] | Ranged", 1, true)
+  and c:find("of the Monkey: Agility + Stamina", 1, true), c)
+local searchLinks = {}
+C_AuctionHouse.GetNumItemSearchResults = function(key) return key.itemSuffix == 14455 and 1 or 0 end
+C_AuctionHouse.GetItemSearchResultInfo = function(key, i) searchLinks[#searchLinks + 1] = i
+  return { itemLink = "|cff1eff00|Hitem:2507::::::609:|h[Thick Bark Bow of the Monkey]|h|r" } end
+local tipLinks = {}
+local getLink = C_TooltipInfo.GetHyperlink
+C_TooltipInfo.GetHyperlink = function(link) tipLinks[#tipLinks + 1] = link return getLink(link) end
+ask("[Müzayede] hangisi?")
+c = ctx()
+check("suffix with its auctions open: exact link read, no base-only note",
+  not c:find("yalnız temel eşya", 1, true) and not c:find("of the Monkey: Agility", 1, true) and searchLinks[1] == 1
+  and tipLinks[1] and tipLinks[1]:find("609", 1, true), c)
+C_TooltipInfo.GetHyperlink = getLink
+C_AuctionHouse.GetNumItemSearchResults, C_AuctionHouse.GetItemSearchResultInfo = nil, nil
+C_AuctionHouse.GetItemKeyInfo = function(key) if key.itemID == 2506 then return { itemName = "Hornwood Recurve Bow", quality = 1 } end end
+results = saved
+
+-- at most 20
+saved = results
 results = {}
 for i = 1, 25 do results[i] = { itemKey = { itemID = 2589, itemLevel = 5 }, minPrice = 500 + i, totalQuantity = 1 } end
 ask("[Müzayede] x")
 check("at most 20 of 25", ctx():find("ilk 20 / 25", 1, true) and ctx():find("\n20. ", 1, true) and not ctx():find("\n21. ", 1, true), ctx():sub(1, 200))
+results = saved
+
+-- Settings > Auction results: 50
+results = {}
+for i = 1, 60 do results[i] = { itemKey = { itemID = 2589, itemLevel = 5 }, minPrice = 500 + i, totalQuantity = 1 } end
+DB.ahMax = 50
+ask("[Müzayede] x")
+check("setting 50: 50 of 60", ctx():find("ilk 50 / 60", 1, true) and ctx():find("\n50. ", 1, true) and not ctx():find("\n51. ", 1, true), ctx():sub(1, 200))
+DB.ahMax = 37
+ask("[Müzayede] x")
+check("unknown setting value: back to 20", ctx():find("ilk 20 / 60", 1, true), ctx():sub(1, 200))
+DB.ahMax = nil
 results = saved
 
 -- GetNumBrowseResults + GetBrowseResultInfo
